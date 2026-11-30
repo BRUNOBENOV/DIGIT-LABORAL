@@ -75,7 +75,12 @@ def verify_totp(secret: str, code: str) -> bool:
     if not secret or len(normalized) != 6:
         return False
     counter = int(time.time() // 30)
-    return any(hmac.compare_digest(_totp_at(secret, counter + drift), normalized) for drift in (-1, 0, 1))
+    if not normalized.isascii():
+        return False
+    try:
+        return any(hmac.compare_digest(_totp_at(secret, counter + drift), normalized) for drift in (-1, 0, 1))
+    except (ValueError, TypeError, struct.error):
+        return False
 
 
 def build_totp_qr_svg(user: User, secret: str) -> bytes:
