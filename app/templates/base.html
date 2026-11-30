@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='v17.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='v20.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='v22-dashboard.css') }}?v={{ app_version }}">
-  {% if active_path == '/app' %}<link rel="stylesheet" href="{{ url_for('static', path='monthly-dashboard-2747.css') }}?v={{ app_version }}">{% endif %}
+  {% if request.url.path == '/app' %}<link rel="stylesheet" href="{{ url_for('static', path='monthly-dashboard-2747.css') }}?v={{ app_version }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static', path='v23.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='v24.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='notifications.css') }}?v={{ app_version }}">

@@ -47,7 +47,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         PayrollLine.net,PayrollLine.ips_employee,PayrollLine.base_salary,PayrollLine.overtime,
         PayrollLine.commissions,PayrollLine.bonuses,PayrollLine.other_income,PayrollLine.absences_discount,
         PayrollLine.advances,PayrollLine.other_discount)
-        .join(PayrollLine,PayrollLine.payroll_id==Payroll.id)
+        .select_from(Payroll).join(PayrollLine,PayrollLine.payroll_id==Payroll.id)
         .join(Employee,Employee.id==PayrollLine.employee_id)
         .where(Payroll.company_id.in_(ids),Payroll.period==period)):
         cid=r.company_id
@@ -71,7 +71,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
 
     salary_rows=defaultdict(list)
     for r in db.execute(select(CalculationRecord.company_id,CalculationRecord.employee_id,CalculationRecord.status)
-        .join(Employee,(Employee.id==CalculationRecord.employee_id)&(Employee.company_id==CalculationRecord.company_id))
+        .select_from(CalculationRecord).join(Employee,(Employee.id==CalculationRecord.employee_id)&(Employee.company_id==CalculationRecord.company_id))
         .where(CalculationRecord.company_id.in_(ids),CalculationRecord.reference_period==period,
             CalculationRecord.calculation_type.in_(SALARY_TYPES))
         .order_by(CalculationRecord.created_at.desc(),CalculationRecord.id.desc())):
@@ -91,7 +91,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
             ComplianceEvent.status.in_(pending_statuses))
         .group_by(ComplianceEvent.company_id))}
     settlements=dict(db.execute(select(FinalSettlement.company_id,func.count())
-        .join(EmployeeExit,(EmployeeExit.id==FinalSettlement.employee_exit_id)&(EmployeeExit.company_id==FinalSettlement.company_id))
+        .select_from(FinalSettlement).join(EmployeeExit,(EmployeeExit.id==FinalSettlement.employee_exit_id)&(EmployeeExit.company_id==FinalSettlement.company_id))
         .where(FinalSettlement.company_id.in_(ids),FinalSettlement.status!="Pagada",
             EmployeeExit.status!="Cancelado",EmployeeExit.effective_date<=cutoff)
         .group_by(FinalSettlement.company_id)).all())

@@ -35,6 +35,12 @@ def test_monthly_coverage_deduplicates_and_excludes_foreign_workers():
         assert result["totals"]["progress"]==50
         assert result["pending_companies"]==1
         assert not db.dirty
+        p.total_net=101
+        db.commit()
+        mismatched=build_monthly_dashboard(db,[a.id],"2026-11",date(2026,11,30),["Pendiente"])
+        assert mismatched["totals"]["issues"]==1
+        assert mismatched["critical_companies"]==1
+        assert mismatched["totals"]["complete"]==1  # independent approved salary remains
         assert build_monthly_dashboard(db,[a.id],"2026-10",date(2026,11,30),["Pendiente"])["totals"]["complete"]==0
     engine.dispose()
 
