@@ -7,12 +7,13 @@ from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from .labor_wage_rules import minimum_wage_for_period
 from .settlement_presets import settlement_defaults
 
-VERSION = "2026.11.23"
+VERSION = "2026.11.30"
 SOURCE = "Centro laboral"
 TITLES = {"salary": "Liquidación de salario", "settlement": "Liquidación de haberes",
           "aguinaldo": "Aguinaldo", "vacation": "Vacaciones", "hours": "Horas y recargos"}
 SOURCES = [
     ("Código del Trabajo · Ley N.º 213/93 · arts. 78, 84–102", "https://www.mtess.gov.py/wp-content/uploads/2026/01/Ley_213.pdf"),
+    ("Ley N.º 496/95 · modificación del art. 91", "https://www.bacn.gov.py/leyes-paraguayas/2514/ley-n-496-modifica-"),
     ("Estabilidad laboral · Nota técnica MTESS", "https://simel.mtess.gov.py/wp-content/uploads/2025/06/Nota_Tecnica_Estabilidad_Laboral_en_el_Codigo_de_Trabajo.pdf"),
     ("Aportes · IPS", "https://portal.ips.gov.py/sistemas/ipsportal/contenido.php?c=69"),
     ("Base de aporte · IPS", "https://portal.ips.gov.py/sistemas/ipsportal/contenido.php?c=59"),
@@ -139,11 +140,19 @@ def settlement_projection(data):
     if end < start:
         raise CalculationError("El egreso no puede ser anterior al ingreso.", "end_date")
     years = completed_years(start, end)
-    units = years + int(end > anniversary(anniversary(start, years), months=6))
+    # Calculate from the original admission date: a clamped February 29
+    # anniversary must not shift the subsequent six-month boundary to August 28.
+    units = years + int(end > anniversary(start, years=years, months=6))
+    approaching_stability = anniversary(start, years=9, months=6) <= end < anniversary(start, years=10)
     regime = str(data.get("severance_regime") or "auto")
     if regime not in {"auto", "ordinary", "stability_double"}:
         raise CalculationError("Elegí un régimen de indemnización válido.", "severance_regime")
     reason = str(data.get("reason") or "")
+    if reason not in {"dismissal", "resignation", "justified", "worker_justified",
+                      "fixed_term_expiration", "mutual_consent", "death", "other"}:
+        raise CalculationError("Elegí el motivo de egreso.", "reason")
+    if str(data.get("pay_basis") or "monthly") not in {"monthly", "daily"}:
+        raise CalculationError("Elegí una modalidad salarial válida.", "pay_basis")
     if regime == "stability_double" and (
         years < 10 or reason != "dismissal" or not checked(data, "indefinite")
         or not checked(data, "trial_completed") or checked(data, "protected")
@@ -186,7 +195,9 @@ def settlement_projection(data):
     else:
         daily_base = average / Decimal("30")
     return dict(
-        years=years, stability_detected=years >= 10, units=units, ordinary_days=15 * units, days=days,
+        years=years, stability_detected=years >= 10,
+        stability_risk_window=approaching_stability and reason in {"dismissal", "justified"},
+        units=units, ordinary_days=15 * units, days=days,
         multiplier=multiplier, status=status, notice_due=due,
         notice_served=int(served), notice_payable=payable if multiplier else 0 if not applicable else None,
         average=str(average), daily_base=f"{daily_base:,.2f}".translate(str.maketrans(",.", ".,")),
@@ -635,6 +646,13 @@ def calculate(data, *, judicial_evidence_verified=False):
             result["notes"].append("Referencia judicial declarada: " + clean(data.get("judicial_reference"), 300))
             judicial_reviewed = judicial_evidence_verified
         result["settlement_projection"] = projection
+        if projection["stability_risk_window"]:
+            fact("Proximidad a estabilidad", "Últimos seis meses antes de cumplir diez años")
+            result["warnings"].append(
+                "Alerta del art. 102: el egreso está dentro de los seis meses previos a adquirir estabilidad. "
+                "Si el despido busca impedir su adquisición, puede constituir abuso de derecho; revisá los antecedentes. "
+                "La cercanía de fechas por sí sola no prueba esa intención."
+            )
         # An unresolved special regime remains a subtotal, with a visible path
         # to resolve stability. Confirmation cannot bypass other protections.
         special_severance_regime = (
@@ -784,14 +802,31 @@ def calculate(data, *, judicial_evidence_verified=False):
             )
         elif reason == "death":
             result["warnings"].append(
-                "El fallecimiento requiere verificar herederos, beneficiarios y la indemnización especial prevista por el artículo 91. "
-                "No se estima automáticamente esa prestación."
+                "El fallecimiento requiere verificar herederos y beneficiarios conforme al artículo 91 modificado por Ley 496/95. "
+                "La prestación no se suma automáticamente; no corresponde asumir la reducción a la mitad del texto original."
             )
         elif reason == "other":
             result["warnings"].append(
                 "La causal no está parametrizada como supuesto ordinario. El resultado queda como subtotal hasta documentar y revisar el régimen aplicable."
             )
 
+        # Keep the death benefit as a separate reference, even if stability or
+        # contractual status already triggered the general special-regime warning.
+        if reason == "death":
+            fact("Días de indemnización de referencia por fallecimiento", projection["ordinary_days"])
+            result["notes"].append(
+                "Fallecimiento: art. 91, texto de Ley 496/95. Verificar legitimación, remuneraciones computables "
+                "y procedencia antes de incorporar o distribuir la indemnización. No se genera preaviso por esta causal."
+            )
+            if settlement_daily:
+                death_base = number(data, "indemnity_daily_base", "base diaria indemnizatoria", decimals=2)
+                if len(clean(data.get("indemnity_daily_evidence"), 300)) < 12:
+                    death_base = ZERO
+            else:
+                death_base = number(data, "average_salary", "promedio salarial de referencia", decimals=2) / Decimal(30)
+            if death_base:
+                fact("Indemnización por fallecimiento · referencia no sumada",
+                     "Gs. " + gs(death_base * projection["ordinary_days"]))
         simple = number(data, "pending_days", "vacaciones causadas pendientes", maximum="365", decimals=2)
         double = number(data, "double_days", "vacaciones pendientes dobles", maximum="365", decimals=2)
         proportional = number(data, "proportional_days", "vacaciones proporcionales", maximum="30", decimals=2)
@@ -813,6 +848,12 @@ def calculate(data, *, judicial_evidence_verified=False):
             )
         if proportional and end < anniversary(start, 1) and proportional > 12:
             raise CalculationError("En el primer año no pueden reconocerse más de doce días proporcionales.", "proportional_days")
+        if double and reason not in {"dismissal", "justified", "worker_justified"}:
+            result["partial"] = True
+            result["warnings"].append(
+                "Revisión de vacaciones dobles (arts. 221 y 223): esta causal no acredita por sí sola "
+                "un despido posterior al plazo de goce. Verificá la base jurídica del importe antes de aprobar."
+            )
         if double and (
             not checked(data, "vacation_double_confirmed")
             or len(clean(data.get("vacation_double_evidence"), 300)) < 12
@@ -869,6 +910,18 @@ def calculate(data, *, judicial_evidence_verified=False):
         add("Aguinaldo devengado", accrued, f"Gs. {gs_basis(annual)} / 12", "Arts. 243 y 244")
         add("Aguinaldo ya abonado", paid, "Pago previo informado", deduction=True)
         protected += accrued - int(paid)
+        if kind == "settlement":
+            prior = number(data, "previous_aguinaldo_due", "saldo de aguinaldo anterior")
+            if prior:
+                if start.year >= end.year:
+                    raise CalculationError("El vínculo no abarca un año calendario anterior al egreso.", "previous_aguinaldo_due")
+                evidence = clean(data.get("previous_aguinaldo_evidence"), 300)
+                if len(evidence) < 12:
+                    raise CalculationError("Identificá año, remuneraciones computables y pagos previos del aguinaldo pendiente.", "previous_aguinaldo_evidence")
+                add("Aguinaldo pendiente de años anteriores", prior, "Saldo conciliado informado; no forma parte de la base del año del egreso", "Arts. 243 y 244")
+                protected += int(prior)
+                result["notes"].append("Respaldo de aguinaldo anterior: " + evidence)
+            fact("Año del aguinaldo corriente", end.year)
         if kind == "aguinaldo":
             year = number(data, "year", "año", required=True, maximum="2100")
             if year < 1900:
@@ -932,6 +985,15 @@ def calculate(data, *, judicial_evidence_verified=False):
             basis_note = clean(data.get("ips_reason"))
             if (kind == "settlement" or base != proposed_ips_base) and not basis_note:
                 raise CalculationError("Explicá el criterio utilizado para la base IPS.", "ips_reason")
+            contribution = amount(base * rate / 100)
+            if kind == "settlement":
+                # Paid aguinaldo is already a deduction; remaining protected
+                # items must not be consumed by a manually inflated IPS charge.
+                unprotected = sum(row["amount"] for row in earnings) - sum(row["amount"] for row in deductions) - protected
+                if contribution > max(0, unprotected):
+                    raise CalculationError(
+                        "El aporte IPS supera los haberes no protegidos disponibles y descontaría aguinaldo o indemnizaciones. "
+                        "Revisá la base y los conceptos cotizables antes de liquidar.", "ips_base")
             add("Aporte IPS del trabajador", base * rate / 100, f"Gs. {gs(base)} × {rate}%", "Régimen y base declarados", deduction=True)
             fact("Base IPS", f"Gs. {gs(base)}")
             if basis_note:

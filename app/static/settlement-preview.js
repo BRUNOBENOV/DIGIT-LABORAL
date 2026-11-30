@@ -56,6 +56,7 @@
         stability_double_pending: "Estabilidad detectada por antigüedad. Se incluye el escenario doble en el subtotal parcial; documentá su procedencia antes de aprobar."
       };
       status.textContent = messages[projection.status] || "Revisá el régimen antes de calcular.";
+      if (projection.stability_risk_window) status.textContent += " Alerta art. 102: egreso en los seis meses previos a la estabilidad; revisá posible abuso de derecho.";
       if (projection.multiplier && !(Number(projection.daily_base?.replace(/\./g,"").replace(",",".")) > 0)) {
         status.textContent += " Verificá la base indemnizatoria correspondiente a la modalidad.";
       }
