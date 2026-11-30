@@ -8730,7 +8730,7 @@ def update_payroll_line(
                 raise HTTPException(422, "La base IPS debe ser un entero entre 0 y 2.147.483.647.")
             submitted_base = int(base)
             # If the field still carries the old gross, it was not changed.
-            if line.ips_base is None or (line.ips_base == line.gross and submitted_base == line.ips_base):
+            if line.ips_base == line.gross and submitted_base == line.ips_base and not ((ips_basis_note or "").strip() or line.ips_basis_note):
                 ips_base_value = gross
             else:
                 ips_base_value = submitted_base
