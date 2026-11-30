@@ -15,7 +15,9 @@ import re
 
 from sqlalchemy import or_, select
 
-from .models import CompanyRequest, EmployeeEvent, LaborOperation, Vacation
+from .models import CompanyRequest, Employee, EmployeeEvent, LaborOperation, Vacation
+from .salary_data import approved_salary
+from .labor_calculator import CalculationError
 
 
 def _payload(raw):
@@ -175,6 +177,16 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
                         "detail": "Revisar fechas y respaldo; no se descuenta automáticamente",
                         "id": f"evento:{event.id}"})
 
+    attendance_conflict = any(hours > 24 for hours in regular.values()) or bool(set(regular) & (paid | unpaid))
+    if attendance_conflict:
+        unresolved = True
+        warnings.append("La asistencia coincide con descansos/ausencias o supera 24 horas en una fecha. Revisá los registros antes de usarla.")
+    employee = db.get(Employee, employee_id)
+    if not employee or employee.company_id != company_id:
+        raise ValueError("El funcionario no corresponde a la empresa seleccionada.")
+    partial_employment = employee.admission_date > first or bool(employee.termination_date and employee.termination_date < last)
+    if partial_employment:
+        warnings.append("Ingreso o egreso dentro o fuera del mes: revisá el período efectivo del vínculo; no se propone una base completa de 30 días.")
     conflict = paid & unpaid
     if conflict:
         unresolved = True
@@ -191,7 +203,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         warnings.append("Las horas registradas pueden ser parciales; confirmá que toda la asistencia del período esté cargada.")
 
     suggested = (30 - len(effective_unpaid)
-                 if pay_basis == "monthly" and effective_unpaid and not unresolved and not month31 and not conflict
+                 if pay_basis == "monthly" and effective_unpaid and not unresolved and not month31 and not conflict and not partial_employment
                  else None)
     if suggested is not None:
         suggested = max(0, suggested)
@@ -202,10 +214,74 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         "observed_worked_days": len(regular), "observed_ordinary_hours": str(sum(regular.values(), Decimal(0))),
         "daily_attendance": items, "suggested_paid_days": suggested,
         "can_apply_paid_days": suggested is not None,
-        "requires_review": unresolved or bool(conflict) or month31,
+        "requires_review": unresolved or bool(conflict) or month31 or partial_employment,
         "warnings": warnings,
     }
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
+    result["can_apply_attendance"] = bool(regular) and not attendance_conflict and not partial_employment
+    result["advance_proposal"] = salary_advance_proposal(db, company_id, employee_id, period)
     return result
+
+
+def salary_advance_proposal(db, company_id, employee_id, period):
+    """Only pending advances explicitly assigned to the selected deduction month.
+
+    A pending operation is not itself evidence of disbursement. A user must
+    confirm the actual delivery before using the proposal. Never change status.
+    """
+    if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", str(period or "")):
+        raise ValueError("Seleccioná un mes válido para consultar anticipos.")
+    year, month = map(int, period.split("-"))
+    last = date(year, month, monthrange(year, month)[1])
+    records = db.scalars(select(LaborOperation).where(
+        LaborOperation.company_id == company_id,
+        LaborOperation.employee_id == employee_id,
+        LaborOperation.operation_type == "advance",
+        LaborOperation.status != "Anulado",
+    ).order_by(LaborOperation.id)).all()
+    rows, warnings = [], []
+    for op in records:
+        payload = _payload(op.payload_json)
+        assigned = str(payload.get("deduction_period") or "").strip()
+        if assigned != period:
+            if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", assigned) and op.effective_date.strftime("%Y-%m") == period:
+                warnings.append(f"Anticipo #{op.id}: falta definir el mes de descuento.")
+            continue
+        if op.status != "Pendiente" or op.effective_date > last or not op.amount or op.amount < 0:
+            warnings.append(f"Anticipo #{op.id}: ya descontado, fecha o importe incompatible; revisión manual.")
+            continue
+        rows.append({"id": op.id, "amount": int(op.amount), "date": op.effective_date.isoformat(),
+                     "title": op.title, "payment_method": str(payload.get("payment_method") or "")})
+    existing = approved_salary(db, company_id, employee_id, period)
+    if existing:
+        warnings.append("Ya hay un salario aprobado para el mes. Revisá su recibo y rectificá si corresponde; no se reaplican anticipos automáticamente.")
+    # Two identical records are not silently aggregated: inspect source receipts.
+    keys = [(row["date"], row["amount"], row["payment_method"]) for row in rows]
+    if len(keys) != len(set(keys)):
+        warnings.append("Hay anticipos de igual fecha, importe y medio de entrega; revisá posibles duplicados.")
+    result = {"company_id": company_id, "employee_id": employee_id, "period": period,
+              "rows": rows, "total": sum(row["amount"] for row in rows), "warnings": warnings,
+              "can_apply": bool(rows) and not warnings}
+    result["fingerprint"] = hashlib.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def verify_advance_proposal(db, company_id, employee_id, data, *, lock=False):
+    if data.get("advances_confirmed") != "on":
+        return None
+    # Serialize competing automatic approvals for this employee.
+    if lock:
+        employee = db.scalar(select(Employee).where(Employee.id == employee_id,
+            Employee.company_id == company_id).with_for_update())
+        if not employee:
+            raise CalculationError("No se pudo validar el legajo del anticipo.", "advances")
+    try:
+        proposal = salary_advance_proposal(db, company_id, employee_id, str(data.get("month") or ""))
+    except ValueError as exc:
+        raise CalculationError(str(exc), "month") from None
+    if (not proposal["can_apply"] or proposal["fingerprint"] != data.get("advances_fingerprint")
+            or str(proposal["total"]) != str(data.get("advances") or "")):
+        raise CalculationError("Los anticipos o la liquidación vigente cambiaron. Revisá los registros antes de aplicar o aprobar.", "advances")
+    return proposal

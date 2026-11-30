@@ -34,7 +34,7 @@ from .payroll_annual import annotate_annual, propose_annual_remuneration, verify
 from .settlement_presets import settlement_defaults
 from .settlement_evidence import annotate_judicial_document, judicial_document_choices, verify_judicial_document
 from .salary_data import attendance_proposal, apply_attendance_proposal, verify_attendance_inheritance, SALARY_TYPES, official_salary_period_submitted
-from .salary_novelties import salary_novelties
+from .salary_novelties import salary_novelties, verify_advance_proposal
 
 router = APIRouter()
 HEADERS = {"Cache-Control": "no-store", "X-Digit-Laboral-Version": VERSION}
@@ -276,7 +276,9 @@ def calculate_scoped(data, db, scoped):
         # Server-controlled rule for all new professional computations.
         data["salary_legal_rule"] = "2026-11-30"
     novelties = None
+    advance_proposal = None
     if data.get("kind") == "salary" and scoped.get("employee"):
+        advance_proposal = verify_advance_proposal(db, scoped["employee"].company_id, scoped["employee"].id, data)
         try:
             novelties = salary_novelties(
                 db, scoped["employee"].company_id, scoped["employee"].id,
@@ -301,7 +303,7 @@ def calculate_scoped(data, db, scoped):
                 raise CalculationError(
                     "Para sustituir la asistencia de un cálculo aprobado, activá «Editar asistencia cargada».", "days_worked"
                 )
-            if (not novelties["daily_attendance"]
+            if (not novelties["can_apply_attendance"]
                     or str(data.get("days_worked") or "") != str(novelties["observed_worked_days"])):
                 raise CalculationError(
                     "Las jornadas no corresponden a la asistencia confirmada. Actualizá la conciliación.", "days_worked"
@@ -343,6 +345,11 @@ def calculate_scoped(data, db, scoped):
             result["warnings"].append(
                 "Existen permisos, sanciones, reposos o ausencias que requieren conciliación antes de declarar días remunerados."
             )
+    if advance_proposal:
+        result["advance_provenance"] = advance_proposal
+        result["notes"].append("Anticipos confirmados por el liquidador desde registros del mes: " +
+                               ", ".join("#" + str(row["id"]) for row in advance_proposal["rows"]) +
+                               ". No acredita pago ni cambia el estado de los anticipos.")
     return add_salary_period_warnings(result, db, scoped, data)
 
 
@@ -501,6 +508,8 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 effective_on = date.fromisoformat(str(values.get("end_date") or ""))
             except ValueError:
                 pass
+        if tipo == "salary":
+            effective_on = max(effective_on, employee.admission_date)
         effective_salary = salary_from_history(employee, scoped["salary_history"], effective_on)
         values.update(salary=str(effective_salary), start_date=employee.admission_date.isoformat(),
                       apply_ips="on" if employee.ips_contributor else "",

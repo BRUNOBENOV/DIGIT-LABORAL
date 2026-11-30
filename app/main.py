@@ -6059,6 +6059,10 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
         from .labor_calculator import CalculationError
         try:
             verify_attendance_inheritance(db, db.get(Employee, item.employee_id), saved_inputs)
+            from .salary_novelties import verify_advance_proposal
+            advance_proposal = verify_advance_proposal(db, item.company_id, item.employee_id, saved_inputs, lock=True)
+            if advance_proposal is not None and saved_results.get("advance_provenance") != advance_proposal:
+                raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except CalculationError as exc:
             raise HTTPException(409, str(exc)) from None
         if saved_inputs.get("novelties_applied") == "on" or saved_inputs.get("novelties_attendance_confirmed") == "on":
@@ -6088,7 +6092,7 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                     )
                 except (ValueError, ArithmeticError):
                     unchanged_hours = False
-                if (not proposal["daily_attendance"]
+                if (not proposal["can_apply_attendance"]
                     or str(proposal["observed_worked_days"]) != str(saved_inputs.get("days_worked"))
                     or not unchanged_hours):
                     raise HTTPException(409, "Los días u horas trabajados cambiaron antes de aprobar el cálculo.")
