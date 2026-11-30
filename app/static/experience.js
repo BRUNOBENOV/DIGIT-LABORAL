@@ -47,13 +47,18 @@
   // Filtro local de tablas: no modifica ni elimina los registros del servidor.
   document.querySelectorAll(".table-panel").forEach(panel => {
     if (panel.hasAttribute("data-server-search")) return;
-    if (panel.querySelector(".experience-filter")) return;
+    if (panel.querySelector(".experience-filter,.ui-table-toolbar")) return;
     // Si ya hay un buscador de servidor en esta sección, evitamos duplicar controles.
     if (panel.querySelector("form.search-form")) return;
     const tables = [...panel.querySelectorAll(".table-wrap table")];
     const rows = tables.flatMap(table => [...table.querySelectorAll("tbody tr")])
       .filter(row => !row.querySelector(".empty-state"));
     if (!rows.length) return;
+    // The global table enhancer owns eligible single-table panels.
+    if (tables.length === 1 && !tables[0].hasAttribute("data-ui-no-enhance") &&
+        !tables[0].hasAttribute("data-server-paginated") && tables[0].id !== "employeeTable" &&
+        tables[0].tHead && rows.filter(row => !row.querySelector("[colspan]") && !row.classList.contains("empty-state-row")).length >= 3 &&
+        !tables[0].closest(".certificate-preview-shell,.certificate-print,.calendar-grid,.calendar-month,.print-sheet")) return;
     const wrap = panel.querySelector(".table-wrap");
     if (!wrap) return;
 
@@ -120,6 +125,18 @@
         submitter.classList.add("experience-submit-processing");
         submitter.setAttribute("aria-busy", "true");
       }
+    });
+  });
+
+  // Browser back/forward may restore a submitted page from BFCache.
+  window.addEventListener("pageshow", () => {
+    document.querySelectorAll("form[data-experience-busy]").forEach(form => {
+      delete form.dataset.experienceBusy;
+      form.classList.remove("experience-is-processing");
+      form.querySelectorAll(".experience-submit-processing").forEach(button => {
+        button.classList.remove("experience-submit-processing");
+        button.removeAttribute("aria-busy");
+      });
     });
   });
 
