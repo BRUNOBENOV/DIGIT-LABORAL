@@ -6092,7 +6092,7 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                     )
                 except (ValueError, ArithmeticError):
                     unchanged_hours = False
-                if (not proposal["daily_attendance"]
+                if (not proposal["can_apply_attendance"]
                     or str(proposal["observed_worked_days"]) != str(saved_inputs.get("days_worked"))
                     or not unchanged_hours):
                     raise HTTPException(409, "Los días u horas trabajados cambiaron antes de aprobar el cálculo.")
