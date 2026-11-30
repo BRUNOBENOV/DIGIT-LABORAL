@@ -1,0 +1,30 @@
+from datetime import date
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+import pytest
+from app.models import Base,Studio,Company,Employee,Vacation
+from app.settlement_vacation_balance import proposal,verify_selection
+from app.labor_calculator import CalculationError
+
+def test_verified_vacations_and_stale_snapshot():
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        studio=Studio(name="Vacation test");db.add(studio);db.flush()
+        c=Company(studio_id=studio.id,legal_name="A",ruc="1");db.add(c);db.flush()
+        e=Employee(company_id=c.id,full_name="Example",document_number="1",admission_date=date(2025,1,1));db.add(e);db.flush()
+        end=date(2026,9,1)
+        assert not proposal(db,e,end,"dismissal")["available"]
+        v=Vacation(employee_id=e.id,period_year=2026,entitled_days=12,used_days=6,status="Completada",
+            start_date=date(2026,2,1),end_date=date(2026,2,7),paid_amount=600000,payment_date=date(2026,1,31))
+        db.add(v);db.commit()
+        p=proposal(db,e,end,"dismissal")
+        assert p["available"] and p["double"]==6 and p["simple"]==0
+        data=dict(kind="settlement",start_date="2025-01-01",end_date=end.isoformat(),reason="dismissal",
+            vacation_balance_confirmed="on",vacation_balance_fingerprint=p["fingerprint"])
+        verify_selection(db,e,data,apply=True)
+        assert data["double_days"]=="6"
+        verify_selection(db,e,data)
+        v.used_days=7;db.commit()
+        with pytest.raises(CalculationError):verify_selection(db,e,data)
+    engine.dispose()

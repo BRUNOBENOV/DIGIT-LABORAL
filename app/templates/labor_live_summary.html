@@ -1,5 +1,5 @@
 <section class="dl-live-summary" aria-labelledby="live-summary-title" data-live-summary data-preview-url="{{ '/app/liquidaciones/calcular' if private else '/herramientas/calcular' }}" data-has-result="{{ 'true' if result else 'false' }}">
-  <div class="dl-summary-heading"><h2 id="live-summary-title">Resumen en vivo</h2><span class="dl-summary-badge" data-summary-badge>{{ 'Parcial' if live_summary and live_summary.partial else 'Calculado' if result else 'Pendiente' }}</span></div>
+  <div class="dl-summary-heading"><h2 id="live-summary-title">{{ 'Liquidación · resumen de conceptos' if kind=='settlement' else 'Resumen en vivo' }}</h2><span class="dl-summary-badge" data-summary-badge>{{ 'Parcial' if live_summary and live_summary.partial else 'Calculado' if result else 'Pendiente' }}</span></div>
   <div class="dl-summary-total {{ 'is-partial' if live_summary and live_summary.partial else '' }}" data-summary-total>
     <span data-summary-label>{{ live_summary.label if live_summary else 'Total a cobrar' }}</span>
     <output data-summary-value="net">{{ 'Gs. ' ~ (live_summary.net|gs) if live_summary else '—' }}</output>
@@ -20,7 +20,7 @@
   {% if result %}<button type="button" class="dl-button dl-outline" data-open-document data-result-action>Revisar documento</button>{% endif %}
   </div>
   <details class="dl-summary-breakdown" open><summary>Ver conceptos</summary><dl class="dl-summary-items">
-  {% set labels = [('salary','Salario pendiente' if kind == 'settlement' else 'Salario del período'),('aguinaldo','Aguinaldo'),('vacations','Vacaciones'),('severance','Indemnización'),('notice','Preaviso'),('other','Otros haberes'),('ips','Descuento IPS'),('other_discounts','Otros descuentos')] %}
+  {% set labels = [('salary','Salario pendiente' if kind == 'settlement' else 'Salario del período'),('aguinaldo','Aguinaldo'),('vacations','Vacaciones'),('notice','Preaviso'),('severance','Indemnización'),('other','Otros haberes'),('ips','Descuento IPS'),('other_discounts','Otros descuentos')] %}
   {% for key,label in labels %}{% if kind == 'settlement' or key not in ['aguinaldo','vacations','severance','notice'] %}<div><dt>{{ label }}</dt><dd data-summary-value="{{ key }}">{{ 'Revisar días' if live_summary and key == 'vacations' and not vacation_days_entered else 'Gs. ' ~ (live_summary['values'][key]|gs) if live_summary else '—' }}</dd></div>{% endif %}{% endfor %}
   </dl></details>
   <details class="dl-summary-warnings" data-summary-warnings {% if not live_summary or not live_summary.warnings %}hidden{% endif %}><summary data-summary-warning-count>Revisiones pendientes{% if live_summary %} · {{ live_summary.warnings|length }}{% endif %}</summary><ul data-summary-warning-list>{% if live_summary %}{% for warning in live_summary.warnings %}<li>{{ warning }}</li>{% endfor %}{% endif %}</ul></details>

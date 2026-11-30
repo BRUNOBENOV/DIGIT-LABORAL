@@ -1,0 +1,12 @@
+<section class="dl-alert" aria-label="Saldo vacacional al egreso">
+  <b>Saldo vacacional registrado al egreso</b>
+  {% if vacation_proposal.available %}
+  <p>{{ vacation_proposal.simple }} días causados simples · {{ vacation_proposal.double }} días causados dobles.</p>
+  <input type="hidden" name="vacation_balance_fingerprint" value="{{ vacation_proposal.fingerprint }}">
+  <label><input type="checkbox" name="vacation_balance_confirmed" value="on" {{ 'checked' if values.get('vacation_balance_confirmed')=='on' and values.get('vacation_balance_fingerprint')==vacation_proposal.fingerprint }}> Confirmo continuidad, períodos, goce, pagos y causal. Aplicar estos días causados al calcular.</label>
+  <p class="dl-caption">Los días proporcionales se revisan por separado. Si cambian la fecha o la causal, desmarcá esta opción y recalculá para actualizar la propuesta antes de volver a confirmarla.</p>
+  {% else %}<p>No se puede aplicar automáticamente: existen datos por conciliar.</p>
+  <details><summary>Ver {{ vacation_proposal.errors|length }} observaciones</summary><ul>{% for e in vacation_proposal.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
+  <details><summary>Períodos y días reconocidos</summary><div class="dl-table-wrap"><table data-ui-no-enhance><thead><tr><th>Período</th><th>Concedidos</th><th>Usados</th><th>Simples</th><th>Dobles</th></tr></thead><tbody>{% for r in vacation_proposal.rows %}<tr><td>{{ r.year }}</td><td>{{ r.entitlement }}</td><td>{{ r.used }}</td><td>{{ r.simple }}</td><td>{{ r.double }}</td></tr>{% else %}<tr><td colspan="5">Sin períodos anuales adquiridos.</td></tr>{% endfor %}</tbody></table></div></details>
+  <a href="/app/vacations?company_id={{ company_id }}&amp;employee_id={{ employee_id }}" target="_blank" rel="noopener">Revisar registro de vacaciones</a>
+</section>

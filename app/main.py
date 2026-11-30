@@ -6202,6 +6202,10 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             judicial = verify_judicial_document(db, db.get(Employee, item.employee_id), saved_inputs)
             if judicial and saved_results.get("judicial_provenance") != judicial:
                 raise ValueError("El respaldo judicial adjunto cambió.")
+            from .settlement_vacation_balance import verify_selection
+            vacation = verify_selection(db,db.get(Employee,item.employee_id),saved_inputs)
+            if vacation and saved_results.get("vacation_provenance")!={k:vacation[k] for k in ("rows","simple","double","fingerprint")}:
+                raise ValueError("El respaldo vacacional cambió.")
             current = annotate_annual(professional_calculate(saved_inputs, judicial_evidence_verified=judicial is not None), annual)
         except (ProfessionalCalculationError, ValueError, TypeError) as exc:
             raise HTTPException(409, "No se pudo volver a validar la liquidación con sus entradas guardadas.") from exc
