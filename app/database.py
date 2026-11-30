@@ -25,31 +25,33 @@ class Base(DeclarativeBase):
     pass
 
 
+def _write_tenant_context(executor, info: dict) -> None:
+    """Set all four transaction-local security values in one DB round trip."""
+    executor.execute(text("""
+        SELECT set_config('app.current_user_id', :user_id, true),
+               set_config('app.current_user_role', :user_role, true),
+               set_config('app.is_superadmin', :superadmin, true),
+               set_config('app.current_studio_id', :studio_id, true)
+    """), {
+        "user_id": str(info.get("user_id") or ""),
+        "user_role": str(info.get("user_role") or ""),
+        "superadmin": "true" if info.get("is_superadmin") else "false",
+        "studio_id": str(info.get("studio_id") or ""),
+    })
+
+
 def apply_session_tenant_context(session: Session) -> None:
     if engine.dialect.name != "postgresql" or not settings.rls_enabled:
         return
-    studio_id = session.info.get("studio_id")
-    user_id = session.info.get("user_id")
-    user_role = str(session.info.get("user_role") or "")
-    is_superadmin = bool(session.info.get("is_superadmin"))
-    session.execute(text("SELECT set_config('app.current_user_id', :value, true)"), {"value": str(user_id or "")})
-    session.execute(text("SELECT set_config('app.current_user_role', :value, true)"), {"value": user_role})
-    session.execute(text("SELECT set_config('app.is_superadmin', :value, true)"), {"value": "true" if is_superadmin else "false"})
-    session.execute(text("SELECT set_config('app.current_studio_id', :value, true)"), {"value": str(studio_id or "")})
+    _write_tenant_context(session, session.info)
 
 
 @event.listens_for(Session, "after_begin")
-def _set_tenant_context_after_begin(session: Session, transaction, connection) -> None:  # noqa: ANN001
+def _set_tenant_context_after_begin(session: Session, transaction, connection) -> None:
     if connection.dialect.name != "postgresql" or not settings.rls_enabled:
         return
-    studio_id = session.info.get("studio_id")
-    user_id = session.info.get("user_id")
-    user_role = str(session.info.get("user_role") or "")
-    is_superadmin = bool(session.info.get("is_superadmin"))
-    connection.execute(text("SELECT set_config('app.current_user_id', :value, true)"), {"value": str(user_id or "")})
-    connection.execute(text("SELECT set_config('app.current_user_role', :value, true)"), {"value": user_role})
-    connection.execute(text("SELECT set_config('app.is_superadmin', :value, true)"), {"value": "true" if is_superadmin else "false"})
-    connection.execute(text("SELECT set_config('app.current_studio_id', :value, true)"), {"value": str(studio_id or "")})
+    _write_tenant_context(connection, session.info)
+
 
 def postgres_rls_role_issues() -> list[str]:
     """Report whether the runtime PostgreSQL role can bypass the configured RLS policies."""

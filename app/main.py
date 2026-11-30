@@ -28,7 +28,7 @@ from PIL import Image, ImageChops, ImageOps
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from .static_assets import VersionedStaticFiles, static_asset_app
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
@@ -450,7 +450,7 @@ async def security_headers(request: Request, call_next):
     if settings.secure_cookies:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
-app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
+app.mount("/static", static_asset_app(VersionedStaticFiles(directory=str(BASE_DIR / "app" / "static"), version=APP_VERSION)), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
 
 
@@ -1364,7 +1364,11 @@ def get_or_create_branding(db: Session, company: Company) -> CompanyBranding:
     return branding
 
 
-def company_completeness(company: Company, branding: CompanyBranding | None) -> tuple[int, list[str]]:
+def company_completeness(company: Company, branding: CompanyBranding | None, *,
+                         branding_summary: tuple[bool, bool] | None = None) -> tuple[int, list[str]]:
+    logo_present, signature_present = branding_summary if branding_summary is not None else (
+        bool(branding and branding.logo_bytes), bool(branding and branding.signature_name)
+    )
     fields = {
         "RUC": company.ruc,
         "dirección": company.address,
@@ -1373,8 +1377,8 @@ def company_completeness(company: Company, branding: CompanyBranding | None) -> 
         "representante legal": company.legal_representative,
         "número patronal IPS": company.ips_employer_number,
         "registro MTESS": company.mtess_employer_number,
-        "logo": bool(branding and branding.logo_bytes),
-        "firma autorizada": bool(branding and branding.signature_name),
+        "logo": logo_present,
+        "firma autorizada": signature_present,
     }
     missing = [label for label, value in fields.items() if not value]
     score = round((len(fields) - len(missing)) * 100 / len(fields))
@@ -1845,19 +1849,12 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
             )
         ) or 0
     payroll_count = db.scalar(select(func.count(Payroll.id)).where(Payroll.company_id.in_(company_ids), Payroll.status == "Borrador")) if company_ids else 0
-    compliance_pending_count = db.scalar(
-        select(func.count(ComplianceEvent.id)).where(
-            ComplianceEvent.company_id.in_(company_ids),
-            ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES),
-        )
-    ) if company_ids else 0
-    compliance_overdue_count = db.scalar(
-        select(func.count(ComplianceEvent.id)).where(
-            ComplianceEvent.company_id.in_(company_ids),
-            ComplianceEvent.due_date < current_paraguay_date(),
-            ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES),
-        )
-    ) if company_ids else 0
+    compliance_pending_count, compliance_overdue_count = db.execute(
+        select(func.count(ComplianceEvent.id),
+               func.count(case((ComplianceEvent.due_date < current_paraguay_date(), 1))))
+        .where(ComplianceEvent.company_id.in_(company_ids),
+               ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES))
+    ).one() if company_ids else (0, 0)
     companies = list(db.scalars(select(Company).where(Company.id.in_(company_ids)).order_by(Company.created_at.desc()).limit(5))) if company_ids else []
     if user.role == "abogado" and company_ids:
         recent_requests = list(
@@ -1890,15 +1887,29 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
             Employee.company_id.in_(company_ids), Employee.status == "Activo",
             salary_amount_on(current_paraguay_date()) < int(minimum_salary.value),
         )) or 0
-    branding_items = list(db.scalars(select(CompanyBranding).where(CompanyBranding.company_id.in_(company_ids)))) if company_ids else []
-    branded_ids = {item.company_id for item in branding_items if item.logo_bytes}
-    missing_logo_count = len([company_id for company_id in company_ids if company_id not in branded_ids])
+    # Dashboard needs presence flags, not complete image files.
+    branding_summary = {
+        row.company_id: (bool(row.has_logo), bool(row.signature_name))
+        for row in db.execute(
+            select(CompanyBranding.company_id,
+                   (func.length(CompanyBranding.logo_bytes) > 0).label("has_logo"),
+                   CompanyBranding.signature_name)
+            .where(CompanyBranding.company_id.in_(company_ids))
+        )
+    } if company_ids else {}
+    branded_ids = {key for key, flags in branding_summary.items() if flags[0]}
+    missing_logo_count = len(company_ids) - len(branded_ids)
     incomplete_company_count = 0
-    for company in list(db.scalars(select(Company).where(Company.id.in_(company_ids)))) if company_ids else []:
-        branding = next((item for item in branding_items if item.company_id == company.id), None)
-        score, _ = company_completeness(company, branding)
+    for company in db.scalars(select(Company).where(Company.id.in_(company_ids))) if company_ids else []:
+        score, _ = company_completeness(company, None, branding_summary=branding_summary.get(company.id, (False, False)))
         if score < 80:
             incomplete_company_count += 1
+    recent_company_ids = [company.id for company in companies]
+    recent_company_employee_counts = dict(db.execute(
+        select(Employee.company_id, func.count(Employee.id))
+        .where(Employee.company_id.in_(recent_company_ids))
+        .group_by(Employee.company_id)
+    ).all()) if recent_company_ids else {}
     recent_calculations = list(
         db.scalars(
             select(CalculationRecord)
@@ -1943,6 +1954,7 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         compliance_pending_count=compliance_pending_count or 0,
         compliance_overdue_count=compliance_overdue_count or 0,
         companies=companies,
+        recent_company_employee_counts=recent_company_employee_counts,
         recent_requests=recent_requests,
         minimum_salary=minimum_salary,
         low_salary_count=low_salary_count,
@@ -2009,9 +2021,16 @@ def companies_page(
         "company_quick": company_quick, "company_sort": company_sort, "direction": direction,
     })
     ordered = sort_columns[company_sort].desc() if direction == "desc" else sort_columns[company_sort].asc()
-    companies = list(db.scalars(query.options(selectinload(Company.branding)).order_by(
+    companies = list(db.scalars(query.order_by(
         ordered.nulls_last(), Company.id.asc()
     ).limit(pager.page_size).offset(pager.offset)))
+    page_company_ids = [company.id for company in companies]
+    # Fetch only the version of existing logos, never the binary image on the listing.
+    logo_versions = dict(db.execute(
+        select(CompanyBranding.company_id, CompanyBranding.updated_at)
+        .where(CompanyBranding.company_id.in_(page_company_ids),
+               func.length(CompanyBranding.logo_bytes) > 0)
+    ).all()) if page_company_ids else {}
     employee_counts = dict(db.execute(select(Employee.company_id, func.count(Employee.id)).where(
         Employee.company_id.in_([company.id for company in companies])
     ).group_by(Employee.company_id)).all()) if companies else {}
@@ -2020,6 +2039,7 @@ def companies_page(
         selected_department=department, hide_archived=hide_archived,
         departments=PARAGUAY_DEPARTMENTS, cities=PARAGUAY_CITIES,
         pager=pager, employee_counts=employee_counts, company_quick=company_quick,
+        logo_versions=logo_versions,
         selected_sort=company_sort, sort_direction=direction,
     )
 
@@ -3504,7 +3524,8 @@ def employees_page(
     sort_column = sort_columns[employee_sort]
     sort_expression = sort_column.desc() if direction == "desc" else sort_column.asc()
     records = db.execute(
-        query.add_columns(effective_salary).order_by(sort_expression.nulls_last(), Employee.id.asc())
+        query.options(selectinload(Employee.company), selectinload(Employee.section))
+        .add_columns(effective_salary).order_by(sort_expression.nulls_last(), Employee.id.asc())
         .limit(page_size).offset((page - 1) * page_size)
     ).all()
     employees = [employee for employee, _ in records]
