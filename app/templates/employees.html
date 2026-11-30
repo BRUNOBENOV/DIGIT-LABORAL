@@ -108,7 +108,7 @@
     <tr data-employee-row data-employee-name="{{ employee.full_name|lower }}" data-employee-code="{{ employee.employee_code if employee.employee_code is not none else 0 }}" data-employee-company="{{ employee.company.legal_name|lower }}" data-employee-document="{{ employee.document_number|lower }}" data-employee-section="{{ employee.section.name|lower if employee.section else 'sin sección' }}" data-employee-position="{{ employee.position|lower }}" data-employee-admission="{{ employee.admission_date.isoformat() if employee.admission_date else '' }}" data-employee-salary="{{ current_salary }}" data-employee-status="{{ employee.status|lower }}" data-employee-ips="{{ 'yes' if employee.ips_contributor else 'no' }}">
       <td><span class="employee-code-pill">Legajo {{ employee.employee_code if employee.employee_code is not none else 'Sin asignar' }}</span><br><b>{{ employee.full_name }}</b><small class="table-sub">{{ employee.email or employee.phone or 'Sin contacto' }}</small></td>
       <td class="employee-company-cell"><strong>{{ employee.company.legal_name }}</strong>
-        {% set same_document_companies = document_company_counts.get(employee.document_number|replace('.','')|replace('-','')|replace(' ','')|replace('/',''), 1) %}
+        {% set same_document_companies = document_company_counts.get(employee.document_number|replace('.','')|replace(' ',''), 1) %}
         {% if same_document_companies > 1 %}
         {% if user.role in ['administrador','contador'] %}
           <a class="employee-company-more" href="/app/employees/{{ employee.id }}/change-company" title="Ver los legajos de esta cédula en otras empresas">↗ {{ same_document_companies }} empresas · elegir legajo</a>
