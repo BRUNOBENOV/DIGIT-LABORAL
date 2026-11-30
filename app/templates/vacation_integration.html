@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Integración de vacaciones | Digit Laboral{% endblock %}
+{% block page_name %}Vacaciones{% endblock %}
+{% block content %}
+<div class="page-header"><div><span class="eyebrow">CONTROL DE VACACIONES</span><h1>Integrar movimientos al saldo operativo</h1>
+<p>Verificá los períodos y fechas antes de registrar el goce efectivo. Se conserva el respaldo original.</p></div><a class="btn ghost" href="/app/vacations">Volver a vacaciones</a></div>
+<section class="panel"><form method="get" action="/app/vacations/integrate" class="form-grid"><label>Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="all">
+<option value="">Seleccioná empresa</option>{% for c in companies|entity_choices %}<option value="{{ c.id }}" {{ 'selected' if company and company.id==c.id }}>{{ c.legal_name }}</option>{% endfor %}</select></label><div class="form-actions"><button class="btn primary" type="submit">Generar vista previa</button></div></form></section>
+{% if report is not none %}<section class="panel"><h2>{{ company.legal_name }}</h2>
+<p><b>{{ report.counts.get('ready',0) }}</b> aptos · <b>{{ report.counts.get('existing',0) }}</b> existentes · <b>{{ report.counts.get('review',0) }}</b> requieren revisión.</p>
+<p>La integración registra días usufructuados; no duplica concesiones anuales existentes ni supone que se pagó la remuneración. No se crea saldo disponible adicional sin derecho registrado ni se envía a REOP.</p>
+<div class="table-wrap"><table data-ui-no-enhance><thead><tr><th>Funcionario</th><th>Período</th><th>Goce</th><th>Días</th><th>Control</th></tr></thead><tbody>
+{% for row in report.rows %}<tr><td>{{ row.name }} <a href="/app/vacations/history/{{ row.event_id }}">Ver respaldo</a></td><td>{{ row.year or '—' }}</td><td>{{ row.start|fecha }} – {{ row.end|fecha }}</td><td>{{ row.days if row.days is not none else '—' }}</td><td>{{ row.reason }}</td></tr>{% else %}<tr><td colspan="5">No hay movimientos para integrar.</td></tr>{% endfor %}</tbody></table></div>
+{% if report.counts.get('ready',0) %}<form method="post" action="/app/vacations/integrate" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="company_id" value="{{ company.id }}"><input type="hidden" name="fingerprint" value="{{ report.fingerprint }}">
+<label class="span-2"><input type="checkbox" name="confirm" value="yes" required> Confirmo que los movimientos aptos corresponden a vacaciones efectivamente usufructuadas.</label><div class="form-actions span-2"><button class="btn primary" type="submit">Integrar {{ report.counts.ready }} movimientos aptos</button></div></form>{% endif %}</section>{% endif %}
+{% endblock %}

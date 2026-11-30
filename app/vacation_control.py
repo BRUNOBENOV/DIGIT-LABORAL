@@ -32,7 +32,8 @@ def annual_control(admission, as_of, records):
     for year in sorted(set(periods) | set(groups), reverse=True):
         acquired, deadline, legal_days = periods.get(year, (None, None, 0))
         rows = groups[year]
-        granted = sum(max(0, int(x.entitled_days or 0)) for x in rows)
+        from .vacation_integration import ledger_entitlement
+        granted = ledger_entitlement(rows)
         used = sum(max(0, int(x.used_days or 0)) for x in rows if x.status == "Completada")
         scheduled = sum(max(0, int(x.entitled_days or 0)) for x in rows
                         if x.status == "Aprobada" and x.start_date and x.end_date)
