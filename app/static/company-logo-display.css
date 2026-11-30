@@ -1,0 +1,32 @@
+/* Identity artwork is independent from document canvas and presets. */
+.app-body .company-card .company-card-top{gap:10px;align-items:flex-start}
+.app-body .company-card .company-logo-card-frame{
+  width:clamp(90px,55%,150px)!important;height:66px!important;flex:0 1 150px!important;
+  min-width:0;max-width:65%;padding:5px!important;border-radius:11px;
+  background:#fff!important;box-shadow:none;overflow:hidden;
+}
+.app-body .company-card .company-logo-card-frame .company-logo-card{
+  display:block;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;
+  object-fit:contain!important;object-position:center!important;background:transparent!important;border:0!important;padding:0!important;border-radius:0!important;
+}
+.app-body .company-card .company-card-top .status-pill{flex:0 0 auto;white-space:nowrap}
+.app-body .company-profile .company-profile-logo-frame{
+  width:150px!important;height:96px!important;flex:0 0 150px!important;padding:7px!important;border-radius:12px;background:#fff!important;
+}
+.app-body .company-profile .company-profile-logo-frame .company-profile-logo{
+  width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;
+  object-fit:contain!important;object-position:center!important;transform:none!important;border-radius:0!important;
+}
+.app-body .branding-preview-card .branding-letterhead-preview{
+  grid-template-columns:minmax(90px,42%) minmax(0,1fr);gap:12px;align-items:center;
+}
+.app-body .branding-preview-card .branding-logo-shell{width:100%!important;height:76px!important;min-height:0!important;padding:3px!important;border-radius:7px}
+.app-body .branding-preview-card .branding-letterhead-preview>div{min-width:0;overflow-wrap:anywhere}
+.app-body .logo-adjuster-preview{height:170px;min-height:170px;padding:4px;max-width:100%}
+.logo-context-note{display:grid;gap:4px;font-size:.72rem;color:#42536e;line-height:1.5;padding:10px;border:1px solid #dce4ef;border-radius:8px;background:#fff}
+.logo-context-note span{color:#68778d}
+@media(max-width:620px){
+  .app-body .company-profile .company-profile-logo-frame{width:110px!important;height:76px!important;flex-basis:110px!important}
+  .app-body .company-card .company-logo-card-frame{height:60px!important}
+  .app-body .logo-adjuster-preview{height:140px;min-height:140px}
+}

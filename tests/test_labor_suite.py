@@ -1037,6 +1037,19 @@ def test_company_logo_print_endpoint_uses_saved_presentation_settings(web_case):
     assert rendered.size == (1100, 360)
     assert rendered.getpixel((0, 0)) == (11, 45, 120, 255)
 
+    for endpoint in (
+        f"/app/companies/{company.id}/logo/print?variant=letterhead",
+        f"/app/companies/{company.id}/logo?render=1&variant=letterhead",
+    ):
+        response = client.get(endpoint)
+        assert response.status_code == 200
+        assert Image.open(BytesIO(response.content)).size == (1200, 600)
+    response = client.get(f"/app/companies/{company.id}/logo?variant=card")
+    assert response.status_code == 200
+    thumb = Image.open(BytesIO(response.content))
+    assert max(thumb.size) <= 320
+    assert thumb.getchannel("A").getbbox() == (0, 0, *thumb.size)
+
 
 def test_certificate_creation_and_print_previews_use_adjusted_company_logo():
     from pathlib import Path

@@ -20,11 +20,10 @@ from .main import (
     get_db,
     get_or_create_branding,
     require_roles,
-    smart_normalize_logo,
     write_audit,
 )
 from .models import CompanyBranding, User
-from .logo_presentation import prepare_company_logo
+from .logo_presentation import normalize_logo_source, prepare_company_logo, prepare_logo_thumbnail
 
 logger = logging.getLogger("digit.logo_upload")
 LOGO_UPLOAD_LIMIT = max(settings.max_logo_size, 8 * 1024 * 1024)
@@ -60,7 +59,7 @@ def _validated_logo(content: bytes) -> tuple[bytes, str]:
     if source_format not in ALLOWED_LOGO_FORMATS:
         raise ValueError("Usá un logo PNG, JPG/JPEG o WEBP.")
     try:
-        return smart_normalize_logo(content)
+        return normalize_logo_source(content)
     except Exception as exc:
         raise ValueError("No se pudo preparar el logo. Probá con otra imagen.") from exc
 
@@ -75,10 +74,36 @@ def company_logo_v23(
     company_id: int,
     user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa", "abogado")),
     db: Session = Depends(get_db),
+    variant: str = "source",
+    render: bool = False,
+    fit: str | None = None,
+    scale: int | None = None,
+    alignment: str | None = None,
+    background: str | None = None,
 ):
     company = company_allowed(db, user, company_id)
     branding = db.scalar(select(CompanyBranding).where(CompanyBranding.company_id == company.id))
     if not branding or not branding.logo_bytes:
+        return Response(status_code=404)
+    # Authorization precedes all image variants and caching.
+    image = None
+    if variant in {"card", "profile"}:
+        image = prepare_logo_thumbnail(branding.logo_bytes, profile=variant == "profile")
+    elif render or variant == "letterhead":
+        image = prepare_company_logo(
+            branding.logo_bytes,
+            fit=fit if fit is not None else branding.logo_fit,
+            scale=scale if scale is not None else branding.logo_scale,
+            alignment=alignment if alignment is not None else branding.logo_alignment,
+            background=background if background is not None else branding.logo_background,
+            purpose="letterhead",
+        )
+    if image:
+        return Response(content=image, media_type="image/png", headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+    if variant in {"card", "profile", "letterhead"} or render:
         return Response(status_code=404)
     return Response(
         content=branding.logo_bytes,
@@ -92,6 +117,7 @@ def company_logo_print_v23(
     company_id: int,
     user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa", "abogado")),
     db: Session = Depends(get_db),
+    variant: str = "legacy",
 ):
     """Serve the same presentation-ready logo used by Word/PDF for print previews."""
     company = company_allowed(db, user, company_id)
@@ -104,6 +130,7 @@ def company_logo_print_v23(
         scale=branding.logo_scale,
         alignment=branding.logo_alignment,
         background=branding.logo_background,
+        purpose="letterhead" if variant == "letterhead" else "legacy",
     )
     if not prepared:
         return Response(status_code=404)

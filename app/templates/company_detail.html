@@ -15,7 +15,7 @@
 
 <section class="company-profile" id="company-overview">
   {% if branding and branding.logo_bytes %}
-    <span class="company-profile-logo-frame logo-fit-{{ branding.logo_fit or 'contain' }} logo-align-{{ branding.logo_alignment or 'center' }} logo-bg-{{ branding.logo_background or 'white' }}" data-logo-display data-rendered-logo style="--logo-scale: {{ (branding.logo_scale or 100) / 100 }}; --logo-transform-origin: {{ 'left center' if branding.logo_alignment == 'left' else 'right center' if branding.logo_alignment == 'right' else 'center center' }}"><img class="company-profile-logo" src="/app/companies/{{ company.id }}/logo?v={{ logo_version }}&amp;render=1" alt="Logo de {{ company.legal_name }}"></span>
+    <span class="company-profile-logo-frame logo-fit-{{ branding.logo_fit or 'contain' }} logo-align-{{ branding.logo_alignment or 'center' }} logo-bg-{{ branding.logo_background or 'white' }}" data-logo-display data-rendered-logo style="--logo-scale: {{ (branding.logo_scale or 100) / 100 }}; --logo-transform-origin: {{ 'left center' if branding.logo_alignment == 'left' else 'right center' if branding.logo_alignment == 'right' else 'center center' }}"><img class="company-profile-logo" src="/app/companies/{{ company.id }}/logo?variant=profile&amp;v={{ logo_version }}" alt="Logo de {{ company.legal_name }}"></span>
   {% else %}
     <div class="company-avatar xl">{{ company.legal_name[:2]|upper }}</div>
   {% endif %}
@@ -132,9 +132,9 @@
       <div class="brand-upload-zone" data-logo-dropzone tabindex="0" role="button" aria-label="Seleccionar logo de la empresa">
         <input id="companyLogoInput" class="brand-upload-input" type="file" name="logo" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" required>
         <div class="brand-upload-preview">
-          {% if branding.logo_bytes %}<img id="companyLogoPreview" src="/app/companies/{{ company.id }}/logo?v={{ logo_version }}" alt="Logo actual de {{ company.legal_name }}"><div id="companyLogoPlaceholder" class="brand-upload-placeholder hidden">{{ branding.document_prefix }}</div>{% else %}<div id="companyLogoPlaceholder" class="brand-upload-placeholder">{{ branding.document_prefix }}</div><img id="companyLogoPreview" class="hidden" alt="Vista previa del logo">{% endif %}
+          {% if branding.logo_bytes %}<img id="companyLogoPreview" src="/app/companies/{{ company.id }}/logo?variant=profile&amp;v={{ logo_version }}" alt="Logo actual de {{ company.legal_name }}"><div id="companyLogoPlaceholder" class="brand-upload-placeholder hidden">{{ branding.document_prefix }}</div>{% else %}<div id="companyLogoPlaceholder" class="brand-upload-placeholder">{{ branding.document_prefix }}</div><img id="companyLogoPreview" class="hidden" alt="Vista previa del logo">{% endif %}
         </div>
-        <div><b>Elegí o arrastrá el logo</b><span>PNG, JPG/JPEG o WEBP · hasta 8 MB. El sistema lo ajusta automáticamente sin deformarlo.</span><small id="companyLogoFileName">{% if branding.logo_filename %}Actual: {{ branding.logo_filename }}{% else %}Ningún archivo seleccionado{% endif %}</small></div>
+        <div><b>Elegí o arrastrá el logo</b><span>PNG, JPG/JPEG o WEBP · hasta 8 MB. El sistema lo ajusta automáticamente sin deformarlo. Para imprimir con nitidez, usá el archivo original de mayor resolución.</span><small id="companyLogoFileName">{% if branding.logo_filename %}Actual: {{ branding.logo_filename }}{% else %}Ningún archivo seleccionado{% endif %}</small></div>
       </div>
       <div id="companyLogoClientError" class="logo-client-error" {% if not request.query_params.get('logo_error') %}hidden{% endif %}>{{ request.query_params.get('logo_error') or '' }}</div>
       <div class="form-actions"><button class="btn ghost" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit">Guardar logo</button></div>
@@ -145,13 +145,14 @@
       <form method="post" action="/app/companies/{{ company.id }}/branding" class="form-grid" data-logo-settings-form>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <section class="logo-adjuster span-2" aria-label="Ajustes visuales del logo">
-          <div class="logo-adjuster-intro"><span class="eyebrow">PERSONALIZACIÓN DEL LOGO</span><b>Ajustá cómo se presenta esta empresa</b><small>Los cambios se guardan por empresa y no afectan los logos de otros clientes.</small></div>
+          <div class="logo-adjuster-intro"><span class="eyebrow">PERSONALIZACIÓN DEL LOGO</span><b>Ajustá cómo se presenta esta empresa</b><small>Los ajustes del membrete no reducen el logo del directorio. Se guardan solo para esta empresa.</small></div>
           <div class="logo-adjuster-preview-area">
             <div class="logo-adjuster-preview-label"><span>VISTA PREVIA DEL MEMBRETE</span><small>{{ company.trade_name or company.legal_name }}</small></div>
             <div id="companyLogoSettingsPreview" class="logo-adjuster-preview logo-fit-{{ branding.logo_fit or 'contain' }} logo-align-{{ branding.logo_alignment or 'center' }} logo-bg-{{ branding.logo_background or 'white' }}" data-logo-display data-rendered-logo style="--logo-scale: {{ (branding.logo_scale or 100) / 100 }}; --logo-transform-origin: {{ 'left center' if branding.logo_alignment == 'left' else 'right center' if branding.logo_alignment == 'right' else 'center center' }}">
               {% if branding.logo_bytes %}<img src="/app/companies/{{ company.id }}/logo?v={{ logo_version }}&amp;render=1" alt="Vista previa del logo de {{ company.legal_name }}">{% else %}<span class="logo-adjuster-placeholder">{{ branding.document_prefix }}<small>El logo aparecerá aquí</small></span>{% endif %}
             </div>
           </div>
+          <div class="logo-context-note"><strong>Logo en tarjetas y expediente</strong><span>Se ajusta automáticamente a la forma del logo, sin recortarlo. Los controles de abajo personalizan el membrete.</span></div>
           <div class="logo-adjuster-fields">
             <label>Ajuste de imagen
               <select name="logo_fit" data-logo-fit>
