@@ -254,6 +254,15 @@ async def create_vacation_v24(
             return _error("/app/vacations", "Para completar el registro indicá los días efectivamente utilizados.", "vacationModal")
         if end_date and end_date > date.today():
             return _error("/app/vacations", "Una vacación completada no puede finalizar en una fecha futura.", "vacationModal")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, employee.id, start_date, end_date, status_value):
+        return _error("/app/vacations", "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.", "vacationModal")
+    paid_amount = _clean(form.get("paid_amount"), 30)
+    payment_date = _clean(form.get("payment_date"), 20)
+    if paid_amount and (not paid_amount.isascii() or not paid_amount.isdigit() or not 0 < int(paid_amount) <= 1000000000000):
+        return _error("/app/vacations", "Ingresá un importe vacacional entero positivo.", "vacationModal")
+    if (payment_date and _date(payment_date) is None) or (paid_amount and not payment_date):
+        return _error("/app/vacations", "Registrá la fecha real válida del pago vacacional.", "vacationModal")
     notes = _clean(form.get("notes"), 3000)
     if suggestion.value and entitled_days != int(suggestion.value):
         control = f"Referencia automática art. 218: {int(suggestion.value)} días; registro manual: {entitled_days} días."
@@ -268,6 +277,8 @@ async def create_vacation_v24(
         end_date=end_date,
         status_value=status_value,
         notes=notes,
+        paid_amount=paid_amount,
+        payment_date=payment_date,
         user=user,
         db=db,
     )

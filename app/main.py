@@ -9190,7 +9190,11 @@ def vacations_page(
     })
     companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
     filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
+    from .vacation_control import employee_control
+    selected_worker = db.get(Employee, selected_employee_id) if selected_employee_id else None
+    annual_control = employee_control(db, selected_worker, current_paraguay_date()) if selected_worker and selected_worker.company_id in company_ids else None
     return render(request, "vacations.html", db, user, employees=employees, filter_employees=filter_employees,
+                  annual_control=annual_control,
                   companies=companies, selected_company_id=selected_company_id,
                   selected_employee_id=selected_employee_id,
                   history_page=history, history_prev_query=history_prev_query,
@@ -9344,6 +9348,9 @@ def create_vacation(
         raise HTTPException(422, "La fecha de pago vacacional es inválida.") from None
     if paid_amount.strip() and paid_on is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, employee_id, start_date, end_date, status_value):
+        raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
     item = Vacation(employee_id=employee_id, period_year=period_year, entitled_days=entitled_days, used_days=used_days, start_date=start_date, end_date=end_date, status=status_value, notes=notes.strip(),
                     paid_amount=int(paid_amount.strip()) if paid_amount.strip() else None, payment_date=paid_on)
     db.add(item)
@@ -12393,6 +12400,9 @@ async def api_create_vacation(
         payment_amount = _api_int(payload["paid_amount"], "paid_amount", minimum=1, maximum=1000000000000)
         if payment_on is None:
             raise HTTPException(422, "La fecha real del pago vacacional es obligatoria.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, employee.id, start, end, status_value):
+        raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas.")
     item = Vacation(employee_id=employee.id, period_year=year, entitled_days=entitled, used_days=used,
                     start_date=start, end_date=end, status=status_value, notes=notes,
                     paid_amount=payment_amount, payment_date=payment_on)
@@ -12453,6 +12463,9 @@ async def api_update_vacation(
         item.payment_date = _api_date(payload["payment_date"], "payment_date")
     if item.paid_amount and not item.payment_date:
         raise HTTPException(422, "La fecha de pago es obligatoria cuando hay pago vacacional.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, item.employee_id, start, end, status_value, exclude_id=item.id):
+        raise HTTPException(409, "Ya existe otro goce aprobado o completado con las mismas fechas.")
     item.period_year, item.entitled_days, item.used_days = year, entitled, used
     item.start_date, item.end_date, item.status, item.notes = start, end, status_value, notes
     from .vacation_salary_link import synchronize_vacation_draft

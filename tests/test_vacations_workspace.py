@@ -127,6 +127,7 @@ def test_vacation_create_checks_dates_days_and_redirects_to_detail(web_case):
         "entitled_days": "18", "used_days": "5", "status": "Completada",
         "start_date": "2026-08-01", "end_date": "2026-08-18",
         "notes": "Cargado con respaldo sintético",
+        "paid_amount": "1217600", "payment_date": "2026-07-31",
     }
     # El flujo profesional v24 devuelve al formulario con el error, en vez
     # de mostrar una página HTTP 422; no debe guardar el movimiento inválido.
@@ -148,6 +149,13 @@ def test_vacation_create_checks_dates_days_and_redirects_to_detail(web_case):
     assert target.status_code == 200
     assert "Movimiento sintético" not in target.text
     assert "Cargado con respaldo sintético" in target.text
+    db.expire_all()
+    saved = db.scalar(select(Vacation).where(Vacation.employee_id == employee.id))
+    assert saved.paid_amount == 1217600
+    assert saved.payment_date == date(2026, 7, 31)
+    duplicate = client.post("/app/vacations", data=data, follow_redirects=False)
+    assert duplicate.status_code == 303
+    assert "form_error=" in duplicate.headers["location"]
 
 
 def test_other_table_filters_remain_intact_and_vacation_filters_not_duplicated():

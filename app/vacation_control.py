@@ -1,0 +1,80 @@
+"""Advisory annual control. Historical movements are never treated as reconciled balances."""
+from collections import defaultdict
+from datetime import date
+
+from sqlalchemy import select, func
+
+from .labor_calculator import anniversary
+from .labor_rules import completed_years, vacation_entitlement_days
+from .models import EmployeeEvent, Vacation
+from .legacy_vacation_import import EVENT_TYPE
+
+INACTIVE = {"Anulada", "Rechazada", "Cancelada"}
+ACTIVE_GO = {"Aprobada", "Completada"}
+
+
+def annual_control(admission, as_of, records):
+    """Period year means year in which the service anniversary is acquired.
+
+    Recorded entitlements may be grants or repeated snapshots, so do not
+    silently treat their sum as a legally verified entitlement.
+    """
+    groups = defaultdict(list)
+    for record in records:
+        if record.status not in INACTIVE:
+            groups[record.period_year].append(record)
+    periods = {}
+    for year_no in range(1, completed_years(admission, as_of) + 1):
+        acquired = anniversary(admission, year_no)
+        periods[acquired.year] = (acquired, anniversary(admission, years=year_no, months=6),
+                                  int(vacation_entitlement_days(admission, acquired).value))
+    result = []
+    for year in sorted(set(periods) | set(groups), reverse=True):
+        acquired, deadline, legal_days = periods.get(year, (None, None, 0))
+        rows = groups[year]
+        granted = sum(max(0, int(x.entitled_days or 0)) for x in rows)
+        used = sum(max(0, int(x.used_days or 0)) for x in rows if x.status == "Completada")
+        scheduled = sum(max(0, int(x.entitled_days or 0)) for x in rows
+                        if x.status == "Aprobada" and x.start_date and x.end_date)
+        warnings = []
+        if not acquired:
+            warnings.append("Año sin aniversario adquirido; revisar asignación.")
+        if len(rows) > 1:
+            warnings.append("Múltiples movimientos: conciliar concesiones y fraccionamientos.")
+        if granted > legal_days and acquired:
+            warnings.append("Concesión superior al mínimo: verificar beneficio o duplicación.")
+        if any(x.used_days and x.status != "Completada" for x in rows):
+            warnings.append("Días usados en un movimiento no completado.")
+        if used > legal_days and acquired:
+            warnings.append("Uso superior a la referencia legal; revisar respaldo.")
+        if any(x.status == "Completada" and (not x.paid_amount or not x.payment_date) for x in rows):
+            warnings.append("Hay movimientos completados sin pago documentado.")
+        dated = sorted((x.start_date, x.end_date) for x in rows if x.status in ACTIVE_GO and x.start_date and x.end_date)
+        if any(b[0] <= a[1] for a,b in zip(dated, dated[1:])):
+            warnings.append("Fechas de goce superpuestas; revisar duplicación.")
+        if deadline and as_of > deadline and used < legal_days:
+            warnings.append("Plazo de goce superado según referencia; verificar arts. 221–223.")
+        result.append(dict(year=year, acquired=acquired, deadline=deadline, legal_days=legal_days,
+                           granted=granted, used=used, scheduled=scheduled, records=len(rows),
+                           recorded_balance=granted-used, warnings=warnings))
+    return result
+
+
+def employee_control(db, employee, today):
+    as_of = min(today, employee.termination_date) if employee.termination_date else today
+    records = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)))
+    history_count = db.scalar(select(func.count(EmployeeEvent.id)).where(
+        EmployeeEvent.employee_id == employee.id, EmployeeEvent.event_type == EVENT_TYPE)) or 0
+    return dict(employee=employee, as_of=as_of, periods=annual_control(employee.admission_date, as_of, records),
+                historical_count=history_count)
+
+
+def duplicate_go(db, employee_id, start, end, status, exclude_id=None):
+    """Only block exact duplicate dates; distinct allocations may overlap legitimately."""
+    if status not in ACTIVE_GO or not start or not end:
+        return False
+    query = select(Vacation.id).where(Vacation.employee_id == employee_id,
+            Vacation.start_date == start, Vacation.end_date == end, Vacation.status.in_(ACTIVE_GO))
+    if exclude_id is not None:
+        query = query.where(Vacation.id != exclude_id)
+    return db.scalar(query.limit(1)) is not None
