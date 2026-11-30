@@ -19,12 +19,13 @@
       <p class="dl-caption" data-attendance-status role="status" aria-live="polite">{% if values.get('attendance_source_id') %}Asistencia del cálculo aprobado #{{ values.attendance_source_id }}.{% else %}Sin asistencia aprobada para este mes; indicá los días reales.{% endif %}</p>
     </details>
   </div>
-  <section class="dl-salary-novelties" data-salary-novelties aria-labelledby="salary-novelties-heading">
+  <details class="dl-salary-novelties" data-salary-novelties aria-labelledby="salary-novelties-heading" {% if values.get('novelties_applied') == 'on' or values.get('novelties_attendance_confirmed') == 'on' or values.get('advances_confirmed') == 'on' or error_field in ['novelties_fingerprint','advances','days_paid','days_worked','hours_worked'] %}open{% endif %}>
+    <summary><span id="salary-novelties-heading">Novedades y anticipos del mes</span><small data-novelties-status role="status" aria-live="polite">{% if company_id and employee_id %}Consultando movimientos…{% else %}Seleccioná un funcionario para consultar.{% endif %}</small></summary>
+    <div class="dl-novelties-body">
     <input type="hidden" name="novelties_applied" value="{{ values.get('novelties_applied','') }}">
     <input type="hidden" name="novelties_attendance_confirmed" value="{{ values.get('novelties_attendance_confirmed','') }}">
     <input type="hidden" name="novelties_fingerprint" value="{{ values.get('novelties_fingerprint','') }}">
-    <h3 id="salary-novelties-heading">Conciliación del salario con las novedades</h3>
-    <p class="dl-caption" data-novelties-status role="status" aria-live="polite">Consultando vacaciones, sanciones, permisos, reposos y jornadas registradas.</p>
+    <div class="dl-novelties-actions"><button type="button" class="dl-button dl-outline" data-refresh-novelties>Actualizar novedades</button></div>
     <div class="dl-novelties-metrics">
       <div><small>Días sin goce identificados</small><strong data-novelties-paid>—</strong></div>
       <div><small>Jornadas con horas registradas</small><strong data-novelties-work>—</strong></div>
@@ -55,7 +56,8 @@
       </div>
     </div>
     <p class="dl-caption">No se descuentan automáticamente vacaciones remuneradas ni reposos sin tratamiento confirmado. Los días pagados no equivalen siempre a los efectivamente trabajados.</p>
-  </section>
+    </div>
+  </details>
   {% if employee and not salary_history %}
   <details class="dl-inline-editor" {% if values.get('salary_base_verified') == 'on' %}open{% endif %}>
     <summary>Verificar salario sin historial</summary>
