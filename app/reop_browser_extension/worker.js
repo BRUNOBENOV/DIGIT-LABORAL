@@ -7,6 +7,9 @@ const SALARY_PATH = "/liquidacion_salario_list.php";
 const EXPIRES = "digit-reop-expiry";
 const STATE = "digit-reop-pending";
 const TRACKING = "digit-reop-tracking";
+const DELIVERED = "digit-reop-delivered-fingerprints";
+const DELIVERED_TTL = 30 * 60 * 1000;
+const DELIVERED_EXPIRY = "digit-reop-delivered-expiry";
 const PORTAL_TAB = "digit-reop-tab";
 const MAX_BYTES = 5 * 1024 * 1024;
 const TTL = 10 * 60 * 1000;
@@ -181,6 +184,21 @@ async function readTracking() {
   return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.expiresAt > now));
 }
 
+async function readDelivered() {
+  const entries = (await chrome.storage.session.get(DELIVERED))[DELIVERED] || {};
+  const now = Date.now();
+  return Object.fromEntries(Object.entries(entries).filter(([, expiry]) => Number.isFinite(expiry) && expiry > now));
+}
+function deliveryKey(entry) {
+  return [entry.patronal, entry.period, entry.sha256].join(":");
+}
+async function rememberDelivery(entry) {
+  const entries = await readDelivered();
+  entries[deliveryKey(entry)] = Date.now() + DELIVERED_TTL;
+  await chrome.storage.session.set({[DELIVERED]: entries});
+  await chrome.alarms.create(DELIVERED_EXPIRY, {when: Math.min(...Object.values(entries))});
+}
+
 function sameSource(entry, sender) {
   return entry?.sourceTab === sender.tab.id && entry.sourceDocument === sender.documentId;
 }
@@ -313,7 +331,8 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
   if (existing) throw new Error("Ya hay un lote pendiente. Adjuntalo o descartalo desde el asistente en REOP.");
   // The pending handoff is consumed after delivery, but the workbook stays in tracking.
   // Deduplicate the same workbook even across new batch IDs; corrected files have a different hash.
-  const alreadyDelivered = Object.values(await readTracking()).some(entry =>
+  const delivered = await readDelivered();
+  const alreadyDelivered = Boolean(delivered[deliveryKey(message)]) || Object.values(await readTracking()).some(entry =>
     entry.patronal === message.patronal && entry.period === message.period &&
     entry.sha256 === message.sha256);
   if (alreadyDelivered) {
@@ -443,12 +462,18 @@ chrome.runtime.onMessage.addListener(reply(async (message, sender) => {
     targetDocument: sender.documentId, expiresAt, progress: null,
   };
   await chrome.storage.session.set({[TRACKING]: entries});
+  await rememberDelivery(pending);
   await clearPending();
   return {base64: pending.base64, filename, expiresAt};
 }));
 
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === EXPIRES) serialize(readPending).catch(() => {});
+  if (alarm.name === DELIVERED_EXPIRY) serialize(async () => {
+    const entries = await readDelivered();
+    await chrome.storage.session.set({[DELIVERED]: entries});
+    if (Object.keys(entries).length) await chrome.alarms.create(DELIVERED_EXPIRY, {when: Math.min(...Object.values(entries))});
+  }).catch(() => {});
   if (alarm.name === IPS_EXPIRES) {
     serialize(() => chrome.storage.session.remove(IPS_CAPTURE)).catch(() => {});
   }

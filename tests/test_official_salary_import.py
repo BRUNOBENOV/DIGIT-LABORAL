@@ -283,7 +283,7 @@ def test_missing_details_blocked(monkeypatch):
             gross=3000000, total_discounts=270000, net=2730000,
             other_discount_note="",
         ), SimpleNamespace(
-            id=3, employee_code=3, full_name="PEREZ JUAN",
+            id=3, employee_code=3, company_id=company.id, full_name="PEREZ JUAN",
             document_number="1234567", branch_id=None, admission_date=date(2020, 1, 1),
             termination_date=None, payment_frequency="Mensual", ips_contributor=True,
         ), None)]
@@ -375,3 +375,22 @@ def test_rei_never_uses_employee_base_salary_without_saved_salary_record(monkeyp
     )
     assert rows == []
     assert any("no hay salarios guardados" in e for e in errors)
+
+
+def test_reop_preflight_rejects_same_document_across_legajos(monkeypatch):
+    company, line, employee, detail = fixture_records(monkeypatch)
+    other = SimpleNamespace(**vars(employee))
+    other.id, other.employee_code, other.document_number = 4, 10, "0" + employee.document_number
+    monkeypatch.setattr(service, "_source", lambda *args: (
+        SimpleNamespace(status="Cerrada"), [(line, employee, detail), (line, other, detail)]))
+    _, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="auto")
+    assert any("documento duplicado para esta patronal y período" in error for error in errors)
+
+
+def test_reop_preflight_invalid_extra_hours_and_payment_override(monkeypatch):
+    company, _, employee, detail = fixture_records(monkeypatch)
+    detail.extra_hours = "NaN"
+    _, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="auto",
+        payment_overrides={str(employee.id): "99"})
+    assert any("horas extraordinarias guardadas fuera" in error for error in errors)
+    assert any("forma de pago inválida o sin confirmar" in error for error in errors)

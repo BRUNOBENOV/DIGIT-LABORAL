@@ -172,6 +172,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
             errors.append("REI: confirmá cómo están ordenados los nombres en el legajo.")
         if rei_category and not re.fullmatch(r"[A-Za-z0-9]{1,3}", rei_category):
             errors.append("REI: categoría de asegurado inválida.")
+    identities: dict[tuple[str, str], str] = {}
     for line, employee, detail in records:
         context = f"{employee.full_name} (legajo {employee.employee_code or employee.id})"
         err: list[str] = []
@@ -193,6 +194,19 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         ci = _text(employee.document_number)
         if not ci or not re.fullmatch(r"[0-9A-Za-z-]{2,40}", ci):
             err.append("documento de identidad ausente o con formato inválido")
+        # One worker per employer and salary month, regardless of legajo.
+        # Preserve the original document in the file; normalize only for comparison.
+        if patronal and ci:
+            canonical_ci = ci.lstrip("0") or "0" if ci.isascii() and ci.isdigit() else ci.upper()
+            key = (patronal.lstrip("0") or "0", canonical_ci)
+            if key in identities:
+                err.append(f"documento duplicado para esta patronal y período; coincide con {identities[key]}")
+            else:
+                identities[key] = context
+        if employee.company_id != company.id:
+            err.append("el legajo no pertenece a la empresa seleccionada")
+        if authority == "REOP" and row_payment not in REOP_PAYMENT_LABELS:
+            err.append("forma de pago inválida o sin confirmar")
         gross = _number(line.gross, "Bruto", err)
         discounts = _number(line.total_discounts, "Descuentos", err)
         net = _number(line.net, "Neto", err)
@@ -279,6 +293,8 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
             # REI informa los días remunerados guardados, que pueden incluir
             # vacaciones pagadas; no reutilizar las jornadas efectivas REOP.
             rei_days = getattr(detail, "days_rei", days) if detail is not None else days
+            if not isinstance(rei_days, int) or not 0 <= rei_days <= 31:
+                err.append("días remunerados REI ausentes o fuera del rango admitido")
             fields = [
                 patronal, "", ci, surname, given, cat, rei_days,
                 line.ips_base if line.ips_base is not None else 0,
@@ -300,10 +316,17 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 overtime_night = _number(detail.overtime_night, "Horas extras nocturnas", err)
                 if overtime_day + overtime_night != line.overtime:
                     err.append("las horas extras diurnas/nocturnas no concuerdan con el total guardado")
-                extra_hours = getattr(detail, "extra_hours", Decimal("0"))
+                try:
+                    extra_hours = Decimal(str(getattr(detail, "extra_hours", 0)))
+                    invalid_extra = not extra_hours.is_finite() or not 0 <= extra_hours <= 744
+                except (ValueError, TypeError, ArithmeticError):
+                    extra_hours, invalid_extra = Decimal(0), True
+                if invalid_extra:
+                    err.append("horas extraordinarias guardadas fuera del rango válido")
+                    extra_hours = Decimal(0)
                 if line.overtime and not getattr(detail, "extra_hours_documented", False):
                     err.append("faltan cantidades reales de horas extraordinarias (no solo montos) en el registro")
-                if line.overtime and (not extra_hours.is_finite() or extra_hours <= 0 or extra_hours > 744):
+                if line.overtime and not invalid_extra and extra_hours <= 0:
                     err.append("horas extraordinarias guardadas fuera del rango válido")
                 if detail.vacation_pay:
                     err.append("el pago vacacional debe revisarse en su comunicación específica")

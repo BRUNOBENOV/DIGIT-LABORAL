@@ -298,3 +298,20 @@ test('captura IPS con activeTab explícito, consumo único y ningún envío', as
   assert.deepEqual(bridge.tabActions, []);
   assert.equal((await bridge.external({type:'read-ips-planilla',protocol:1}, ipsSender)).ok, false);
 });
+
+
+test('mantiene la huella de una planilla anterior al entregar una rectificación en la misma pestaña', async () => {
+  const bridge = extension();
+  async function deliver(workbook) {
+    assert.equal((await bridge.external(workbook)).ok, true);
+    await bridge.click();
+    assert.equal((await bridge.internal({type:'info'})).ok,true);
+    assert.equal((await bridge.internal({type:'take', batchId:workbook.batchId,patronal:workbook.patronal})).ok,true);
+  }
+  await deliver(stage);
+  const revised=Buffer.from('PK\x03\x04 correction synthetic workbook');
+  await deliver({...stage,batchId:'8',base64:revised.toString('base64'),sha256:createHash('sha256').update(revised).digest('hex')});
+  const duplicate=await bridge.external({...stage,batchId:'9'});
+  assert.equal(duplicate.ok,false);
+  assert.match(duplicate.message,/misma planilla ya fue entregada/);
+});
