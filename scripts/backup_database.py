@@ -5,6 +5,9 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+import tempfile
+from contextlib import closing
 import subprocess
 import sys
 import zipfile
@@ -147,6 +150,28 @@ def _verify_zip(path: Path) -> None:
         corrupt = archive.testzip()
         if corrupt:
             raise RuntimeError(f"El ZIP generado no superó la comprobación CRC: {corrupt}")
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest.get("schema") != "system-backup-v2":
+            raise RuntimeError("Formato de respaldo no reconocido.")
+        entries = [manifest["database"], *manifest["legacy_uploads"]["files"],
+                   *manifest["application_storage"]["objects"]]
+        declared = [entry["archive_path"] for entry in entries]
+        if (len(set(declared)) != len(declared) or
+                sorted(archive.namelist()) != sorted([*declared, "manifest.json"])):
+            raise RuntimeError("El contenido del respaldo no coincide con su manifiesto.")
+        for entry in entries:
+            name = entry["archive_path"]
+            if name.startswith("/") or "\\" in name or any(
+                    part in {"", ".", ".."} for part in name.split("/")):
+                raise RuntimeError("Ruta no válida en el manifiesto.")
+            digest = hashlib.sha256()
+            size = 0
+            with archive.open(name) as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    size += len(chunk)
+            if size != entry["size"] or digest.hexdigest() != entry["sha256"]:
+                raise RuntimeError(f"El contenido no coincide con el manifiesto: {name}")
 
 
 def backup_sqlite() -> Path:
@@ -159,21 +184,29 @@ def backup_sqlite() -> Path:
     destination = BACKUPS / f"digit-laboral-{STAMP}.zip"
     database_archive_path = "database/digit_laboral.db"
     try:
-        with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.write(source, database_archive_path)
-            local_uploads = zip_supporting_files(archive)
-            storage_objects, skipped_unsafe = zip_storage_objects(archive)
-            write_manifest(
-                archive,
-                database_type="sqlite",
-                database_archive_path=database_archive_path,
-                database_size=source.stat().st_size,
-                database_sha256=_file_sha256(source),
-                local_uploads=local_uploads,
-                storage_objects=storage_objects,
-                skipped_unsafe_storage_keys=skipped_unsafe,
-                restore_command="Detené la aplicación y reemplazá la base SQLite por database/digit_laboral.db después de verificar el respaldo.",
-            )
+        # SQLite's backup API captures committed WAL pages and a consistent
+        # snapshot, unlike copying the live main database file directly.
+        with tempfile.TemporaryDirectory(dir=BACKUPS) as temporary:
+            snapshot = Path(temporary) / "snapshot.db"
+            with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as live, closing(sqlite3.connect(snapshot)) as copy:
+                live.backup(copy)
+                if copy.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise RuntimeError("La instantánea SQLite no superó quick_check.")
+            with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.write(snapshot, database_archive_path)
+                local_uploads = zip_supporting_files(archive)
+                storage_objects, skipped_unsafe = zip_storage_objects(archive)
+                write_manifest(
+                    archive,
+                    database_type="sqlite",
+                    database_archive_path=database_archive_path,
+                    database_size=snapshot.stat().st_size,
+                    database_sha256=_file_sha256(snapshot),
+                    local_uploads=local_uploads,
+                    storage_objects=storage_objects,
+                    skipped_unsafe_storage_keys=skipped_unsafe,
+                    restore_command="Restaurá primero en un entorno aislado y verificá los datos antes de reemplazar una base activa.",
+                )
         _verify_zip(destination)
     except Exception:
         destination.unlink(missing_ok=True)
@@ -243,10 +276,15 @@ def prune_local_backups(keep: int) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Genera un respaldo verificable de Digit Laboral.")
+    parser.add_argument("--verify", type=Path, help="Verifica un ZIP existente sin restaurarlo ni conectarse a la base.")
     parser.add_argument("--upload", action="store_true", help="Sube el ZIP al almacenamiento configurado.")
     parser.add_argument("--keep-local", type=int, default=7, help="Cantidad de respaldos locales a conservar.")
     args = parser.parse_args()
     try:
+        if args.verify:
+            _verify_zip(args.verify)
+            print("Respaldo verificado: CRC, tamaño y SHA-256 de todos los archivos.")
+            return 0
         path = backup_sqlite() if DATABASE_URL.startswith("sqlite") else backup_postgres()
         uploaded = upload_backup(path) if args.upload else ""
         prune_local_backups(args.keep_local)
