@@ -135,8 +135,10 @@ def entity_options(
             if numeric_ruc:
                 conditions.extend([ruc.contains(ruc_digits, autoescape=True), legacy_ruc.contains(ruc_digits, autoescape=True)])
             query = query.where(or_(*conditions))
-        priority = case((or_(*exact_matches), 0), else_=1)
-        rows = db.execute(query.order_by(priority, func.lower(Company.legal_name), Company.id).limit(limit+1)).all()
+        # Blank lists and exact ID lookups do not need relevance expressions.
+        # Preserve the ordering of actual search results.
+        ordering = [case((or_(*exact_matches), 0), else_=1)] if selected_id is None and term else []
+        rows = db.execute(query.order_by(*ordering, func.lower(Company.legal_name), Company.id).limit(limit+1)).all()
         items = [{"id": row.id, "label": _company_label(row), "name": row.legal_name,
                   "code": row.legacy_code or row.company_code, "description": f"RUC {row.ruc or 'sin registrar'} · {row.status}"} for row in rows[:limit]]
         if selected_id is not None and items:
@@ -170,8 +172,8 @@ def entity_options(
             if re.fullmatch(r"[\d.\-\s]+", term):
                 conditions.append(document.contains(re.sub(r"\D", "", term), autoescape=True))
             query = query.where(or_(*conditions))
-        priority = case((or_(func.cast(Employee.employee_code, String) == code_term, document == re.sub(r"\D", "", term)), 0), else_=1)
-        rows = db.execute(query.order_by(priority, func.lower(Employee.full_name), Employee.id).limit(limit+1)).all()
+        ordering = [case((or_(func.cast(Employee.employee_code, String) == code_term, document == re.sub(r"\D", "", term)), 0), else_=1)] if selected_id is None and term else []
+        rows = db.execute(query.order_by(*ordering, func.lower(Employee.full_name), Employee.id).limit(limit+1)).all()
         items = [{"id": row.id, "label": f"{row.employee_code or 'Sin legajo'} - {row.full_name}",
                   "name": row.full_name, "code": row.employee_code, "document": row.document_number,
                   "company_id": row.company_id,
