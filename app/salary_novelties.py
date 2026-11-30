@@ -177,6 +177,16 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
                         "detail": "Revisar fechas y respaldo; no se descuenta automáticamente",
                         "id": f"evento:{event.id}"})
 
+    attendance_conflict = any(hours > 24 for hours in regular.values()) or bool(set(regular) & (paid | unpaid))
+    if attendance_conflict:
+        unresolved = True
+        warnings.append("La asistencia coincide con descansos/ausencias o supera 24 horas en una fecha. Revisá los registros antes de usarla.")
+    employee = db.get(Employee, employee_id)
+    if not employee or employee.company_id != company_id:
+        raise ValueError("El funcionario no corresponde a la empresa seleccionada.")
+    partial_employment = employee.admission_date > first or bool(employee.termination_date and employee.termination_date < last)
+    if partial_employment:
+        warnings.append("Ingreso o egreso dentro o fuera del mes: revisá el período efectivo del vínculo; no se propone una base completa de 30 días.")
     conflict = paid & unpaid
     if conflict:
         unresolved = True
@@ -193,7 +203,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         warnings.append("Las horas registradas pueden ser parciales; confirmá que toda la asistencia del período esté cargada.")
 
     suggested = (30 - len(effective_unpaid)
-                 if pay_basis == "monthly" and effective_unpaid and not unresolved and not month31 and not conflict
+                 if pay_basis == "monthly" and effective_unpaid and not unresolved and not month31 and not conflict and not partial_employment
                  else None)
     if suggested is not None:
         suggested = max(0, suggested)
@@ -204,12 +214,13 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         "observed_worked_days": len(regular), "observed_ordinary_hours": str(sum(regular.values(), Decimal(0))),
         "daily_attendance": items, "suggested_paid_days": suggested,
         "can_apply_paid_days": suggested is not None,
-        "requires_review": unresolved or bool(conflict) or month31,
+        "requires_review": unresolved or bool(conflict) or month31 or partial_employment,
         "warnings": warnings,
     }
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
+    result["can_apply_attendance"] = bool(regular) and not attendance_conflict and not partial_employment
     result["advance_proposal"] = salary_advance_proposal(db, company_id, employee_id, period)
     return result
 
