@@ -42,6 +42,18 @@
       <button type="button" class="dl-button dl-outline" data-apply-attendance disabled>Usar jornadas y horas registradas</button>
       <a href="/app/calculation-operations?tipo=discipline&amp;company_id={{ company_id }}&amp;employee_id={{ employee_id }}" class="dl-button dl-outline">Revisar permisos y sanciones</a>
     </div>
+    <div class="dl-inline-editor">
+      <input type="hidden" name="advances_confirmed" value="{{ values.get('advances_confirmed','') }}">
+      <input type="hidden" name="advances_fingerprint" value="{{ values.get('advances_fingerprint','') }}">
+      <h4>Anticipos registrados para el mes</h4>
+      <p class="dl-caption" data-advances-status role="status" aria-live="polite">Consultando anticipos…</p>
+      <ul data-advances-events></ul>
+      <label class="dl-novelties-complete"><input type="checkbox" data-advances-complete> Confirmo la entrega de estos anticipos y que aún no fueron descontados.</label>
+      <div class="dl-novelties-actions">
+        <button type="button" class="dl-button dl-outline" data-apply-advances disabled>Usar anticipos registrados</button>
+        <a href="/app/calculation-operations?tipo=advance&amp;company_id={{ company_id }}&amp;employee_id={{ employee_id }}" class="dl-button dl-outline">Revisar anticipos</a>
+      </div>
+    </div>
     <p class="dl-caption">No se descuentan automáticamente vacaciones remuneradas ni reposos sin tratamiento confirmado. Los días pagados no equivalen siempre a los efectivamente trabajados.</p>
   </section>
   {% if employee and not salary_history %}
