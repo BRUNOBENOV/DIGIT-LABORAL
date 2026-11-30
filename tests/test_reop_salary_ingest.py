@@ -308,3 +308,17 @@ def test_reop_approval_rejects_tampered_amounts_even_with_explicit_status_reques
         with pytest.raises(ValueError, match="patronal"):
             validate_imported_reop_salary_for_approval(db, item, inputs_bad, saved)
         db.rollback()
+
+
+def test_preview_blocks_all_rows_that_map_to_same_legajo_and_month():
+    from app.reop_salary_ingest_routes import _match_rows
+    company_id, employee_id, ci = _test_company()
+    first = _excel_rows(ci=ci, duplicate_night=False)[0]
+    second = list(first)
+    second[0] = 97164
+    parsed = parse_reop_workbook(_workbook([first, second]), "source.xlsx")
+    with SessionLocal() as db:
+        rows, stats = _match_rows(db, db.get(Company, company_id), parsed)
+        assert all(row["employee_id"] == employee_id for row in rows)
+        assert stats["ready"] == 0 and stats["blocked"] == 2
+        assert any("mismo legajo y mes" in p for p in rows[0]["problems"])
