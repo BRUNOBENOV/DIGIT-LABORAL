@@ -101,3 +101,68 @@ def test_stale_novelty_snapshot_rejected_and_valid_monthly_salary_saved(web_case
     saved = db.scalar(select(CalculationRecord).where(
         CalculationRecord.calculation_type == "suite_salary"))
     assert json.loads(saved.input_json)["days_paid"] == "28"
+
+
+def add_advance(db, company, employee, *, amount=150000, period="2026-09", status="Pendiente", day=date(2026, 9, 5)):
+    op = LaborOperation(company_id=company.id, employee_id=employee.id,
+        operation_type="advance", title="Anticipo de prueba", effective_date=day,
+        amount=amount, status=status,
+        payload_json=json.dumps({"deduction_period": period, "payment_method": "Efectivo"}))
+    db.add(op)
+    db.commit()
+    return op
+
+
+def test_advance_proposal_only_matches_explicit_period_and_pending_records(web_case):
+    _, db, _, company, employee, _ = web_case
+    first = add_advance(db, company, employee)
+    add_advance(db, company, employee, amount=300000, period="2026-10")
+    proposal = salary_novelties(db, company.id, employee.id, "2026-09")["advance_proposal"]
+    assert proposal["can_apply"] and proposal["total"] == 150000
+    assert [r["id"] for r in proposal["rows"]] == [first.id]
+    add_advance(db, company, employee)
+    proposal = salary_novelties(db, company.id, employee.id, "2026-09")["advance_proposal"]
+    assert not proposal["can_apply"]
+    assert any("duplicados" in w for w in proposal["warnings"])
+
+
+def test_advance_draft_revalidates_and_does_not_change_original_status(web_case):
+    client, db, _, company, employee, _ = web_case
+    op = add_advance(db, company, employee)
+    proposal = salary_novelties(db, company.id, employee.id, "2026-09")["advance_proposal"]
+    data = salary(month="2026-09", advances="150000", discount_reason="Entrega de anticipo confirmada",
+        company_id=str(company.id), employee_id=str(employee.id), csrf_token=token(client),
+        advances_confirmed="on", advances_fingerprint=proposal["fingerprint"])
+    saved = client.post("/app/liquidaciones/guardar", data=data, follow_redirects=False)
+    assert saved.status_code == 303, saved.text[:400]
+    record = db.scalar(select(CalculationRecord).where(CalculationRecord.calculation_type == "suite_salary"))
+    assert json.loads(record.result_json)["advance_provenance"]["total"] == 150000
+    assert op.status == "Pendiente"
+    op.amount = 200000
+    db.commit()
+    approved = client.post(f"/app/calculations/{record.id}/status", data={
+        "csrf_token": token(client, f"/app/liquidaciones/{record.id}"), "status": "Aprobado"
+    }, follow_redirects=False)
+    assert approved.status_code == 409
+    db.expire_all()
+    assert db.get(CalculationRecord, record.id).status == "Borrador"
+
+
+def test_advance_already_discounted_is_not_reapplied(web_case):
+    _, db, _, company, employee, _ = web_case
+    add_advance(db, company, employee, status="Descontado")
+    p = salary_novelties(db, company.id, employee.id, "2026-09")["advance_proposal"]
+    assert p["total"] == 0 and not p["can_apply"]
+
+
+def test_attendance_with_conflicting_absence_cannot_be_applied(web_case):
+    _, db, _, company, employee, _ = web_case
+    day = date(2026, 9, 14)
+    add_novelty(db, company, employee, "Suspensión", day, day, "unpaid")
+    db.add(LaborOperation(company_id=company.id, employee_id=employee.id,
+        operation_type="hours", title="Marcación de prueba", effective_date=day, status="Aprobado",
+        payload_json=json.dumps({"regular_hours": 8})))
+    db.commit()
+    p = salary_novelties(db, company.id, employee.id, "2026-09")
+    assert not p["can_apply_attendance"] and not p["can_apply_paid_days"]
+    assert p["requires_review"]
