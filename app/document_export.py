@@ -840,6 +840,7 @@ def export_data_from_certificate(certificate: Any) -> ExportData:
             scale=getattr(branding, "logo_scale", 100) if branding else 100,
             alignment=getattr(branding, "logo_alignment", "center") if branding else "center",
             background=getattr(branding, "logo_background", "white") if branding else "white",
+            purpose="letterhead",
         ),
         logo_content_type=getattr(branding, "logo_content_type", "") if branding else "",
         primary_color=getattr(branding, "primary_color", "#173B86") if branding else "#173B86",
@@ -893,11 +894,11 @@ def _docx_header(document: Document, data: ExportData) -> None:
     table = document.add_table(rows=1, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
-    table.columns[0].width = Cm(4.0)
-    table.columns[1].width = Cm(12.8)
+    table.columns[0].width = Cm(5.2)
+    table.columns[1].width = Cm(11.6)
     left, right = table.rows[0].cells
-    left.width = Cm(4.0)
-    right.width = Cm(12.8)
+    left.width = Cm(5.2)
+    right.width = Cm(11.6)
     left.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
     right.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
     _set_cell_margins(left, top=150, start=100, bottom=150, end=100)
@@ -905,9 +906,9 @@ def _docx_header(document: Document, data: ExportData) -> None:
     p = left.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     if data.logo_bytes:
-        _set_cell_shading(left, "F7F9FC")
         try:
-            p.add_run().add_picture(io.BytesIO(data.logo_bytes), width=Cm(3.55))
+            # The rendered 2:1 letterhead carries the configured background.
+            p.add_run().add_picture(io.BytesIO(data.logo_bytes), width=Cm(4.7))
         except Exception:
             _set_cell_shading(left, data.primary_color.lstrip("#") or "173B86")
             r = p.add_run("DL")
@@ -928,7 +929,7 @@ def _docx_header(document: Document, data: ExportData) -> None:
     r = p.add_run(data.company_name.upper())
     r.bold = True
     r.font.name = "Aptos Display"
-    r.font.size = Pt(15.5)
+    r.font.size = Pt(13.5)
     r.font.color.rgb = RGBColor.from_string(data.primary_color.lstrip("#") or "173B86")
     details = []
     if data.company_ruc:
@@ -1301,8 +1302,8 @@ def build_pdf_bytes(data: ExportData) -> bytes:
         "Company",
         parent=styles["Heading1"],
         fontName="Helvetica-Bold",
-        fontSize=15.5,
-        leading=18,
+        fontSize=13.5,
+        leading=16,
         textColor=colors.HexColor(data.primary_color),
         spaceAfter=2,
     )
@@ -1368,24 +1369,26 @@ def build_pdf_bytes(data: ExportData) -> bytes:
     has_logo = False
     if data.logo_bytes:
         try:
-            logo_cell = Image(io.BytesIO(data.logo_bytes), width=34 * mm, height=14 * mm, kind="proportional")
+            logo_cell = Image(io.BytesIO(data.logo_bytes), width=47 * mm, height=23.5 * mm, kind="proportional")
             has_logo = True
         except Exception:
             logo_cell = Paragraph("<b>DL</b>", ParagraphStyle("DL", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=18, textColor=colors.white, alignment=TA_CENTER))
     else:
         logo_cell = Paragraph("<b>DL</b>", ParagraphStyle("DL", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=18, textColor=colors.white, alignment=TA_CENTER))
-    logo_background = colors.HexColor("#F7F9FC") if has_logo else colors.HexColor(data.primary_color)
+    logo_background = colors.white if has_logo else colors.HexColor(data.primary_color)
     header = Table(
         [[logo_cell, [Paragraph(escape(data.company_name.upper()), company_style), Paragraph(" · ".join(details), detail_style) if details else ""]]],
-        colWidths=[38 * mm, 130 * mm],
+        colWidths=[52 * mm, 116 * mm],
     )
     header.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (0, 0), logo_background),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                ("LEFTPADDING", (0, 0), (0, 0), 2),
+                ("RIGHTPADDING", (0, 0), (0, 0), 2),
+                ("LEFTPADDING", (1, 0), (1, 0), 10),
+                ("RIGHTPADDING", (1, 0), (1, 0), 4),
                 ("TOPPADDING", (0, 0), (-1, -1), 9),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
                 ("LINEBELOW", (0, 0), (-1, -1), 1.3, colors.HexColor(data.primary_color)),

@@ -7,6 +7,8 @@ from PIL import Image, ImageChops, ImageOps
 
 _CANVAS = (1100, 360)
 _BASE_BOX = (980, 280)
+_DOCUMENT_CANVAS = (1200, 600)
+_DOCUMENT_BOX = (1120, 540)
 _BACKGROUNDS = {
     "white": (255, 255, 255, 255),
     "transparent": (255, 255, 255, 0),
@@ -44,6 +46,7 @@ def prepare_company_logo(
     scale: int = 100,
     alignment: str = "center",
     background: str = "white",
+    purpose: str = "legacy",
 ) -> bytes | None:
     """Return a presentation-ready PNG without mutating the stored image."""
     if not logo_bytes:
@@ -55,18 +58,50 @@ def prepare_company_logo(
         scale = max(60, min(140, int(scale or 100)))
         with Image.open(io.BytesIO(logo_bytes)) as opened:
             image = trim_logo_margins(ImageOps.exif_transpose(opened))
-        target = tuple(max(1, round(d * scale / 100)) for d in _BASE_BOX)
+        canvas_size, base_box = (_DOCUMENT_CANVAS, _DOCUMENT_BOX) if purpose == "letterhead" else (_CANVAS, _BASE_BOX)
+        target = tuple(max(1, round(d * scale / 100)) for d in base_box)
         if fit == "cover":
             resized = ImageOps.fit(image, target, method=Image.Resampling.LANCZOS)
         else:
             # Clamp the complete image to the physical canvas, even at 140%.
-            resized = ImageOps.contain(image, tuple(min(a, b) for a, b in zip(target, _CANVAS)), method=Image.Resampling.LANCZOS)
-        canvas = Image.new("RGBA", _CANVAS, _BACKGROUNDS[background])
-        x = 0 if alignment == "left" else _CANVAS[0] - resized.width if alignment == "right" else (_CANVAS[0] - resized.width) // 2
-        y = (_CANVAS[1] - resized.height) // 2
+            resized = ImageOps.contain(image, tuple(min(a, b) for a, b in zip(target, canvas_size)), method=Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", canvas_size, _BACKGROUNDS[background])
+        x = 0 if alignment == "left" else canvas_size[0] - resized.width if alignment == "right" else (canvas_size[0] - resized.width) // 2
+        y = (canvas_size[1] - resized.height) // 2
         canvas.alpha_composite(resized, (x, y))
         output = io.BytesIO()
         canvas.save(output, format="PNG", optimize=True)
         return output.getvalue()
+    except (OSError, ValueError, TypeError, Image.DecompressionBombError):
+        return None
+
+
+def _artwork_png(image: Image.Image, maximum: tuple[int, int]) -> bytes:
+    # thumbnail() never interpolates a low-resolution original on upload.
+    image.thumbnail(maximum, Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    image.save(output, format="PNG", optimize=True)
+    return output.getvalue()
+
+
+def normalize_logo_source(content: bytes) -> tuple[bytes, str]:
+    """Keep the natural aspect ratio and useful resolution of new uploads."""
+    with Image.open(io.BytesIO(content)) as opened:
+        if opened.width * opened.height > 25_000_000:
+            raise ValueError("Logo exceeds pixel limit")
+        image = trim_logo_margins(ImageOps.exif_transpose(opened))
+    return _artwork_png(image, (1600, 1600)), "image/png"
+
+
+def prepare_logo_thumbnail(content: bytes | None, *, profile: bool = False) -> bytes | None:
+    """Recover visible artwork from old padded logos without altering the source."""
+    if not content:
+        return None
+    try:
+        with Image.open(io.BytesIO(content)) as opened:
+            if opened.width * opened.height > 25_000_000:
+                return None
+            image = trim_logo_margins(ImageOps.exif_transpose(opened))
+        return _artwork_png(image, (800, 800) if profile else (320, 320))
     except (OSError, ValueError, TypeError, Image.DecompressionBombError):
         return None

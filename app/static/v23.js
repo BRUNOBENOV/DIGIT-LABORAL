@@ -157,6 +157,7 @@
           if (!img || !display.hasAttribute('data-rendered-logo')) return;
           const url = new URL(img.src, window.location.href);
           url.searchParams.set('render', '1');
+          url.searchParams.set('variant', 'letterhead');
           url.searchParams.set('fit', fit);
           url.searchParams.set('scale', String(scale));
           url.searchParams.set('alignment', alignment);
