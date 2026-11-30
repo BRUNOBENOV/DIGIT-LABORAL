@@ -338,7 +338,7 @@ def test_report_excel_print_settings_and_empty_pdf():
     sheet=book["Informe"]
     assert sheet.print_title_rows == "$1:$2"
     assert sheet.page_setup.orientation == "landscape"
-    assert sheet.page_setup.paperSize == sheet.PAPERSIZE_A3
+    assert int(sheet.page_setup.paperSize) == int(sheet.PAPERSIZE_A3)
     assert sheet.page_setup.fitToWidth == 1
     assert "Sin registros para los filtros aplicados." in " ".join(
         p.extract_text() or "" for p in PdfReader(BytesIO(make_pdf(spec,[]))).pages)
