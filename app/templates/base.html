@@ -35,6 +35,7 @@
   {% if kind in ['salary','settlement'] %}<link rel="stylesheet" href="{{ url_for('static', path='calculator-quick.css') }}?v={{ app_version }}">{% endif %}
 
   <link rel="stylesheet" href="{{ url_for('static', path='company-logo-display.css') }}?v={{ app_version }}">
+  {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-polish-2744.css') }}?v={{ app_version }}">{% endif %}
   <style>
     .app-version-indicator{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;margin-left:auto;padding:7px 10px;border:1px solid #E1E7F0;border-radius:9px;background:#F2F5FA;color:#667085;font:650 .64rem/1.1 "Aptos","Segoe UI",Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
     .app-version-indicator .app-version-label{font-size:.54rem;letter-spacing:.1em;font-weight:850;color:#667085}
@@ -93,6 +94,10 @@
     <button class="workspace-sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Cerrar menú"></button>
     <nav class="modern-mobile-nav workspace-sidebar" id="modernMobileNav" aria-label="Secciones de Digit Laboral">
       <div class="workspace-sidebar-label">MENÚ PRINCIPAL</div>
+      <button type="button" class="workspace-quick-open" data-workspace-quick hidden aria-haspopup="dialog" aria-controls="workspaceQuickDialog" aria-keyshortcuts="Alt+K">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+        <span>Ir a un módulo</span><kbd>Alt K</kbd>
+      </button>
       {% if user.role == 'superadmin' %}
         <a class="workspace-home-link {{ 'active' if active_path.startswith('/admin') else '' }}" href="/admin"><span class="workspace-home-symbol">⌂</span><span>Administración general</span></a>
       {% else %}
@@ -177,6 +182,13 @@
     </nav>
     <main class="main-content" id="app-main-content" tabindex="-1">{% block content %}{% endblock %}</main>
   </div>
+  <dialog id="workspaceQuickDialog" class="workspace-quick-dialog" aria-labelledby="workspaceQuickTitle">
+    <div class="workspace-quick-head"><div><small>ACCESO RÁPIDO</small><h2 id="workspaceQuickTitle">Ir a un módulo</h2></div><button type="button" class="workspace-quick-close" data-workspace-close aria-label="Cerrar">×</button></div>
+    <label class="workspace-quick-search">Buscar módulo<input type="search" data-workspace-query autocomplete="off" placeholder="Ej. vacaciones, salarios, REOP…" aria-controls="workspaceQuickResults"></label>
+    <p class="workspace-quick-count" data-workspace-count aria-live="polite"></p>
+    <div id="workspaceQuickResults" class="workspace-quick-results"></div>
+    <div class="workspace-quick-footer"><button type="button" class="workspace-density-toggle" data-workspace-density aria-pressed="false">Vista compacta de tablas</button><small>Preferencia de este navegador · Esc para cerrar</small></div>
+  </dialog>
 {% else %}
   {% block public_content %}{% endblock %}
 {% endif %}
@@ -244,5 +256,6 @@
 <script src="{{ url_for('static', path='pagination.js') }}?v={{ app_version }}" defer></script>
 <script src="{{ url_for('static', path='maintenance-workspace-263.js') }}?v={{ app_version }}" defer></script>
 <script src="{{ url_for('static', path='ui-system-264.js') }}?v={{ app_version }}" defer></script>
+{% if user %}<script src="{{ url_for('static', path='workspace-polish-2744.js') }}?v={{ app_version }}" defer></script>{% endif %}
 </body>
 </html>

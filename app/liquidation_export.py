@@ -53,6 +53,14 @@ def build_liquidation_pdf(result):
             ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#f0f4f1")),
             ("VALIGN", (0,0), (-1,-1), "TOP"), ("BOTTOMPADDING", (0,0), (-1,-1), 6)])))
         flow.append(Spacer(1, 3*mm))
+        if state := result.get("document_state"):
+            flow.append(p(f"Registro #{state['calculation_id']} · Estado: {state['state']}",small))
+            if state.get("approved_amount") is not None:
+                flow.append(p(f"Importe aprobado: Gs. {gs(state['approved_amount'])}",small))
+            if state.get("payment_date"):
+                flow.append(p(f"Pago registrado: {state['payment_date']} · Gs. {gs(state['payment_amount'])}. Consultar comprobante en expediente.",small))
+            else:
+                flow.append(p("Este documento no acredita pago.",small))
         for fact in result.get("facts", []):
             flow.append(p(fact["label"] + ": " + fact["value"], small))
         table = [[p("Concepto", small), p("Base / cálculo", small), p("Haberes · Gs.", small), p("Descuentos · Gs.", small)]]
@@ -115,6 +123,10 @@ def build_liquidation_csv(result):
     for key, value in result["identity"].items():
         row(key, value)
     row("Fecha", result["issued_date"], "Período", result.get("period", ""))
+    if state := result.get("document_state"):
+        row("Registro",state["calculation_id"],"Estado",state["state"])
+        row("Importe aprobado",state["approved_amount"] if state["approved_amount"] is not None else "")
+        row("Pago registrado",state["payment_date"] or "",state["payment_amount"] if state["payment_amount"] is not None else "")
     row("Concepto", "Fórmula", "Referencia", "Haberes Gs.", "Descuentos Gs.")
     for direction in ("earnings", "deductions"):
         for item in result[direction]:

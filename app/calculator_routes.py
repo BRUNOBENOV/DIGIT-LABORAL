@@ -687,7 +687,7 @@ async def save_calculation(request: Request,
             raise HTTPException(409, "El cálculo no corresponde al egreso seleccionado.")
         linked_settlement = db.scalar(select(FinalSettlement).where(
             FinalSettlement.employee_exit_id == linked_exit.id
-        ))
+        ).with_for_update().execution_options(populate_existing=True))
         if not linked_settlement or linked_settlement.status not in {"Pendiente de Cálculo", "En Revisión"}:
             raise HTTPException(409, "Esta liquidación ya fue aprobada o pagada; no puede reemplazarse.")
         if (data.get("end_date") != linked_exit.effective_date.isoformat() or
@@ -795,8 +795,15 @@ def saved_result(db, user, record_id):
     item = db.get(CalculationRecord, record_id)
     if not item or item.source != SOURCE or item.company_id not in core.company_ids_for_user(db, user):
         raise HTTPException(404)
-    result = json.loads(item.result_json)
-    result["status"] = f"Registro #{item.id} · {item.status} · no acredita pago ni firma"
+    if item.calculation_type == "suite_settlement":
+        from .final_settlement_snapshot import settlement_document
+        try:
+            result = settlement_document(db,item)
+        except ValueError as exc:
+            raise HTTPException(409,str(exc)) from exc
+    else:
+        result = json.loads(item.result_json)
+        result["status"] = f"Registro #{item.id} · {item.status} · no acredita pago ni firma"
     return item, result
 
 

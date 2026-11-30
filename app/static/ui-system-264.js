@@ -1,6 +1,6 @@
 /* DigIT-Laboral 2.6.4 — mejoras progresivas globales */
 (() => {
-  const normalize = value => String(value || "").trim().toLocaleLowerCase("es");
+  const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("es");
   const safeText = node => normalize(node ? node.textContent : "");
 
   function enhanceForms(root) {
@@ -48,6 +48,8 @@
   function enhanceTables(root) {
     root.querySelectorAll(".table-wrap table:not([data-ui-no-enhance]):not([data-ui-enhanced])").forEach(table => {
       if (table.id === "employeeTable" || table.hasAttribute("data-server-paginated") || table.closest(".certificate-preview-shell,.certificate-print,.calendar-grid,.calendar-month,.print-sheet")) return;
+      const panel = table.closest(".table-panel");
+      if (table.closest("[data-server-search]") || panel?.querySelector(".experience-filter,form.search-form")) return;
       const head = table.tHead;
       const body = table.tBodies && table.tBodies[0];
       if (!head || !body || !head.rows.length) return;

@@ -15,14 +15,14 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A3, A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape as xml_escape
 from sqlalchemy import String, cast, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from .period_coverage import current_paraguay_date
 from .salary_history import salary_amount_on
 
@@ -259,7 +259,7 @@ def _payroll_line_query(company_ids: list[int], company_id: int | None, employee
 
     query = select(PayrollLine, Payroll, Employee, Company, PayrollComplianceDetail).join(
         Payroll, PayrollLine.payroll_id == Payroll.id
-    ).join(Employee, PayrollLine.employee_id == Employee.id).join(
+    ).join(Employee, (PayrollLine.employee_id == Employee.id) & (Employee.company_id == Payroll.company_id)).join(
         Company, Payroll.company_id == Company.id
     ).outerjoin(PayrollComplianceDetail, PayrollComplianceDetail.payroll_line_id == PayrollLine.id).where(
         Payroll.company_id.in_(company_ids)
@@ -309,7 +309,7 @@ def _payroll_line_query(company_ids: list[int], company_id: int | None, employee
 def _calculation_query(company_ids: list[int], company_id: int | None, employee_id: int | None, q: str, status_filter: str, year: int | None, period: str | None, spec: ReportSpec):
     query = select(CalculationRecord, Company, Employee).join(
         Company, CalculationRecord.company_id == Company.id
-    ).outerjoin(Employee, CalculationRecord.employee_id == Employee.id).where(
+    ).outerjoin(Employee, (CalculationRecord.employee_id == Employee.id) & (Employee.company_id == CalculationRecord.company_id)).where(
         CalculationRecord.company_id.in_(company_ids)
     )
     count_query = select(func.count(CalculationRecord.id)).select_from(CalculationRecord).where(
@@ -401,7 +401,7 @@ def _related_query(dataset: str, company_ids: list[int], company_id: int | None,
             query, count_query = query.where(Employee.id == employee_id), count_query.where(Employee.id == employee_id)
         return query, count_query
     if dataset == "medical_exam":
-        query = select(MedicalExam, Employee, Company).join(Employee, MedicalExam.employee_id == Employee.id).join(Company, MedicalExam.company_id == Company.id).where(MedicalExam.company_id.in_(company_ids))
+        query = select(MedicalExam, Employee, Company).join(Employee, (MedicalExam.employee_id == Employee.id) & (Employee.company_id == MedicalExam.company_id)).join(Company, MedicalExam.company_id == Company.id).where(MedicalExam.company_id.in_(company_ids))
         count_query = select(func.count(MedicalExam.id)).where(MedicalExam.company_id.in_(company_ids))
         if year is not None:
             clause = func.extract("year", MedicalExam.exam_date) == year
@@ -421,7 +421,7 @@ def _related_query(dataset: str, company_ids: list[int], company_id: int | None,
             query, count_query = query.where(clause), count_query.where(clause)
         return query, count_query
     if dataset == "operation":
-        query = select(LaborOperation, Employee, Company).join(Employee, LaborOperation.employee_id == Employee.id).join(Company, LaborOperation.company_id == Company.id).where(LaborOperation.company_id.in_(company_ids))
+        query = select(LaborOperation, Employee, Company).join(Employee, (LaborOperation.employee_id == Employee.id) & (Employee.company_id == LaborOperation.company_id)).join(Company, LaborOperation.company_id == Company.id).where(LaborOperation.company_id.in_(company_ids))
         count_query = select(func.count(LaborOperation.id)).where(LaborOperation.company_id.in_(company_ids))
         if year is not None:
             clause = func.extract("year", LaborOperation.effective_date) == year
@@ -447,7 +447,7 @@ def _related_query(dataset: str, company_ids: list[int], company_id: int | None,
             query, count_query = query.where(Employee.id == employee_id), count_query.where(Employee.id == employee_id)
         return query, count_query
     if dataset == "certificate":
-        query = select(GeneratedCertificate, Company, Employee).join(Company, GeneratedCertificate.company_id == Company.id).outerjoin(Employee, GeneratedCertificate.employee_id == Employee.id).where(GeneratedCertificate.company_id.in_(company_ids))
+        query = select(GeneratedCertificate, Company, Employee).join(Company, GeneratedCertificate.company_id == Company.id).outerjoin(Employee, (GeneratedCertificate.employee_id == Employee.id) & (Employee.company_id == GeneratedCertificate.company_id)).where(GeneratedCertificate.company_id.in_(company_ids))
         count_query = select(func.count(GeneratedCertificate.id)).where(GeneratedCertificate.company_id.in_(company_ids))
         if q:
             term = f"%{q}%"
@@ -484,7 +484,7 @@ def _related_query(dataset: str, company_ids: list[int], company_id: int | None,
             query, count_query = query.where(clause), count_query.where(clause)
         return query, count_query
     if dataset == "deadline":
-        query = select(LaborDeadline, Company, Employee).join(Company, LaborDeadline.company_id == Company.id).outerjoin(Employee, LaborDeadline.employee_id == Employee.id).where(LaborDeadline.company_id.in_(company_ids))
+        query = select(LaborDeadline, Company, Employee).join(Company, LaborDeadline.company_id == Company.id).outerjoin(Employee, (LaborDeadline.employee_id == Employee.id) & (Employee.company_id == LaborDeadline.company_id)).where(LaborDeadline.company_id.in_(company_ids))
         count_query = select(func.count(LaborDeadline.id)).where(LaborDeadline.company_id.in_(company_ids))
         if year is not None:
             clause = func.extract("year", LaborDeadline.due_date) == year
@@ -526,7 +526,10 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
     if dataset == "calculation":
         item, company, employee = value
         name = employee.full_name if employee else ""
-        return dict(zip(report_columns(spec), [_date(item.created_at), company.legal_name, name, _calculation_label(item.calculation_type), item.reference_period, item.amount, item.status, item.source, item.created_by]))
+        row=dict(zip(report_columns(spec), [_date(item.created_at), company.legal_name, name, _calculation_label(item.calculation_type), item.reference_period, item.amount, item.status, item.source, item.created_by]))
+        if spec.variant=="settlement" and item.calculation_type=="suite_settlement" and item.source=="Centro laboral" and employee:
+            row["_calculation_id"]=item.id
+        return row
     if dataset == "payroll_line":
         line, payroll, employee, company, detail = value
         values = [payroll.period, company.legal_name, employee.full_name, employee.section.name if employee.section else "", line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income, line.advances, line.ips_employee, line.total_discounts, line.gross, line.net, detail.days_worked if detail else "", str(detail.hours_worked) if detail else "", detail.family_allowance if detail else 0, detail.employer_ips if detail else 0]
@@ -564,6 +567,27 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
     return {}
 
 
+def additive_columns(spec):
+    """Only aggregate fields with an unambiguous additive meaning in stored rows.
+    Calculation history may include drafts and revisions: no misleading grand total.
+    """
+    if spec.dataset == "payroll":
+        return {"Bruto total (Gs.)": Payroll.total_gross, "IPS trabajador (Gs.)": Payroll.total_ips_employee,
+                "Descuentos (Gs.)": Payroll.total_discounts, "Neto (Gs.)": Payroll.total_net}
+    if spec.dataset == "payroll_line":
+        return {"Bruto (Gs.)": PayrollLine.gross, "IPS trabajador (Gs.)": PayrollLine.ips_employee,
+                "Descuentos (Gs.)": PayrollLine.total_discounts, "Neto (Gs.)": PayrollLine.net,
+                "IPS empleador (Gs.)": PayrollComplianceDetail.employer_ips}
+    if spec.dataset == "family_allowance":
+        return {"Bonificación familiar (Gs.)": PayrollComplianceDetail.family_allowance}
+    return {}
+
+
+def stored_row_totals(spec, rows):
+    return {name: sum(row.get(name) if isinstance(row.get(name), (int, Decimal)) else 0 for row in rows)
+            for name in additive_columns(spec)}
+
+
 def fetch_report(
     db: Session,
     spec: ReportSpec,
@@ -577,6 +601,7 @@ def fetch_report(
     page: int = 1,
     page_size: int = 25,
     sort: str | None = None,
+    *, export_limit: int | None = None,
 ) -> dict[str, Any]:
     """Return a tenant-scoped, database-paginated report result."""
     q = _clean_search(q)
@@ -709,11 +734,37 @@ def fetch_report(
     }
     ordered = order_column.desc() if descending else order_column.asc()
     query = query.order_by(None).order_by(ordered.nulls_last(), primary_ids[spec.dataset].asc())
-    # Count the fully filtered query itself so every joined filter is included in the total.
-    total_query = select(func.count()).select_from(query.order_by(None).subquery())
-    total = int(db.scalar(total_query) or 0)
+    # Aggregate over exactly the filtered query, before pagination.
+    aggregate_fields = additive_columns(spec)
+    # Keep original ORM FROM entities to preserve explicit and relationship joins.
+    # The database can prune columns unused by the outer aggregate.
+    aggregate_source = query.order_by(None).add_columns(
+        *[column.label(f"sum_{i}") for i,column in enumerate(aggregate_fields.values())]
+    ).subquery()
+    stats = db.execute(select(func.count(), *[
+        func.coalesce(func.sum(aggregate_source.c[f"sum_{i}"]),0)
+        for i in range(len(aggregate_fields))
+    ]).select_from(aggregate_source)).one()
+    total = int(stats[0])
+    totals = dict(zip(aggregate_fields, stats[1:]))
+    if export_limit is not None and total > export_limit:
+        return {"records": [], "total": total, "columns": report_columns(spec), "totals": totals,
+                "export_limit_exceeded": True}
     page = min(page, max(1, (total + page_size - 1) // page_size))
-    values = list(db.execute(query.offset((page - 1) * page_size).limit(page_size)).all())
+    if spec.dataset == "employee":
+        query = query.options(selectinload(Employee.company), selectinload(Employee.section))
+    elif spec.dataset in {"payroll_line", "family_allowance"}:
+        query = query.options(selectinload(Employee.section))
+    elif spec.dataset == "payroll":
+        query = query.options(selectinload(Payroll.company))
+    # One bounded query for export, not a separate count and offset for every 100 rows.
+    if export_limit is not None:
+        values = list(db.execute(query.limit(export_limit+1)).all())
+        if len(values) > export_limit:
+            return {"records": [], "total": len(values), "columns": report_columns(spec),
+                    "export_limit_exceeded": True}
+    else:
+        values = list(db.execute(query.offset((page - 1) * page_size).limit(page_size)).all())
     records = []
     for value in values:
         if spec.dataset in {"company", "payroll"}:
@@ -728,6 +779,7 @@ def fetch_report(
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size,
         "columns": report_columns(spec),
+        "totals": stored_row_totals(spec, records) if export_limit is not None else totals,
         "filters": {"company_id": company_id, "employee_id": employee_id, "q": q, "status": status_filter, "year": year, "period": period, "sort": sort or ""},
     }
 
@@ -741,7 +793,7 @@ def _xlsx_safe_cell(value: Any) -> Any:
         return "'" + value
     return value
 
-def make_xlsx(spec: ReportSpec, rows: list[dict[str, Any]]) -> bytes:
+def make_xlsx(spec: ReportSpec, rows: list[dict[str, Any]], metadata: dict | None = None) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Informe"
@@ -770,19 +822,44 @@ def make_xlsx(spec: ReportSpec, rows: list[dict[str, Any]]) -> bytes:
         sheet.column_dimensions[get_column_letter(idx)].width = max(12, min(38, width + 2))
     sheet.freeze_panes = "A3"
     sheet.auto_filter.ref = f"A2:{get_column_letter(max(1, len(report_columns(spec))))}{sheet.max_row}"
+    # The data sheet retains its original headers and rows for compatibility.
+    summary = workbook.create_sheet("Resumen")
+    summary.append(["DIGIT LABORAL · " + spec.label])
+    summary.merge_cells("A1:B1")
+    summary["A1"].font = Font(name="Aptos Display",size=14,bold=True,color="FFFFFF")
+    summary["A1"].fill = PatternFill("solid",fgColor="05256D")
+    summary.row_dimensions[1].height=28
+    summary.append(["Registros exportados",len(rows)])
+    for key,value in (metadata or {}).items():
+        summary.append([_xlsx_safe_cell(str(key)), _xlsx_safe_cell(value)])
+    if spec.note:
+        summary.append(["Nota",_xlsx_safe_cell(spec.note)])
+    totals = stored_row_totals(spec,rows)
+    if totals:
+        summary.append(["Totales de filas exportadas","Importes guardados; no acreditan pago"])
+        for key,value in totals.items():
+            summary.append([key,value])
+            summary.cell(summary.max_row,2).number_format='#,##0;[Red]-#,##0'
+    summary.column_dimensions["A"].width=40
+    summary.column_dimensions["B"].width=72
+    for row in summary.iter_rows(min_row=2):
+        row[0].font=Font(bold=True,color="173B78")
+        for cell in row:
+            cell.alignment=Alignment(vertical="top",wrap_text=True)
+    summary.freeze_panes="A2"
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
 
 
-def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "") -> bytes:
+def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "", metadata: dict | None = None) -> bytes:
     output = io.BytesIO()
     column_count = len(report_columns(spec))
     # A4 landscape makes 18-column payroll reports unreadable. Use the larger
     # paper format for data-dense exports, preserving every stored column.
     page = landscape(A3) if column_count > 12 else (landscape(A4) if column_count > 7 else A4)
     text_size = 7 if column_count > 12 else (8 if column_count > 7 else 9)
-    doc = SimpleDocTemplate(output, pagesize=page, rightMargin=10 * mm, leftMargin=10 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=spec.label)
+    doc = SimpleDocTemplate(output, pagesize=page, rightMargin=10 * mm, leftMargin=10 * mm, topMargin=12 * mm, bottomMargin=17 * mm, title=spec.label)
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("ReportTitle", parent=styles["Title"], alignment=TA_LEFT, textColor=colors.HexColor("#05256D"), fontName="Helvetica-Bold", fontSize=15, leading=18, spaceAfter=4)
     small_style = ParagraphStyle(
@@ -792,13 +869,39 @@ def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "
     elements = [Paragraph(spec.label, title_style), Paragraph(xml_escape(f"Digit Laboral · Emitido {current_paraguay_date().strftime('%d/%m/%Y')}" + (f" · {company_name}" if company_name else "")), small_style), Spacer(1, 4 * mm)]
     if spec.note:
         elements.extend([Paragraph(spec.note, small_style), Spacer(1, 3 * mm)])
-    headers = [Paragraph(str(column), small_style) for column in report_columns(spec)]
+    if metadata:
+        elements.append(Paragraph(xml_escape(" · ".join(f"{k}: {v}" for k,v in metadata.items())),small_style))
+    elements.append(Paragraph(f"Registros exportados: {len(rows)}",small_style))
+    totals = stored_row_totals(spec,rows)
+    if totals:
+        elements.append(Paragraph(xml_escape("Totales de filas exportadas: " + " · ".join(
+            f"{k}: {v:,.0f}".replace(",",".") for k,v in totals.items())),small_style))
+    elements.append(Spacer(1,3*mm))
+    header_style = ParagraphStyle("ReportHeader",parent=small_style,fontName="Helvetica-Bold",textColor=colors.white)
+    money_style = ParagraphStyle("ReportMoney",parent=small_style,alignment=TA_RIGHT)
+    columns = report_columns(spec)
+    headers = [Paragraph(xml_escape(str(column)),header_style) for column in columns]
     data = [headers]
+    def cell(row,column):
+        value=row.get(column)
+        is_money="(Gs.)" in column
+        text=(f"{value:,.0f}".replace(",",".") if is_money and isinstance(value,(int,Decimal))
+              else str(value if value is not None else ""))
+        return Paragraph(xml_escape(text).replace("\n","<br/>"), money_style if is_money else small_style)
     for row in rows:
-        data.append([Paragraph(str(row.get(column, "") if row.get(column) is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>"), small_style) for column in report_columns(spec)])
-    width = page[0] - 20 * mm
-    col_widths = [width / max(1, column_count)] * column_count
-    table = Table(data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
+        data.append([cell(row,column) for column in columns])
+    width = doc.width - 12  # frame padding
+    def weight(column):
+        if column in {"Funcionario","Empresa","Nombre comercial","Representante legal","Detalle","Observaciones","Descripción","Dirección","Correo","Título"}:
+            return 1.65
+        if "(Gs.)" in column:
+            return 1.1
+        if column in {"Código","Estado","Año","Año de periodo","Pago","IPS","Ingreso","Egreso","Desde","Hasta","Periodo"}:
+            return .78
+        return 1.0
+    weights=[weight(c) for c in columns]
+    col_widths=[width*w/sum(weights) for w in weights]
+    table = Table(data, colWidths=col_widths, repeatRows=1, hAlign="LEFT", splitInRow=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#05256D")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -813,5 +916,14 @@ def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]))
     elements.append(table)
-    doc.build(elements)
+    def footer(canvas, document):
+        canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor("#CFD8E5"))
+        canvas.line(10*mm,12*mm,page[0]-10*mm,12*mm)
+        canvas.setFont("Helvetica",8)
+        canvas.setFillColor(colors.HexColor("#52647D"))
+        canvas.drawString(10*mm,8*mm,"DIGIT LABORAL · Informe de registros guardados")
+        canvas.drawRightString(page[0]-10*mm,8*mm,f"Página {document.page}")
+        canvas.restoreState()
+    doc.build(elements,onFirstPage=footer,onLaterPages=footer)
     return output.getvalue()

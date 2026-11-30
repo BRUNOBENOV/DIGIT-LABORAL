@@ -264,3 +264,25 @@ def test_report_filter_form_does_not_offer_ignored_fields():
             assert response.status_code == 200
             assert 'name="year"' in response.text
             assert 'name="period"' not in response.text
+
+
+def test_report_export_summary_uses_only_additive_stored_amounts():
+    spec=REPORTS["planilla-de-pago"]
+    rows=[{"Bruto (Gs.)":1000,"Neto (Gs.)":910,"IPS trabajador (Gs.)":90},
+          {"Bruto (Gs.)":2000,"Neto (Gs.)":1820,"IPS trabajador (Gs.)":180}]
+    book=load_workbook(BytesIO(make_xlsx(spec,rows,metadata={"Empresa":"Prueba"})))
+    summary={r[0]:r[1] for r in book["Resumen"].values if r[0]}
+    assert summary["Registros exportados"]==2
+    assert summary["Bruto (Gs.)"]==3000
+    assert summary["Neto (Gs.)"]==2730
+    assert summary["Empresa"]=="Prueba"
+    assert book["Informe"].max_row==4
+    pdf=PdfReader(BytesIO(make_pdf(spec,rows,metadata={"Empresa":"Prueba"})))
+    text=" ".join(page.extract_text() for page in pdf.pages)
+    assert "Registros exportados: 2" in text
+    assert "Página 1" in text
+
+
+def test_history_does_not_sum_revisions():
+    from app.report_center import stored_row_totals
+    assert stored_row_totals(REPORTS["informes-salario"],[{"Importe (Gs.)":100},{"Importe (Gs.)":200}])=={}

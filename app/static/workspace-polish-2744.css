@@ -1,0 +1,34 @@
+/* Finishing layer for shared application chrome. Excludes printable documents. */
+@media screen {
+  .app-body .workspace-quick-open[hidden]{display:none!important}
+  .app-body .workspace-quick-open{display:flex;align-items:center;gap:9px;min-height:40px;width:calc(100% - 20px);margin:0 10px 10px;padding:9px 11px;border:1px solid rgba(255,255,255,.23);border-radius:9px;background:rgba(255,255,255,.10);color:#fff;font:inherit;font-size:.78rem;text-align:left;cursor:pointer}
+  .app-body .workspace-quick-open:hover{background:rgba(255,255,255,.18)}
+  .app-body .workspace-quick-open kbd{margin-left:auto;font:inherit;font-size:.62rem;white-space:nowrap;color:inherit}
+  .app-body .workspace-quick-dialog{box-sizing:border-box;width:min(560px,calc(100vw - 24px));max-height:min(82dvh,720px);padding:0;border:1px solid #d5e0ee;border-radius:16px;background:#fff;color:#172033;box-shadow:0 24px 80px #07162b55;overflow:auto}
+  .app-body .workspace-quick-dialog::backdrop{background:#07162b88}
+  .app-body .workspace-quick-head{display:flex;align-items:center;justify-content:space-between;padding:19px 20px 12px;gap:12px}
+  .app-body .workspace-quick-head small{font-size:.68rem;font-weight:800;letter-spacing:.1em;color:#315da8}
+  .app-body .workspace-quick-head h2{margin:3px 0 0;font-size:1.35rem;color:#172033}
+  .app-body .workspace-quick-close{width:40px;height:40px;border:1px solid #d8e2ee;border-radius:9px;background:#fff;color:#344660;font-size:1.5rem;cursor:pointer}
+  .app-body .workspace-quick-search{display:grid;gap:6px;margin:0 20px;font-size:.8rem;font-weight:650;color:#344660}
+  .app-body .workspace-quick-search input{width:100%;min-height:44px;border:1px solid #b7c7dc;border-radius:9px;background:#fff;color:#172033;padding:10px 12px;font:inherit}
+  .app-body .workspace-quick-count{margin:10px 20px;color:#52647d;font-size:.76rem}
+  .app-body .workspace-quick-results{display:grid;gap:3px;padding:0 12px 10px;max-height:43dvh;overflow:auto;overscroll-behavior:contain}
+  .app-body .workspace-quick-results a{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:42px;padding:9px 10px;border-radius:8px;color:#173457;text-decoration:none;font-size:.84rem}
+  .app-body .workspace-quick-results a small{color:#52647d;text-align:right;font-size:.72rem}
+  .app-body .workspace-quick-results a:hover,.app-body .workspace-quick-results a[aria-current=page]{background:#eaf1fc}
+  .app-body .workspace-quick-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:13px 20px;border-top:1px solid #e3eaf3;background:#f6f8fc;font-size:.78rem}
+  .app-body .workspace-quick-footer label{display:flex;align-items:center;gap:8px;color:#273b56;font-weight:650}
+  .app-body .workspace-quick-footer small{color:#52647d}
+  .app-body :is(.workspace-quick-open,.workspace-quick-close,.workspace-quick-results a,.workspace-quick-search input,.workspace-quick-footer input,.workspace-nav-link,.workspace-home-link):focus-visible{outline:2px solid #6798ee;outline-offset:3px}
+  .app-body .main-content :is(.table-sub,.field-hint,.ui-table-count){color:#52647d}
+  .app-body .main-content .table-panel .table-wrap>table:not([data-ui-no-enhance]) :is(td.money,td.amount,td.numeric){font-variant-numeric:tabular-nums;text-align:right}
+  .app-body.workspace-compact .main-content .table-panel .table-wrap>table:not([data-ui-no-enhance]) :is(th,td){padding-block:7px;line-height:1.35}
+  .app-body.workspace-compact .main-content .table-panel .table-wrap>table:not([data-ui-no-enhance]) :is(.btn,button.btn){min-height:34px;padding:6px 10px}
+  .app-body .main-content .table-panel .table-wrap{scrollbar-width:thin;scrollbar-color:#a5b8ce transparent}
+  @media(max-width:760px){.app-body .workspace-quick-open kbd{display:none}.app-body .workspace-quick-results a{align-items:flex-start;flex-direction:column;gap:3px}.app-body .workspace-quick-results a small{text-align:left}}
+  @media(prefers-reduced-motion:reduce){.app-body .workspace-quick-dialog *{scroll-behavior:auto!important;transition:none!important}}
+}
+@media print{.workspace-quick-open,.workspace-quick-dialog{display:none!important}}
+
+@media screen{.app-body .workspace-density-toggle{padding:9px 12px;border:1px solid #b7c7dc;border-radius:8px;background:white;color:#273b56;font:inherit;font-weight:650;cursor:pointer}.app-body .workspace-density-toggle[aria-pressed=true]{background:#eaf1fc;color:#173b86;border-color:#6798ee}.app-body .workspace-density-toggle:focus-visible{outline:2px solid #6798ee;outline-offset:3px}}

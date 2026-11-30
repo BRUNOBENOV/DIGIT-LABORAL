@@ -7652,17 +7652,11 @@ def _report_query_parameters(q, company_id, employee_id, status_filter, year, pe
 
 
 def _all_report_export_rows(db, spec, company_ids, company_id, employee_id, q, status_filter, year, period, sort):
-    first_page = fetch_report(
-        db, spec, company_ids, company_id, employee_id, q, status_filter, year, period, 1, 100, sort
-    )
-    rows = list(first_page["records"])
-    target = min(int(first_page["total"]), _REPORT_EXPORT_LIMIT)
-    for page_no in range(2, (target + 99) // 100 + 1):
-        page_data = fetch_report(
-            db, spec, company_ids, company_id, employee_id, q, status_filter, year, period, page_no, 100, sort
-        )
-        rows.extend(page_data["records"])
-    return rows, int(first_page["total"])
+    result = fetch_report(db, spec, company_ids, company_id, employee_id, q, status_filter, year, period,
+                          1, 100, sort, export_limit=_REPORT_EXPORT_LIMIT)
+    if result.get("export_limit_exceeded"):
+        raise HTTPException(422, f"El informe contiene más de {_REPORT_EXPORT_LIMIT:,} registros. Filtrá por empresa, período o año para exportarlo completo.".replace(",", "."))
+    return result["records"], len(result["records"])
 
 
 def _report_export_response(report_key, output_format, company_id, employee_id, q, status_filter, year, period, sort, user, db):
@@ -7673,15 +7667,16 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     rows, total = _all_report_export_rows(
         db, spec, allowed_company_ids, company_id, employee_id, q, status_filter, year, period, sort
     )
+    company_name = db.get(Company, company_id).legal_name if company_id is not None else "Todas las autorizadas"
+    employee_name = db.get(Employee, employee_id).full_name if employee_id is not None else "Todos"
+    metadata = {"Emitido": current_paraguay_date().strftime("%d/%m/%Y"), "Empresa": company_name,
+                "Funcionario": employee_name, "Estado": status_filter or "Todos",
+                "Año": year or "Todos", "Período": period or "Todos", "Búsqueda": q or "Sin filtro"}
     if fmt == "xlsx":
-        payload = make_xlsx(spec, rows)
+        payload = make_xlsx(spec, rows, metadata=metadata)
         media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt == "pdf":
-        company_name = ""
-        if company_id is not None:
-            company = db.get(Company, company_id)
-            company_name = company.legal_name if company else ""
-        payload = make_pdf(spec, rows, company_name)
+        payload = make_pdf(spec, rows, company_name, metadata=metadata)
         media_type = "application/pdf"
     else:
         output = io.StringIO()
@@ -7695,10 +7690,8 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     filename = safe_download_name(f"Informe {spec.label}", "", fmt)
     write_audit(db, user, "descargar", "informe_laboral", spec.key, f"formato={fmt}; filas={len(rows)}; total={total}")
     db.commit()
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
-    if total > _REPORT_EXPORT_LIMIT:
-        headers["X-Report-Result-Limit"] = str(_REPORT_EXPORT_LIMIT)
-        headers["X-Report-Total-Available"] = str(total)
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+               "X-Report-Total-Available": str(total), "Cache-Control": "private, no-store"}
     return Response(content=payload, media_type=media_type, headers=headers)
 
 
@@ -8343,6 +8336,7 @@ def report_detail_page(
         filters={"q": q, "status": status, "year": year, "period": period, "sort": sort},
         sort_options=report_sort_options(spec),
         pagination=result, columns=result["columns"], rows=result["records"],
+        report_totals=result.get("totals",{}), report_export_limit=_REPORT_EXPORT_LIMIT,
         export_base=export_base,
         pager=Pagination(f"/app/reports/{report_key}", result["total"], result["page"], result["page_size"], {
             "company_id": company_id, "employee_id": employee_id, "q": q, "status": status,

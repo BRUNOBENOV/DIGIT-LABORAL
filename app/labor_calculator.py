@@ -893,7 +893,7 @@ def calculate(data, *, judicial_evidence_verified=False):
                 "Las vacaciones proporcionales se reconocieron para un vínculo mayor a un año; "
                 "revisá el período adquisitivo y la procedencia de la fracción antes de aprobar."
             )
-        fact("Escala anual orientativa", f"{vacation_days(start, end)} días corridos")
+        fact("Escala anual orientativa", f"{vacation_days(start, end)} días hábiles")
         result["notes"].append(
             "Los días de vacaciones causadas, dobles y proporcionales se ingresan por separado. "
             "La renuncia no elimina vacaciones ya causadas (art. 221), pero no genera por sí sola proporcionales. "
