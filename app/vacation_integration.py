@@ -24,7 +24,7 @@ def parse_date(value):
 
 
 def is_integrated(row):
-    return bool(re.match(r"^\[vacation-source:\d+\]", row.notes or ""))
+    return bool(re.match(r"^\[vacation-source:\d+\]", getattr(row, "notes", "") or ""))
 
 
 def ledger_entitlement(rows):
