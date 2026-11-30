@@ -13,6 +13,7 @@
       <a class="btn ghost" href="/app/calculations?tipo=vacation">Ir a calculadora</a>
       {% if user.role in ['administrador','contador'] %}
       <a class="btn ghost" href="/app/import/legacy-vacations">Importar registros</a>
+      <a class="btn ghost" href="/app/vacations/integrate{% if selected_company_id %}?company_id={{ selected_company_id }}{% endif %}">Integrar vacaciones</a>
       {% endif %}
       {% if user.role != 'empresa' %}
       <button class="btn primary" type="button" data-modal-open="vacationModal">+ Registrar vacaciones</button>
@@ -20,6 +21,9 @@
     </div>
   </header>
 
+  {% if request.query_params.get('vacation_integrated') is not none %}
+  <div class="alert success" role="status">Se incorporaron {{ request.query_params.get('vacation_integrated') }} movimientos al registro operativo. No se imputaron pagos ni se generaron comunicaciones.</div>
+  {% endif %}
   {% if request.query_params.get('form_error') %}
   <div class="alert danger v24-form-error" role="alert">{{ request.query_params.get('form_error') }}</div>
   {% endif %}

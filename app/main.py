@@ -4996,7 +4996,8 @@ def _vacation_balance(
             Vacation.status.notin_(("Rechazada", "Anulada", "Cancelada")),
         ).order_by(Vacation.created_at, Vacation.id)
     ))
-    entitled = sum(max(0, int(row.entitled_days or 0)) for row in ledger_rows)
+    from .vacation_integration import ledger_entitlement
+    entitled = ledger_entitlement(ledger_rows)
     used = sum(max(0, int(row.used_days or 0)) for row in ledger_rows)
 
     reservation_query = select(CompanyRequest).where(
@@ -9204,6 +9205,36 @@ def vacations_page(
                   vacation_source_links=vacation_source_links,
                   vacation_current_on_page=sum(r["origin"] == "current" for r in history["rows"]),
                   vacation_imported_on_page=sum(r["origin"] == "imported" for r in history["rows"]))
+
+
+@app.get("/app/vacations/integrate", response_class=HTMLResponse)
+def preview_vacation_integration(request: Request, company_id: OptionalQueryId = None,
+    user: User = Depends(require_roles("administrador", "contador")), db: Session = Depends(get_db)):
+    from .vacation_integration import preview
+    company_ids = company_ids_for_user(db,user)
+    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name),
+                             Company, request=request) if company_ids else []
+    company = company_allowed(db,user,company_id) if company_id is not None else None
+    report = preview(db,company.id,current_paraguay_date()) if company else None
+    return render(request,"vacation_integration.html",db,user,companies=companies,company=company,report=report)
+
+
+@app.post("/app/vacations/integrate")
+def confirm_vacation_integration(company_id: Annotated[int, Form()], fingerprint: Annotated[str, Form()],
+    confirm: Annotated[str, Form()] = "", user: User = Depends(require_roles("administrador", "contador")),
+    db: Session = Depends(get_db)):
+    from .vacation_integration import preview, apply_ready
+    company = company_allowed(db,user,company_id)
+    if confirm != "yes":
+        raise HTTPException(422,"Confirmá que verificaste el goce de los movimientos aptos.")
+    db.execute(select(Company.id).where(Company.id==company.id).with_for_update()).one()
+    report = preview(db,company.id,current_paraguay_date())
+    if report["fingerprint"] != fingerprint:
+        raise HTTPException(409,"Los registros cambiaron. Volvé a generar la vista previa.")
+    count=apply_ready(db,report)
+    write_audit(db,user,"integrar_vacaciones","empresa",str(company.id),f"Goce confirmado: {count} movimientos; sin imputar pagos ni generar comunicaciones.")
+    db.commit()
+    return RedirectResponse(f"/app/vacations?company_id={company.id}&vacation_integrated={count}",status_code=303)
 
 
 @app.get("/app/vacations/{record_id:int}", response_class=HTMLResponse)
