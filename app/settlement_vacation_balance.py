@@ -28,6 +28,7 @@ def proposal(db, employee, end, reason):
     active=[r for r in records if r.status not in INACTIVE]
     for r in active:
         groups[r.period_year].append(r)
+    matched_operational=set()
     for event in events:
         data=event_legacy_data(event) or {}
         marker=f"[vacation-source:{event.id}]"
@@ -38,6 +39,10 @@ def proposal(db, employee, end, reason):
                 x.isoformat() if x else None for x in vacation_period_dates(employee,r.period_year))]
         if len(matches)!=1:
             errors.append(f"Respaldo #{event.id} sin movimiento operativo equivalente único.")
+        elif matches[0].id in matched_operational:
+            errors.append(f"Respaldo #{event.id} comparte movimiento con otro antecedente; revisar duplicación.")
+        else:
+            matched_operational.add(matches[0].id)
     seen=[]
     rows=[]
     for n in range(1,completed_years(employee.admission_date,end)+1):

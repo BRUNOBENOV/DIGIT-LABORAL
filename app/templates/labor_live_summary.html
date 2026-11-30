@@ -20,7 +20,7 @@
   {% if result %}<button type="button" class="dl-button dl-outline" data-open-document data-result-action>Revisar documento</button>{% endif %}
   </div>
   <details class="dl-summary-breakdown" open><summary>Ver conceptos</summary><dl class="dl-summary-items">
-  {% set labels = [('salary','Salario pendiente' if kind == 'settlement' else 'Salario del período'),('aguinaldo','Aguinaldo'),('vacations','Vacaciones'),('severance','Indemnización'),('notice','Preaviso'),('other','Otros haberes'),('ips','Descuento IPS'),('other_discounts','Otros descuentos')] %}
+  {% set labels = [('salary','Salario pendiente' if kind == 'settlement' else 'Salario del período'),('aguinaldo','Aguinaldo'),('vacations','Vacaciones'),('notice','Preaviso'),('severance','Indemnización'),('other','Otros haberes'),('ips','Descuento IPS'),('other_discounts','Otros descuentos')] %}
   {% for key,label in labels %}{% if kind == 'settlement' or key not in ['aguinaldo','vacations','severance','notice'] %}<div><dt>{{ label }}</dt><dd data-summary-value="{{ key }}">{{ 'Revisar días' if live_summary and key == 'vacations' and not vacation_days_entered else 'Gs. ' ~ (live_summary['values'][key]|gs) if live_summary else '—' }}</dd></div>{% endif %}{% endfor %}
   </dl></details>
   <details class="dl-summary-warnings" data-summary-warnings {% if not live_summary or not live_summary.warnings %}hidden{% endif %}><summary data-summary-warning-count>Revisiones pendientes{% if live_summary %} · {{ live_summary.warnings|length }}{% endif %}</summary><ul data-summary-warning-list>{% if live_summary %}{% for warning in live_summary.warnings %}<li>{{ warning }}</li>{% endfor %}{% endif %}</ul></details>
