@@ -10,7 +10,7 @@
     {% if concept == 'aguinaldo' %}{% include 'payroll_annual_panel.html' %}{% endif %}
     {% if concept=='vacations' and private and vacation_proposal %}{% include 'settlement_vacation_proposal.html' %}{% endif %}
     <details class="dl-inline-editor" data-concept-editor="{{ concept }}" {% if error_field in group.fields|map(attribute='name')|list %}open{% endif %}><summary>{{ 'Modificar a mano · ajustar días, proporcionales y base' if concept == 'vacations' else 'Modificar a mano' if result else 'Ingresar remuneración anual' }}</summary>
-    {% elif group.advanced %}<details class="dl-inline-editor"><summary>{{ group.title }}</summary>
+    {% elif group.advanced %}<details class="dl-inline-editor" {% if error_field in group.fields|map(attribute='name')|list %}open{% endif %}><summary>{{ group.title }}</summary>
     {% endif %}
     <fieldset class="dl-quick-group"><legend>{{ group.title }}</legend><div class="dl-fields">
       {% for field in group.fields %}

@@ -15,3 +15,25 @@
 .dl-novelties-complete{display:flex;align-items:flex-start;gap:8px;font-size:.79rem;line-height:1.45;margin:12px 0}
 .dl-novelties-complete input{margin-top:3px;flex:none}
 @media(max-width:680px){.dl-novelties-metrics{grid-template-columns:1fr}.dl-novelties-actions button{width:100%}}
+
+/* Compact disclosure: status remains visible without the full checklist. */
+.dl-salary-novelties{padding:12px 14px;margin:10px 0;border-radius:10px}
+.dl-salary-novelties>summary{cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;list-style:none;color:#183a70;font-weight:750;font-size:.85rem}
+.dl-salary-novelties>summary::-webkit-details-marker{display:none}
+.dl-salary-novelties>summary:after{content:"▸";grid-column:2;grid-row:1 / span 2;align-self:center;color:#526580}
+.dl-salary-novelties[open]>summary:after{content:"▾"}
+.dl-salary-novelties>summary small{grid-column:1;color:#526580;font-size:.74rem;font-weight:500;line-height:1.4}
+.dl-novelties-body{padding-top:12px}
+.dl-novelties-metrics>div{padding:8px}
+.dl-novelties-actions a,.dl-novelties-actions button{min-height:34px}
+@media(max-width:680px){.dl-novelties-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dl-novelties-metrics small{font-size:.65rem;overflow-wrap:anywhere}.dl-novelties-metrics strong{font-size:.95rem}}
+
+/* Applies only to private salary workbench, not settlement or public calculator. */
+.dl-salary-compact .dl-context{padding:12px 14px;gap:9px}
+.dl-salary-compact .dl-workbench-head p{margin-bottom:8px}
+.dl-salary-compact .dl-quick-step-body{padding:12px}
+.dl-salary-compact .dl-quick-step-body .dl-fields{gap:10px 12px}
+.dl-salary-compact .dl-quick-step-body .dl-field label{margin-bottom:4px;line-height:1.35}
+.dl-salary-compact .dl-quick-step-body .dl-field input:not([type="checkbox"]),.dl-salary-compact .dl-quick-step-body .dl-field select{min-height:36px}
+.dl-salary-compact .dl-quick-step-body .dl-inline-editor{margin-top:8px}
+@media(min-width:1350px){.dl-salary-compact .dl-calculator-layout{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr)}}

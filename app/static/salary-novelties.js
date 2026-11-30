@@ -17,7 +17,9 @@
   const advancesEvents = panel.querySelector("[data-advances-events]");
   const advancesComplete = panel.querySelector("[data-advances-complete]");
   const applyAdvances = panel.querySelector("[data-apply-advances]");
+  const refreshButton = panel.querySelector("[data-refresh-novelties]");
   let current = null, sequence = 0, controller = null;
+  const validId = value => /^[1-9]\d*$/.test(value || "");
 
   function clearAdvances() {
     input("advances_confirmed").value = "";
@@ -47,7 +49,8 @@
     controller?.abort();
     controller = new AbortController();
     current = null;
-    clearApproval();
+    // Keep previously applied provenance until it is explicitly replaced or
+    // manually edited. Refreshing/reloading must not bypass server verification.
     complete.checked = false;
     advancesComplete.checked = false;
     advancesStatus.textContent = "Consultando anticipos…";
@@ -58,10 +61,13 @@
     const employeeId = input("employee_id")?.value;
     const period = input("month")?.value;
     const basis = input("pay_basis")?.value || "monthly";
-    if (!companyId || !employeeId || !/^\d{4}-\d{2}$/.test(period || "")) {
-      status.textContent = "Seleccioná empresa, funcionario y mes para conciliar las novedades.";
+    if (!validId(companyId) || !validId(employeeId) || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period || "") || !["monthly", "daily"].includes(basis)) {
+      status.textContent = "Seleccioná empresa, funcionario y mes para consultar.";
+      advancesStatus.textContent = "Sin funcionario o período válido.";
+      refreshButton.disabled = true;
       return;
     }
+    refreshButton.disabled = true;
     status.textContent = "Consultando novedades registradas…";
     try {
       const query = new URLSearchParams({
@@ -93,13 +99,20 @@
         e.type + " · " + e.title + " · " + e.status + " · " + e.detail
       );
       rows(warnings, data.warnings || [], String);
-      status.textContent = data.events?.length
-        ? "Se encontraron " + data.events.length + " novedades del mes. Verificá las fuentes antes de aplicar cambios."
-        : "No hay novedades registradas para este período. Mantené la asistencia real y el salario de la ficha.";
+      const stale = (input("novelties_applied").value === "on" || input("novelties_attendance_confirmed").value === "on") &&
+        input("novelties_fingerprint").value !== data.fingerprint;
+      const advanceCount = proposal?.rows?.length || 0;
+      status.textContent = stale ? "Las fuentes cambiaron. Revisá y reaplicá los datos antes de guardar."
+        : (data.events?.length || advanceCount) ? (data.events?.length || 0) + " novedades · " + advanceCount + " anticipos" + (data.requires_review ? " · Requiere revisión" : "")
+        : "Sin novedades ni anticipos pendientes registrados.";
+      if (stale || data.requires_review || proposal?.can_apply || data.can_apply_paid_days) panel.open = true;
       controls();
     } catch (error) {
       if (id !== sequence || error.name === "AbortError") return;
-      status.textContent = "No se pudo consultar la asistencia y las novedades. Continuá solo con datos comprobados.";
+      status.textContent = "No se pudo consultar. Abrí el panel para reintentar.";
+      advancesStatus.textContent = "Consulta no disponible; no se aplicaron anticipos.";
+    } finally {
+      if (id === sequence) refreshButton.disabled = false;
     }
   }
 
@@ -154,6 +167,7 @@
       advancesStatus.textContent = "Importe modificado manualmente. Verificá el respaldo.";
     }
   });
+  refreshButton.addEventListener("click", refresh);
   complete.addEventListener("change", controls);
   for (const name of ["company_id", "employee_id", "month"]) {
     input(name)?.addEventListener("change", () => {
