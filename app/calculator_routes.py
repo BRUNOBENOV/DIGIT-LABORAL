@@ -980,6 +980,8 @@ async def api_create_calculation(
     data = {key: str(value) for key, value in payload.items() if value is not None}
     if data.get("kind") not in TITLES:
         raise HTTPException(422, "Tipo de cálculo no válido.")
+    if data.get("kind") == "salary" and data.get("rectifies_record_id"):
+        raise HTTPException(409, "Iniciá la rectificación desde el detalle de la liquidación original para conservar su trazabilidad.")
     scoped = private_context(db, user, data)
     if not scoped["company"] or not scoped["employee"]:
         raise HTTPException(422, "Seleccioná empresa y funcionario para guardar el cálculo.")
@@ -1015,8 +1017,10 @@ async def api_replace_calculation(
     db: Session = Depends(core.get_db),
 ):
     item, _ = saved_result(db, user, record_id)
-    if item.status in {"Aprobado", "Validado", "Anulado"}:
-        raise HTTPException(409, "Este registro aprobado o anulado no puede sobrescribirse. Creá una rectificación desde su detalle.")
+    if item.status in {"Aprobado", "Validado", "Anulado", "Rectificado"}:
+        raise HTTPException(409, "Este registro aprobado, anulado o sustituido no puede sobrescribirse. Creá una rectificación desde su detalle.")
+    if item.calculation_type == "suite_salary" and json.loads(item.input_json or "{}").get("rectifies_record_id"):
+        raise HTTPException(409, "Editá una rectificación salarial desde su procedimiento para conservar el vínculo y el motivo.")
     if db.scalar(select(FinalSettlement.id).where(FinalSettlement.calculation_record_id == item.id)):
         raise HTTPException(409, "Los cálculos vinculados a egresos solo se sustituyen desde el procedimiento de liquidación final.")
     try:
@@ -1030,6 +1034,8 @@ async def api_replace_calculation(
     if data.get("kind", expected_kind) != expected_kind:
         raise HTTPException(422, "No se puede cambiar el tipo de una liquidación existente.")
     data["kind"] = expected_kind
+    if expected_kind == "salary" and data.get("rectifies_record_id"):
+        raise HTTPException(409, "Iniciá la rectificación desde el detalle de la liquidación original.")
     data["company_id"] = str(item.company_id)
     data["employee_id"] = str(item.employee_id or "")
     scoped = private_context(db, user, data)
@@ -1070,9 +1076,27 @@ async def api_update_calculation_status(
         raise HTTPException(400, "Se esperaba un cuerpo JSON válido.") from None
     if not isinstance(payload, dict):
         raise HTTPException(422, "El cuerpo debe ser un objeto JSON.")
+    if item.calculation_type == "suite_salary":
+        # The web workflow owns salary approval, including cross-period
+        # supersession and official-submission checks. Never approve through
+        # a second, weaker implementation.
+        if item.status in {"Anulado", "Rectificado"}:
+            raise HTTPException(409, "Una liquidación anulada o sustituida no puede modificarse.")
+        if "status" in payload:
+            requested = payload["status"]
+            if requested not in {"Borrador", "Revisar", "Aprobado"}:
+                raise HTTPException(422, "Estado no válido.")
+            if item.status in {"Aprobado", "Validado"} and requested != "Aprobado":
+                raise HTTPException(409, "Creá una rectificación; no se puede devolver un salario aprobado a borrador o revisión por API.")
+            if requested in {"Revisar", "Aprobado"}:
+                if "notes" in payload:
+                    item.notes = clean(payload["notes"], 600)
+                core.calculation_status(item.id, requested, user, db)
+                db.refresh(item)
+                return _calculation_api_item(item)
     if "status" in payload:
-        if item.status == "Anulado":
-            raise HTTPException(409, "Una carga eliminada no puede modificarse.")
+        if item.status in {"Anulado", "Rectificado"}:
+            raise HTTPException(409, "Una carga eliminada o sustituida no puede modificarse.")
         if payload["status"] not in {"Borrador", "Revisar", "Aprobado"}:
             raise HTTPException(422, "Estado no válido.")
         if payload["status"] == "Aprobado":
