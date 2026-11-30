@@ -60,6 +60,8 @@ from .document_export import (
     decode_metadata,
     encode_metadata,
     export_data_from_certificate,
+    certificate_issuer_snapshot,
+    certificate_issuer_data,
     format_date_long_es,
     safe_download_name,
 )
@@ -7210,6 +7212,7 @@ def create_certificate(
             headers={"Cache-Control": "no-store, max-age=0"},
         )
 
+    metadata["issuer_snapshot"] = certificate_issuer_snapshot(company, document_type)
     item = GeneratedCertificate(
         company_id=company.id,
         employee_id=employee.id,
@@ -7261,6 +7264,7 @@ def print_certificate(certificate_id: int, request: Request, user: User = Depend
     return render(
         request, "certificate_print.html", db, user,
         certificate=item, metadata=metadata, detail_table=detail_table,
+        issuer=certificate_issuer_data(item),
         display_body=contract_body_for_display(item.document_type, item.body),
         signature_mode=document_signature_mode(item.document_type),
         receipt_mode=document_receipt_mode(item.document_type),
