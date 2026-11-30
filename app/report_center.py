@@ -526,7 +526,10 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
     if dataset == "calculation":
         item, company, employee = value
         name = employee.full_name if employee else ""
-        return dict(zip(report_columns(spec), [_date(item.created_at), company.legal_name, name, _calculation_label(item.calculation_type), item.reference_period, item.amount, item.status, item.source, item.created_by]))
+        row=dict(zip(report_columns(spec), [_date(item.created_at), company.legal_name, name, _calculation_label(item.calculation_type), item.reference_period, item.amount, item.status, item.source, item.created_by]))
+        if spec.variant=="settlement" and item.calculation_type=="suite_settlement" and item.source=="Centro laboral" and employee:
+            row["_calculation_id"]=item.id
+        return row
     if dataset == "payroll_line":
         line, payroll, employee, company, detail = value
         values = [payroll.period, company.legal_name, employee.full_name, employee.section.name if employee.section else "", line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income, line.advances, line.ips_employee, line.total_discounts, line.gross, line.net, detail.days_worked if detail else "", str(detail.hours_worked) if detail else "", detail.family_allowance if detail else 0, detail.employer_ips if detail else 0]

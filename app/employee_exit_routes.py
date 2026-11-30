@@ -76,8 +76,12 @@ def _allowed_exit(db: Session, user: User, exit_id: int) -> tuple[EmployeeExit, 
         raise HTTPException(409, "El egreso no corresponde a la empresa del legajo.")
     return exit_record, employee
 
-def _allowed_settlement(db: Session, user: User, settlement_id: int) -> tuple[FinalSettlement, EmployeeExit, Employee]:
-    settlement = db.get(FinalSettlement, settlement_id)
+def _allowed_settlement(db: Session, user: User, settlement_id: int, *, lock: bool = False) -> tuple[FinalSettlement, EmployeeExit, Employee]:
+    query=select(FinalSettlement).where(FinalSettlement.id==settlement_id,
+        FinalSettlement.company_id.in_(core.company_ids_for_user(db,user)))
+    if lock:
+        query=query.with_for_update().execution_options(populate_existing=True)
+    settlement=db.scalar(query)
     if not settlement or settlement.company_id not in core.company_ids_for_user(db, user):
         raise HTTPException(404, "Liquidación final no encontrada.")
     exit_record, employee = _allowed_exit(db, user, settlement.employee_exit_id)
@@ -403,7 +407,7 @@ def settle_review(
     user: User = Depends(core.require_roles("administrador", "contador")),
     db: Session = Depends(core.get_db),
 ):
-    settlement, exit_record, employee = _allowed_settlement(db, user, settlement_id)
+    settlement, exit_record, employee = _allowed_settlement(db, user, settlement_id,lock=True)
     if settlement.status != "En Revisión" or not settlement.calculation_record_id:
         raise HTTPException(409, "La liquidación debe encontrarse calculada y en revisión.")
     calc = db.get(CalculationRecord, settlement.calculation_record_id)
@@ -422,6 +426,11 @@ def settle_review(
         raise HTTPException(409, "El cálculo no conserva la fecha y la causal del egreso; debe rehacerse.")
     # Revalidate persisted calculations against the current professional engine.
     core._revalidate_calculation_before_approval(calc, db)
+    from .final_settlement_snapshot import validate_snapshot
+    try:
+        validate_snapshot(calc,json.loads(calc.result_json))
+    except (TypeError,ValueError) as exc:
+        raise HTTPException(409,str(exc)) from exc
     if int(calc.amount) < 0:
         raise HTTPException(409, "El cálculo tiene un importe neto inválido.")
     calc.status = "Aprobado"
@@ -448,9 +457,17 @@ async def settle_payment(
     user: User = Depends(core.require_roles("administrador", "contador")),
     db: Session = Depends(core.get_db),
 ):
-    settlement, exit_record, employee = _allowed_settlement(db, user, settlement_id)
+    settlement, exit_record, employee = _allowed_settlement(db, user, settlement_id,lock=True)
     if settlement.status != "Aprobada" or settlement.approved_amount is None:
         raise HTTPException(409, "Solo una liquidación aprobada puede registrarse como pagada.")
+    from .final_settlement_snapshot import settlement_document
+    calc=db.get(CalculationRecord,settlement.calculation_record_id)
+    if not calc or calc.company_id!=settlement.company_id or calc.employee_id!=settlement.employee_id:
+        raise HTTPException(409,"No existe un cálculo aprobado correspondiente.")
+    try:
+        settlement_document(db,calc)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
     if payment_amount != settlement.approved_amount or payment_amount < 0:
         raise HTTPException(422, "El pago total debe coincidir con el importe aprobado. No se permiten pagos parciales en este flujo.")
     if payment_date > current_paraguay_date():

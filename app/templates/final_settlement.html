@@ -35,6 +35,7 @@
     <div class="wf-stat"><small>Causal</small><strong>{{ reason_label }}</strong><p>Inicia: {{ exit_record.initiated_by }}</p></div>
     <div class="wf-stat"><small>Importe aprobado</small><strong>{% if settlement.approved_amount is not none %}Gs. {{ settlement.approved_amount|gs }}{% else %}Pendiente{% endif %}</strong><p>No constituye constancia de pago.</p></div>
   </div>
+  {% if calculation %}<div class="wf-controls"><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}">Desglose guardado</a><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}/exportar/pdf">PDF de liquidación</a><a class="btn outline" href="/app/reports/liquidacion-haberes?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Informe de haberes</a></div>{% endif %}
   <section class="panel">
     <div class="panel-head"><div><span>PROCEDIMIENTO ECONÓMICO</span><h2>Estado de liquidación</h2></div></div>
     <div class="wf-steps">

@@ -5,6 +5,7 @@
 <p class="dl-saved-status" role="status"><b>Liquidación #{{ item.id }} guardada</b><span>Este documento conserva los datos y los importes del momento de su emisión.</span></p>
 <div class="dl-output-actions">
 <a class="dl-button dl-outline" href="/app/liquidaciones?tipo={{ result.kind }}&amp;company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Volver al historial</a>
+{% if item.calculation_type=='suite_settlement' %}<a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>{% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}{% endif %}
 <a class="dl-button" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">Descargar PDF</a>
 <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/exportar/csv">CSV</a>
 <button type="button" class="dl-button dl-outline" data-print>Imprimir</button>
