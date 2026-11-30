@@ -95,6 +95,13 @@ def test_report_detail_and_excel_pdf_exports_work():
         assert pdf.headers["content-type"].startswith("application/pdf")
         assert pdf.content.startswith(b"%PDF")
 
+        preview = client.get("/app/reports/listado-empresa/export?format=pdf&preview=true")
+        assert preview.status_code == 200
+        assert preview.headers["content-disposition"].startswith("inline;")
+        assert preview.headers["cache-control"] == "private, no-store"
+        assert preview.content.startswith(b"%PDF")
+        assert pdf.headers["content-disposition"].startswith("attachment;")
+
         bad_format = client.get("/api/reports/listado-empresa/export?format=exe")
         assert bad_format.status_code == 400
 
