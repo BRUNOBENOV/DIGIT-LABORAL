@@ -116,7 +116,12 @@ def salary_for_period(
     payroll period. New hires use the salary effective on their admission
     date. A mid-period change is surfaced in payroll notes for manual review.
     """
-    history = employee_salary_history(db, employee.id)
+    return salary_for_loaded_period(employee, period_start, period_end, employee_salary_history(db, employee.id))
+
+
+def salary_for_loaded_period(employee: Employee, period_start: date, period_end: date,
+                             history: list[SalaryHistory]) -> tuple[int, list[str]]:
+    """Same dated selection and warnings; callers may fetch history in one batch."""
     reference_date = max(period_start, employee.admission_date)
     salary = salary_from_history(employee, history, reference_date)
     warnings: list[str] = []
