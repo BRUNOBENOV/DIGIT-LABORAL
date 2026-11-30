@@ -1100,7 +1100,7 @@ def calculate(data, *, judicial_evidence_verified=False):
     result["gross"] = sum(row["amount"] for row in earnings)
     result["discounts"] = sum(row["amount"] for row in deductions)
     result["net"] = result["gross"] - result["discounts"]
-    if salary_legal_2026 and result["net"] < protected:
+    if salary_legal_2026 and protected and result["net"] < protected:
         raise CalculationError(
             "La asignación familiar debe conservarse íntegra, sin descuentos (arts. 268 y 269).",
             "other_discount")
