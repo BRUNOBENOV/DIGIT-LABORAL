@@ -81,6 +81,15 @@ IPS = group("Aportes y descuentos", [
     field("ips_reason", "Criterio de la base IPS", "text", help="Obligatorio en egresos o si cambiás la base propuesta.", maxlength="300"),
     field("advances", "Anticipos · Gs."), field("other_discount", "Otros descuentos · Gs."),
     field("discount_reason", "Motivo y respaldo de descuentos", "text", maxlength="300")])
+SALARY_IPS = group("Aportes y descuentos", [
+    *IPS["fields"],
+    field("salary_discount_kind", "Fundamento de otros descuentos (si aplica)", "select", "",
+          options=[("", "Sin clasificar · revisar"), ("civil_debt", "Amortización de deuda civil · art. 242"),
+                   ("authorized_dues", "Cuotas autorizadas por escrito · art. 240"),
+                   ("authority_order", "Orden de autoridad competente"),
+                   ("other_review", "Otro supuesto · revisión jurídica")],
+          help="No incluye anticipos ni IPS. El límite del 30% corresponde a la amortización de deuda civil, no a todos los descuentos.")
+])
 ANNUAL = group("Aguinaldo", [
     field("annual_remuneration", "Remuneraciones computables del año · Gs.", required=True, step="0.01",
           help="Incluí solo remuneraciones del año calendario del egreso, antes de descuentos. No ingreses solo el último sueldo."),
@@ -131,7 +140,7 @@ GROUPS = {
         group("Conceptos separados", [
             field("family", "Bonificación familiar manual (excepción) · Gs.",
                   help="Usá la cantidad de hijos para el cálculo automático. Este importe se reserva para casos excepcionales revisados manualmente."),
-            field("reimbursements", "Reintegros documentados · Gs.")], True), IPS, RECEIPT_REVIEW, IDENTITY],
+            field("reimbursements", "Reintegros documentados · Gs.")], True), SALARY_IPS, RECEIPT_REVIEW, IDENTITY],
     "settlement": [
         group("Relación laboral", [PAY_BASIS, SALARY, DAILY_RATE,
             field("days_paid", "Días de salario pendientes / jornales efectivamente adeudados", value="0", max="31", required=True,
