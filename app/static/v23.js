@@ -129,7 +129,8 @@
     const alignmentField = logoSettingsForm.querySelector('[data-logo-alignment]');
     const backgroundField = logoSettingsForm.querySelector('[data-logo-background]');
     const scaleOutput = document.getElementById('logoScaleValue');
-    const displays = [...document.querySelectorAll('[data-logo-display]')];
+    const displays = [...logoSettingsForm.querySelectorAll('[data-logo-display]')];
+    let previewTimer;
     const fitValues = ['contain', 'cover'];
     const alignmentValues = ['left', 'center', 'right'];
     const backgroundValues = ['white', 'transparent', 'soft', 'navy'];
@@ -149,6 +150,20 @@
         display.style.setProperty('--logo-scale', String(scale / 100));
         display.style.setProperty('--logo-transform-origin', origin);
       });
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        displays.forEach(display => {
+          const img = display.querySelector('img');
+          if (!img || !display.hasAttribute('data-rendered-logo')) return;
+          const url = new URL(img.src, window.location.href);
+          url.searchParams.set('render', '1');
+          url.searchParams.set('fit', fit);
+          url.searchParams.set('scale', String(scale));
+          url.searchParams.set('alignment', alignment);
+          url.searchParams.set('background', background);
+          if (img.src !== url.href) img.src = url.href;
+        });
+      }, 180);
       if (scaleOutput) scaleOutput.value = scale + '%';
       if (scaleOutput) scaleOutput.textContent = scale + '%';
     };

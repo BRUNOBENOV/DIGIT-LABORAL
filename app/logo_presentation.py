@@ -1,11 +1,9 @@
-"""Render stored company logos using each client's saved presentation preferences."""
-
+"""Render stored company logos with consistent, non-destructive presentation."""
 from __future__ import annotations
 
 import io
 
 from PIL import Image, ImageChops, ImageOps
-
 
 _CANVAS = (1100, 360)
 _BASE_BOX = (980, 280)
@@ -17,6 +15,28 @@ _BACKGROUNDS = {
 }
 
 
+def trim_logo_margins(image: Image.Image) -> Image.Image:
+    """Remove empty margins without removing white artwork on transparent logos."""
+    rgba = image.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    bounds = alpha.getbbox()
+    if not bounds:
+        raise ValueError("Logo is fully transparent")
+    rgba = rgba.crop(bounds)
+    # Only trim a near-white background on opaque artwork with white corners.
+    if rgba.getchannel("A").getextrema() == (255, 255):
+        rgb = rgba.convert("RGB")
+        w, h = rgb.size
+        corners = [rgb.getpixel(p) for p in ((0, 0), (w-1, 0), (0, h-1), (w-1, h-1))]
+        if all(min(pixel) >= 245 for pixel in corners):
+            diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, "white"))
+            mask = ImageChops.lighter(ImageChops.lighter(diff.getchannel("R"), diff.getchannel("G")), diff.getchannel("B"))
+            bounds = mask.point(lambda v: 255 if v > 12 else 0).getbbox()
+            if bounds:
+                rgba = rgba.crop(bounds)
+    return rgba
+
+
 def prepare_company_logo(
     logo_bytes: bytes | None,
     *,
@@ -25,44 +45,28 @@ def prepare_company_logo(
     alignment: str = "center",
     background: str = "white",
 ) -> bytes | None:
-    """Return a presentation-ready PNG without mutating the stored source image."""
+    """Return a presentation-ready PNG without mutating the stored image."""
     if not logo_bytes:
         return None
-
     fit = fit if fit in {"contain", "cover"} else "contain"
     alignment = alignment if alignment in {"left", "center", "right"} else "center"
     background = background if background in _BACKGROUNDS else "white"
     try:
         scale = max(60, min(140, int(scale or 100)))
         with Image.open(io.BytesIO(logo_bytes)) as opened:
-            image = ImageOps.exif_transpose(opened).convert("RGBA")
-        alpha_bounds = image.getchannel("A").getbbox()
-        if alpha_bounds:
-            image = image.crop(alpha_bounds)
-
-        # Older JPEG-based uploads can leave white padding inside the normalized canvas.
-        white = Image.new("RGBA", image.size, (255, 255, 255, 255))
-        content_bounds = ImageChops.difference(image, white).getbbox()
-        if content_bounds:
-            image = image.crop(content_bounds)
-
-        target = (
-            max(1, round(_BASE_BOX[0] * scale / 100)),
-            max(1, round(_BASE_BOX[1] * scale / 100)),
-        )
+            image = trim_logo_margins(ImageOps.exif_transpose(opened))
+        target = tuple(max(1, round(d * scale / 100)) for d in _BASE_BOX)
         if fit == "cover":
             resized = ImageOps.fit(image, target, method=Image.Resampling.LANCZOS)
         else:
-            resized = ImageOps.contain(image, target, method=Image.Resampling.LANCZOS)
-
+            # Clamp the complete image to the physical canvas, even at 140%.
+            resized = ImageOps.contain(image, tuple(min(a, b) for a, b in zip(target, _CANVAS)), method=Image.Resampling.LANCZOS)
         canvas = Image.new("RGBA", _CANVAS, _BACKGROUNDS[background])
         x = 0 if alignment == "left" else _CANVAS[0] - resized.width if alignment == "right" else (_CANVAS[0] - resized.width) // 2
         y = (_CANVAS[1] - resized.height) // 2
-        canvas.paste(resized, (x, y), resized)
-
+        canvas.alpha_composite(resized, (x, y))
         output = io.BytesIO()
         canvas.save(output, format="PNG", optimize=True)
         return output.getvalue()
-    except (OSError, ValueError, TypeError):
-        # A previously validated source should not make document exports fail.
-        return logo_bytes
+    except (OSError, ValueError, TypeError, Image.DecompressionBombError):
+        return None
