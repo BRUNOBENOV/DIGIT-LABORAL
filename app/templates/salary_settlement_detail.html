@@ -147,6 +147,46 @@
  .salary-mtess-sign-label,.salary-mtess-monogram{print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important}
 }
 </style>
+<style>
+/* Screen-only workspace hierarchy. Keep the original PDF viewer intact. */
+@media screen {
+ .salary-slip-hero{padding:16px 20px;margin-bottom:10px;align-items:center}
+ .salary-slip-hero .eyebrow,.salary-slip-hero .salary-slip-meta{color:#dce7ff!important}
+ .salary-slip-hero .salary-slip-meta b{color:#fff!important}
+ .salary-slip-hero .salary-slip-meta{font-size:.78rem;min-width:0;overflow-wrap:anywhere}
+ .salary-slip-actions{justify-content:flex-start;align-items:center;gap:7px;margin-bottom:10px}
+ .salary-slip-actions form{margin:0}
+ .salary-slip-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+ .salary-slip-metric{border:1px solid #d9e2ef;border-radius:10px;padding:11px 14px;background:#fff;min-width:0}
+ .salary-slip-metric small{display:block;color:#526580;font-size:.72rem;font-weight:750}
+ .salary-slip-metric strong{display:block;color:#17335e;font-size:clamp(.95rem,2vw,1.3rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin-top:4px}
+ .salary-slip-metric:last-child{border-color:#a3bfdc;background:#eff5fc}
+ .salary-slip-preview-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 4px}
+ .salary-slip-preview-heading h2{font-size:1rem;color:#17335e;margin:0}
+ .salary-slip-reop-panel>summary{cursor:pointer;list-style:none}
+ .salary-slip-reop-panel>summary::-webkit-details-marker{display:none}
+ .salary-slip-reop-head h2{display:flex;align-items:center;gap:8px}
+ .salary-slip-reop-head h2:before{content:"▸";color:#557096}
+ .salary-slip-reop-panel[open]>summary h2:before{content:"▾"}
+ .salary-slip-reop-panel:not([open]) .salary-slip-reop-head{border-bottom:0}
+ .salary-slip-reop-panel{margin:12px 0}
+ .salary-slip-reop-head{padding:12px 16px}
+ .salary-slip-reop-batch .salary-slip-state{color:#183766;background:#edf3fb;border-color:#d4dfed;margin:0}
+ .salary-slip-more{position:relative}
+ .salary-slip-more>form{position:absolute;z-index:5;right:0;min-width:240px;box-shadow:0 8px 28px #09295922}
+ .salary-slip-paper.salary-mtess-copy{margin-top:8px}
+ .salary-slip-history>summary{cursor:pointer;font-weight:800;padding:12px 16px;background:#f4f7fc;color:#17335e}
+ .salary-slip-history-scroll{overflow-x:auto}
+}
+@media screen and (max-width:600px){
+ .salary-slip-hero{align-items:flex-start}
+ .salary-slip-metrics{gap:6px}
+ .salary-slip-metric{padding:8px}
+ .salary-slip-metric strong{font-size:.9rem}
+ .salary-slip-more>form{position:static;min-width:0}
+}
+@media print{.salary-slip-metrics,.salary-slip-preview-heading{display:none!important}}
+</style>
 <div class="salary-slip-page">
   <section class="salary-slip-hero"><div><span class="eyebrow">INFORME LABORAL · RECIBO INTERNO</span><h1>Liquidación de Salarios</h1><p>Documento generado a partir del cálculo guardado. Los importes se conservan tal como fueron calculados; las validaciones pendientes se muestran para revisión.</p><span class="salary-slip-state">{{ model.status }}</span></div><div class="salary-slip-meta"><b>{{ model.code }}</b>Empresa: {{ model.employer_name }}<br>Funcionario: {{ model.employee_name }}<br>Período: {{ model.period_display }}</div></section>
 
@@ -160,13 +200,13 @@
       {% if item.calculation_type == 'suite_salary' and item.source == 'Centro laboral' %}
       <a class="btn ghost" href="/app/liquidaciones/{{ item.id }}/rectificar">Rectificar</a>
       {% endif %}
-      <details style="display:inline-block;position:relative">
-        <summary class="btn ghost" style="color:#a12632;cursor:pointer">Eliminar</summary>
+      <details class="salary-slip-more" style="display:inline-block">
+        <summary class="btn ghost" style="cursor:pointer">Más acciones</summary>
         <form method="post" action="/app/calculations/{{ item.id }}/delete" style="margin-top:8px;max-width:270px;display:grid;gap:8px;padding:12px;background:white;border:1px solid #ddd;border-radius:10px" onsubmit="return confirm('¿Eliminar esta liquidación del registro operativo? El historial se conserva.')">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="return_to" value="report">
           <label>Motivo de eliminación<textarea name="reason" minlength="8" maxlength="500" rows="2" required placeholder="Ej.: carga duplicada o error de ingreso" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:7px"></textarea></label>
-          <button class="btn ghost" type="submit">Confirmar eliminación</button>
+          <button class="btn ghost" style="color:#a12632" type="submit">Eliminar liquidación</button>
         </form>
       </details>
     {% endif %}
@@ -180,13 +220,83 @@
     </form>
     {% endif %}
   </div>
+  <section class="salary-slip-metrics" aria-label="Importes guardados">
+    <div class="salary-slip-metric"><small>Total haberes</small><strong>Gs. {{ model.gross|gs }}</strong></div>
+    <div class="salary-slip-metric"><small>Total descuentos</small><strong>Gs. {{ model.discounts|gs }}</strong></div>
+    <div class="salary-slip-metric"><small>Neto a percibir</small><strong>Gs. {{ model.net|gs }}</strong></div>
+  </section>
   <div class="salary-slip-alert"><strong>Importante:</strong> este recibo es un documento interno de DIGIT-LABORAL. No es un formulario oficial emitido por MTESS o IPS y no acredita por sí solo que el salario haya sido efectivamente pagado.</div>
 
-  <section class="salary-slip-reop-panel" aria-labelledby="salary-slip-reop-title">
-    <header class="salary-slip-reop-head">
+  <div class="salary-slip-preview-heading"><h2>Vista previa del recibo</h2><a class="btn ghost" href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF en otra pestaña</a></div>
+  <p class="salary-slip-online-note" style="font-size:.78rem;color:#586d88;margin:12px 0">
+    Vista previa del mismo PDF que se descarga: <strong>Original y Duplicado</strong> con número {{ model.code }}, sin código QR.
+    <a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir visor en otra pestaña</a>.
+  </p>
+  <section class="salary-slip-paper salary-mtess-copy" style="padding:12px!important;min-height:720px;max-width:850px" aria-label="Vista previa del recibo MTESS">
+    {% if model.is_annulled %}<div class="salary-mtess-annulled" role="status">ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE</div>{% endif %}
+    <iframe
+      id="salary-mtess-pdf"
+      title="Recibo Liquidación de Salarios {{ model.code }} · Original y Duplicado"
+      src="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1#toolbar=0&navpanes=0"
+      style="display:block;width:100%;min-height:1040px;border:1px solid #d4dfed;background:white"
+      loading="eager"
+    ></iframe>
+    <p class="salary-slip-online-note" style="margin-top:8px;font-size:.74rem">
+      Si tu navegador no muestra PDFs dentro de la página,
+      <a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">abrí el recibo en una pestaña nueva</a>
+      o utilizá <strong>Descargar PDF</strong>.
+    </p>
+  </section>
+  {% if auto_print %}
+  <script>
+    (function () {
+      const viewer = document.getElementById('salary-mtess-pdf');
+      if (!viewer) return;
+      viewer.addEventListener('load', function () {
+        try { viewer.contentWindow.focus(); viewer.contentWindow.print(); }
+        catch (_) {
+          const note = document.createElement('p');
+          note.textContent = 'El visor del navegador no permite imprimir automáticamente. Abrí el PDF en una pestaña nueva e imprimilo desde allí.';
+          viewer.after(note);
+        }
+      }, {once: true});
+    })();
+  </script>
+  {% endif %}
+  {% if model.warnings %}
+  <aside class="salary-slip-alert salary-slip-review" role="status"><strong>Validaciones del documento (no se imprimen):</strong>
+    <ul>{% for warning in model.warnings[:6] %}<li>{{ warning }}</li>{% endfor %}</ul>
+  </aside>
+  {% endif %}
+  {% if not model.is_annulled and user.role in ['administrador', 'contador'] %}
+  <details class="salary-slip-receipt-details" {% if model.days_worked_display == 'No registrado' or model.hours_worked_display == 'No registrado' or model.payment_method == 'No registrado' %}open{% endif %}>
+    <summary>Completar datos del recibo sin recalcular salarios <span>· Asistencia y pago</span></summary>
+    <p>Estos datos completan el recibo y sirven para la revisión de REOP. No cambian el importe bruto, IPS, descuentos ni neto del cálculo. Indicá únicamente valores respaldados; la fecha de pago se deja vacía si todavía no se pagó.</p>
+    {% if request.query_params.get('datos_guardados') %}<p role="status" class="salary-slip-saved">Datos de recibo guardados y vinculados al cálculo.</p>{% endif %}
+    <form method="post" action="/app/reports/liquidaciones-salarios/{{ item.id }}/datos-recibo">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="salary-slip-receipt-form">
+        <label>Desde<input type="date" name="period_start" value="{{ model.period_start.isoformat() if model.period_start else '' }}" required></label>
+        <label>Hasta<input type="date" name="period_end" value="{{ model.period_end.isoformat() if model.period_end else '' }}" required></label>
+        <label>Jornadas efectivamente trabajadas<input type="number" name="days_worked" step="1" min="0" max="31" value="{{ model.days_worked_display if model.days_worked_display != 'No registrado' else '' }}" required></label>
+        <label>Horas ordinarias efectivas<input type="number" name="hours_worked" step="0.25" min="0" max="744" value="{{ model.hours_worked_display if model.hours_worked_display != 'No registrado' else '' }}" required></label>
+        <label>Medio de pago<input name="payment_method" list="salary-receipt-payment-methods" value="{{ model.payment_method if model.payment_method != 'No registrado' else '' }}" required placeholder="Elegí medio de pago">
+          <datalist id="salary-receipt-payment-methods"><option value="Efectivo"><option value="Transferencia"><option value="Banco"><option value="Cheque"><option value="Giro"><option value="Otro documentado"></datalist>
+        </label>
+        <label>Fecha real del pago (si ya fue pagado)<input type="date" name="payment_date" value="{{ model.payment_date_iso or '' }}"></label>
+        <label>Cantidad de piezas/tareas<input type="number" name="pieces_or_tasks" step="1" min="0" max="100000000" value="{{ model.pieces_or_tasks_display if model.pieces_or_tasks_display != 'No registrado' else '' }}" placeholder="0 si no corresponde"></label>
+      </div>
+      <button type="submit" class="btn primary">Guardar datos del recibo</button>
+    </form>
+  </details>
+  {% elif model.is_annulled %}
+  <p class="salary-slip-alert">El cálculo está anulado: su PDF puede descargarse como copia histórica identificada. Para completar o corregir datos emití una nueva liquidación válida.</p>
+  {% endif %}
+  <details class="salary-slip-reop-panel" aria-labelledby="salary-slip-reop-title" {% if request.query_params.get('reop_batch') or request.query_params.get('reop_validation_error') or reop_batches %}open{% endif %}>
+    <summary class="salary-slip-reop-head">
       <div><span class="eyebrow" style="font-size:.64rem;font-weight:900;letter-spacing:.13em;color:#557096">MTESS · REOP</span><h2 id="salary-slip-reop-title">Presentación oficial de la liquidación</h2><p>Preparación, control de envío y archivo del comprobante oficial vinculado a este cálculo.</p></div>
-      <span class="salary-slip-reop-badge">Importación por Excel</span>
-    </header>
+      <span class="salary-slip-reop-badge">{{ reop_batches[0].status if reop_batches else 'Sin intento registrado' }}</span>
+    </summary>
     <div class="salary-slip-reop-body">
       <p class="salary-slip-reop-note">Para cargar salarios, prepará la planilla de importación y confirmá el resultado en REOP. Los intentos de esta sección guardan un archivo de apoyo interno y el comprobante que registres.</p>
       {% if reop_can_manage and item.status in ['Aprobado','Validado'] and item.employee_id and item.reference_period %}
@@ -273,75 +383,11 @@
       {% endif %}
       <p class="salary-slip-reop-help">Cada intento mantiene su propio archivo, hash SHA-256, estado y comprobante. Un intento observado o rechazado no se sobrescribe: se crea otro y se conserva la trazabilidad anterior.</p>
     </div>
-  </section>
-
-  {% if not model.is_annulled and user.role in ['administrador', 'contador'] %}
-  <details class="salary-slip-receipt-details" {% if model.days_worked_display == 'No registrado' or model.hours_worked_display == 'No registrado' or model.payment_method == 'No registrado' %}open{% endif %}>
-    <summary>Completar datos del recibo sin recalcular salarios <span>· Asistencia y pago</span></summary>
-    <p>Estos datos completan el recibo y sirven para la revisión de REOP. No cambian el importe bruto, IPS, descuentos ni neto del cálculo. Indicá únicamente valores respaldados; la fecha de pago se deja vacía si todavía no se pagó.</p>
-    {% if request.query_params.get('datos_guardados') %}<p role="status" class="salary-slip-saved">Datos de recibo guardados y vinculados al cálculo.</p>{% endif %}
-    <form method="post" action="/app/reports/liquidaciones-salarios/{{ item.id }}/datos-recibo">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="salary-slip-receipt-form">
-        <label>Desde<input type="date" name="period_start" value="{{ model.period_start.isoformat() if model.period_start else '' }}" required></label>
-        <label>Hasta<input type="date" name="period_end" value="{{ model.period_end.isoformat() if model.period_end else '' }}" required></label>
-        <label>Jornadas efectivamente trabajadas<input type="number" name="days_worked" step="1" min="0" max="31" value="{{ model.days_worked_display if model.days_worked_display != 'No registrado' else '' }}" required></label>
-        <label>Horas ordinarias efectivas<input type="number" name="hours_worked" step="0.25" min="0" max="744" value="{{ model.hours_worked_display if model.hours_worked_display != 'No registrado' else '' }}" required></label>
-        <label>Medio de pago<input name="payment_method" list="salary-receipt-payment-methods" value="{{ model.payment_method if model.payment_method != 'No registrado' else '' }}" required placeholder="Elegí medio de pago">
-          <datalist id="salary-receipt-payment-methods"><option value="Efectivo"><option value="Transferencia"><option value="Banco"><option value="Cheque"><option value="Giro"><option value="Otro documentado"></datalist>
-        </label>
-        <label>Fecha real del pago (si ya fue pagado)<input type="date" name="payment_date" value="{{ model.payment_date_iso or '' }}"></label>
-        <label>Cantidad de piezas/tareas<input type="number" name="pieces_or_tasks" step="1" min="0" max="100000000" value="{{ model.pieces_or_tasks_display if model.pieces_or_tasks_display != 'No registrado' else '' }}" placeholder="0 si no corresponde"></label>
-      </div>
-      <button type="submit" class="btn primary">Guardar datos del recibo</button>
-    </form>
   </details>
-  {% elif model.is_annulled %}
-  <p class="salary-slip-alert">El cálculo está anulado: su PDF puede descargarse como copia histórica identificada. Para completar o corregir datos emití una nueva liquidación válida.</p>
-  {% endif %}
-  <p class="salary-slip-online-note" style="font-size:.78rem;color:#586d88;margin:12px 0">
-    Vista previa del mismo PDF que se descarga: <strong>Original y Duplicado</strong> con número {{ model.code }}, sin código QR.
-    <a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir visor en otra pestaña</a>.
-  </p>
-  <section class="salary-slip-paper salary-mtess-copy" style="padding:12px!important;min-height:720px;max-width:850px" aria-label="Vista previa del recibo MTESS">
-    {% if model.is_annulled %}<div class="salary-mtess-annulled" role="status">ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE</div>{% endif %}
-    <iframe
-      id="salary-mtess-pdf"
-      title="Recibo Liquidación de Salarios {{ model.code }} · Original y Duplicado"
-      src="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1#toolbar=0&navpanes=0"
-      style="display:block;width:100%;min-height:1040px;border:1px solid #d4dfed;background:white"
-      loading="eager"
-    ></iframe>
-    <p class="salary-slip-online-note" style="margin-top:8px;font-size:.74rem">
-      Si tu navegador no muestra PDFs dentro de la página,
-      <a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">abrí el recibo en una pestaña nueva</a>
-      o utilizá <strong>Descargar PDF</strong>.
-    </p>
-  </section>
-  {% if auto_print %}
-  <script>
-    (function () {
-      const viewer = document.getElementById('salary-mtess-pdf');
-      if (!viewer) return;
-      viewer.addEventListener('load', function () {
-        try { viewer.contentWindow.focus(); viewer.contentWindow.print(); }
-        catch (_) {
-          const note = document.createElement('p');
-          note.textContent = 'El visor del navegador no permite imprimir automáticamente. Abrí el PDF en una pestaña nueva e imprimilo desde allí.';
-          viewer.after(note);
-        }
-      }, {once: true});
-    })();
-  </script>
-  {% endif %}
-  {% if model.warnings %}
-  <aside class="salary-slip-alert salary-slip-review" role="status"><strong>Validaciones del documento (no se imprimen):</strong>
-    <ul>{% for warning in model.warnings[:6] %}<li>{{ warning }}</li>{% endfor %}</ul>
-  </aside>
-  {% endif %}
-  <section class="salary-slip-history"><h2>Historial y versiones anteriores del período</h2><table><thead><tr><th>Versión</th><th>Fecha</th><th>Origen</th><th>Estado</th><th>Neto (Gs.)</th><th></th></tr></thead><tbody>
+
+  <details class="salary-slip-history"><summary>Historial y versiones anteriores del período</summary><div class="salary-slip-history-scroll"><table><thead><tr><th>Versión</th><th>Fecha</th><th>Origen</th><th>Estado</th><th>Neto (Gs.)</th><th></th></tr></thead><tbody>
   {% for version in history %}<tr><td>V{{ version.version }}{% if version.current %} <span class="current-version">· actual</span>{% endif %}</td><td>{{ version.created_at.strftime('%d/%m/%Y %H:%M') if version.created_at else '—' }}</td><td>{{ version.calculation_type }}</td><td>{{ version.status }}</td><td>{{ version.amount|gs }}</td><td>{% if not version.current %}<a href="/app/reports/liquidaciones-salarios/{{ version.id }}">Abrir versión</a>{% else %}En pantalla{% endif %}</td></tr>{% endfor %}
-  </tbody></table></section>
+  </tbody></table></div></details>
 
   <section class="salary-slip-audit"><details><summary>Historial de reimpresiones y auditoría ({{ audit_events|length }})</summary>{% if audit_events %}<ul>{% for event in audit_events %}<li>{{ event.created_at.strftime('%d/%m/%Y %H:%M') if event.created_at else 'Fecha no disponible' }} · <strong>{{ event.action }}</strong> · {{ event.user_email }} · {{ event.detail }}</li>{% endfor %}</ul>{% else %}<p>Aún no hay eventos de auditoría registrados para este documento.</p>{% endif %}</details></section>
   <p class="salary-slip-online-note" style="font-size:.72rem;color:#748198;margin-top:12px">Las reimpresiones realizadas desde este botón o mediante descarga PDF quedan registradas en Auditoría. Usá una nueva versión de cálculo para corregir importes; no se modifica la versión ya guardada.</p>
