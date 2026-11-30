@@ -13,7 +13,16 @@
   const applyPaid = panel.querySelector("[data-apply-paid-days]");
   const applyAttendance = panel.querySelector("[data-apply-attendance]");
   const complete = panel.querySelector("[data-attendance-complete]");
+  const advancesStatus = panel.querySelector("[data-advances-status]");
+  const advancesEvents = panel.querySelector("[data-advances-events]");
+  const advancesComplete = panel.querySelector("[data-advances-complete]");
+  const applyAdvances = panel.querySelector("[data-apply-advances]");
   let current = null, sequence = 0, controller = null;
+
+  function clearAdvances() {
+    input("advances_confirmed").value = "";
+    input("advances_fingerprint").value = "";
+  }
 
   function clearApproval() {
     input("novelties_applied").value = "";
@@ -30,7 +39,8 @@
   }
   function controls() {
     applyPaid.disabled = !current?.can_apply_paid_days;
-    applyAttendance.disabled = !current?.daily_attendance?.length || !complete.checked;
+    applyAttendance.disabled = !current?.daily_attendance?.length || current?.can_apply_attendance === false || !complete.checked;
+    applyAdvances.disabled = !current?.advance_proposal?.can_apply || !advancesComplete.checked;
   }
   async function refresh() {
     const id = ++sequence;
@@ -39,6 +49,9 @@
     current = null;
     clearApproval();
     complete.checked = false;
+    advancesComplete.checked = false;
+    advancesStatus.textContent = "Consultando anticipos…";
+    rows(advancesEvents, [], String);
     paid.textContent = "—"; work.textContent = "—"; hours.textContent = "—";
     rows(events, [], String); rows(warnings, [], String); controls();
     const companyId = input("company_id")?.value;
@@ -61,6 +74,18 @@
       const data = await response.json();
       if (id !== sequence) return;
       current = data;
+      const proposal = data.advance_proposal;
+      if (proposal) {
+        rows(advancesEvents, [...(proposal.rows || []).map(e =>
+          "#" + e.id + " · " + e.date + " · Gs. " + e.amount.toLocaleString("es-PY")), ...(proposal.warnings || [])], String);
+        advancesStatus.textContent = proposal.can_apply
+          ? "Total pendiente de confirmar: Gs. " + proposal.total.toLocaleString("es-PY")
+          : "No hay anticipos aptos para aplicación automática. Revisá los registros.";
+        if (input("advances_confirmed").value === "on" &&
+            input("advances_fingerprint").value !== proposal.fingerprint) {
+          advancesStatus.textContent = "Los anticipos aplicados cambiaron. Volvé a confirmar o corregí el importe antes de guardar.";
+        }
+      }
       paid.textContent = String(data.unpaid_days);
       work.textContent = String(data.observed_worked_days);
       hours.textContent = String(data.observed_ordinary_hours);
@@ -83,7 +108,6 @@
     const target = input("days_paid");
     if (!target) return;
     target.value = String(current.suggested_paid_days);
-    clearApproval();
     input("novelties_applied").value = "on";
     input("novelties_fingerprint").value = current.fingerprint;
     status.textContent = "Días remunerados propuestos desde ausencias sin goce aprobadas. Revisá el importe antes de guardar.";
@@ -91,7 +115,7 @@
   });
 
   applyAttendance.addEventListener("click", () => {
-    if (!current?.daily_attendance?.length || !complete.checked) return;
+    if (!current?.daily_attendance?.length || current?.can_apply_attendance === false || !complete.checked) return;
     if (input("attendance_source_id")?.value && !input("attendance_override")?.checked) {
       status.textContent = "Para reemplazar una asistencia heredada, activá «Editar asistencia cargada».";
       return;
@@ -107,8 +131,39 @@
     form.dispatchEvent(new Event("input", {bubbles: true}));
   });
 
+  advancesComplete.addEventListener("change", controls);
+  applyAdvances.addEventListener("click", () => {
+    const proposal = current?.advance_proposal;
+    if (!proposal?.can_apply || !advancesComplete.checked) return;
+    const target = input("advances");
+    const reason = input("discount_reason");
+    if (!target || !reason) return;
+    // Replace, never accumulate; an existing different amount may be a manual adjustment.
+    if (target.value && Number(target.value) !== 0 && Number(target.value) !== proposal.total &&
+        !window.confirm("El importe de anticipos ya cargado es diferente. ¿Reemplazarlo por el total registrado?")) return;
+    target.value = String(proposal.total);
+    if (!reason.value.trim()) reason.value = "Anticipos registrados y entrega confirmada: " + proposal.rows.map(e => "#" + e.id).join(", ");
+    input("advances_confirmed").value = "on";
+    input("advances_fingerprint").value = proposal.fingerprint;
+    advancesStatus.textContent = "Anticipos aplicados al borrador. No se cambia el estado del registro.";
+    target.dispatchEvent(new Event("input", {bubbles: true}));
+  });
+  input("advances")?.addEventListener("change", () => {
+    if (input("advances_confirmed").value === "on") {
+      clearAdvances();
+      advancesStatus.textContent = "Importe modificado manualmente. Verificá el respaldo.";
+    }
+  });
   complete.addEventListener("change", controls);
-  input("month")?.addEventListener("change", refresh);
+  for (const name of ["company_id", "employee_id", "month"]) {
+    input(name)?.addEventListener("change", () => {
+      if (input("advances_confirmed").value === "on") {
+        input("advances").value = "";
+        clearAdvances();
+      }
+      refresh();
+    });
+  }
   input("pay_basis")?.addEventListener("change", refresh);
   for (const name of ["days_paid", "days_worked", "hours_worked"]) {
     input(name)?.addEventListener("change", () => {
