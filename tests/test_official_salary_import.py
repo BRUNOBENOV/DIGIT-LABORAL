@@ -283,7 +283,7 @@ def test_missing_details_blocked(monkeypatch):
             gross=3000000, total_discounts=270000, net=2730000,
             other_discount_note="",
         ), SimpleNamespace(
-            id=3, employee_code=3, full_name="PEREZ JUAN",
+            id=3, employee_code=3, company_id=company.id, full_name="PEREZ JUAN",
             document_number="1234567", branch_id=None, admission_date=date(2020, 1, 1),
             termination_date=None, payment_frequency="Mensual", ips_contributor=True,
         ), None)]
