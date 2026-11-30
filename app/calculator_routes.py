@@ -292,7 +292,7 @@ def calculate_scoped(data, db, scoped):
                 raise CalculationError(
                     "Para sustituir la asistencia de un cálculo aprobado, activá «Editar asistencia cargada».", "days_worked"
                 )
-            if (not novelties["daily_attendance"]
+            if (not novelties["can_apply_attendance"]
                     or str(data.get("days_worked") or "") != str(novelties["observed_worked_days"])):
                 raise CalculationError(
                     "Las jornadas no corresponden a la asistencia confirmada. Actualizá la conciliación.", "days_worked"
@@ -489,6 +489,8 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 effective_on = date.fromisoformat(str(values.get("end_date") or ""))
             except ValueError:
                 pass
+        if tipo == "salary":
+            effective_on = max(effective_on, employee.admission_date)
         effective_salary = salary_from_history(employee, scoped["salary_history"], effective_on)
         values.update(salary=str(effective_salary), start_date=employee.admission_date.isoformat(),
                       apply_ips="on" if employee.ips_contributor else "",
