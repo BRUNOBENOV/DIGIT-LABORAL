@@ -3600,9 +3600,7 @@ def employees_page(
         }
         if page_documents:
             from sqlalchemy import distinct
-            normalized_sql = func.replace(
-                func.replace(func.replace(Employee.document_number, ".", ""), "-", ""), " ", ""
-            )
+            normalized_sql = func.replace(func.replace(Employee.document_number, ".", ""), " ", "")
             linked = db.execute(
                 select(normalized_sql, func.count(distinct(Employee.company_id)))
                 .where(Employee.company_id.in_(company_ids), normalized_sql.in_(page_documents))
