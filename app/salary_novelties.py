@@ -277,7 +277,10 @@ def verify_advance_proposal(db, company_id, employee_id, data, *, lock=False):
             Employee.company_id == company_id).with_for_update())
         if not employee:
             raise CalculationError("No se pudo validar el legajo del anticipo.", "advances")
-    proposal = salary_advance_proposal(db, company_id, employee_id, str(data.get("month") or ""))
+    try:
+        proposal = salary_advance_proposal(db, company_id, employee_id, str(data.get("month") or ""))
+    except ValueError as exc:
+        raise CalculationError(str(exc), "month") from None
     if (not proposal["can_apply"] or proposal["fingerprint"] != data.get("advances_fingerprint")
             or str(proposal["total"]) != str(data.get("advances") or "")):
         raise CalculationError("Los anticipos o la liquidación vigente cambiaron. Revisá los registros antes de aplicar o aprobar.", "advances")
