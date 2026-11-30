@@ -244,7 +244,7 @@ def test_synthetic_route_presents_one_vacation_table_with_imported_records(web_c
     section = page.select_one("#vacations-records")
     assert section is not None
     assert len(section.select("tbody tr")) == 2
-    assert "Sin conciliar" in section.get_text(" ", strip=True)
+    assert "Registrada" in section.get_text(" ", strip=True)
     assert "Aprobada" in section.get_text(" ", strip=True)
     assert page.select_one("section[id='noticeLegacyHistory']") is None
     assert "Vacaciones migradas del sistema anterior" not in response.text

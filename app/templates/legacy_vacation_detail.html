@@ -31,9 +31,8 @@
     {% endif %}
   </div>
   <p class="legacy-review-note" role="note">
-    <b>Estado: sin conciliar.</b>
-    Este movimiento histórico todavía requiere respaldo o conciliación: por sí solo no acredita
-    vacaciones efectivamente usufructuadas, autorización, pago, saldo pendiente ni presentación al MTESS.
+    <b>Estado: registrada.</b>
+    Los días y el importe constan en el movimiento. La confirmación del goce y del pago requiere respaldo.
     Los importes y días no modifican automáticamente los saldos ni las liquidaciones.
   </p>
   <section class="panel" style="padding:18px">
@@ -50,10 +49,10 @@
   <section class="panel" style="padding:18px;margin-top:13px">
     <div class="panel-head"><div><span>DATOS CONSERVADOS</span><h2>Datos del movimiento</h2></div></div>
     <dl class="legacy-record-facts">
-      <div><dt>Período devengado desde</dt><dd>{{ source.period_from or '—' }}</dd></div>
-      <div><dt>Período devengado hasta</dt><dd>{{ source.period_to or '—' }}</dd></div>
-      <div><dt>Inicio de vacaciones</dt><dd>{{ source.vacation_start or '—' }}</dd></div>
-      <div><dt>Fin de vacaciones</dt><dd>{{ source.vacation_end or '—' }}</dd></div>
+      <div><dt>Período devengado desde</dt><dd>{{ source.period_from[8:10] ~ '/' ~ source.period_from[5:7] ~ '/' ~ source.period_from[:4] if source.period_from else '—' }}</dd></div>
+      <div><dt>Período devengado hasta</dt><dd>{{ source.period_to[8:10] ~ '/' ~ source.period_to[5:7] ~ '/' ~ source.period_to[:4] if source.period_to else '—' }}</dd></div>
+      <div><dt>Inicio de vacaciones</dt><dd>{{ source.vacation_start[8:10] ~ '/' ~ source.vacation_start[5:7] ~ '/' ~ source.vacation_start[:4] if source.vacation_start else '—' }}</dd></div>
+      <div><dt>Fin de vacaciones</dt><dd>{{ source.vacation_end[8:10] ~ '/' ~ source.vacation_end[5:7] ~ '/' ~ source.vacation_end[:4] if source.vacation_end else '—' }}</dd></div>
       <div><dt>Días informados</dt><dd>{{ source.days if source.days is not none else 'Sin dato' }}</dd></div>
       <div><dt>Fecha registrada</dt><dd>{{ source.registered_on or 'Sin dato' }}</dd></div>
       <div><dt>Salario registrado (Gs.)</dt><dd>{{ source.salary_snapshot if source.salary_snapshot is not none else 'Sin dato' }}</dd></div>

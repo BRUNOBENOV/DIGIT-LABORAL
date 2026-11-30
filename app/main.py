@@ -9217,8 +9217,11 @@ def current_vacation_detail_page(
     item = db.get(Vacation, record_id)
     if not item or item.employee.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404, "Registro de vacaciones no encontrado.")
+    from .unified_labor_history import vacation_period_dates
+    period_from, period_to = vacation_period_dates(item.employee, item.period_year)
     return render(request, "vacation_detail.html", db, user, item=item,
-                  employee=item.employee, company=item.employee.company)
+                  employee=item.employee, company=item.employee.company,
+                  period_from=period_from, period_to=period_to)
 
 
 @app.post("/app/vacations/{record_id:int}/payment")

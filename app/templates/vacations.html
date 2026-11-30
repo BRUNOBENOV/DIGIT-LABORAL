@@ -7,7 +7,7 @@
     <div class="vac-page-heading">
       <span class="vac-kicker">CÁLCULO · DESCANSO ANUAL</span>
       <h1>Control de vacaciones</h1>
-      <p>Consultá períodos, días utilizados y movimientos del historial de DIGIT-LABORAL. Los saldos pendientes de conciliación se identifican por separado.</p>
+      <p>Consultá todos los movimientos de vacaciones de DIGIT-LABORAL en un solo registro, con período devengado, fechas de goce, días e importe.</p>
     </div>
     <div class="vac-header-actions">
       <a class="btn ghost" href="/app/calculations?tipo=vacation">Ir a calculadora</a>
@@ -68,7 +68,7 @@
         <select name="status">
           <option value="all" {{ 'selected' if vacation_status == 'all' }}>Todos los estados</option>
           {% for value in ['Pendiente','Aprobada','Completada','Sin conciliar','Anulada','Rechazada','Cancelada'] %}
-          <option value="{{ value }}" {{ 'selected' if vacation_status == value }}>{{ value }}</option>
+          <option value="{{ value }}" {{ 'selected' if vacation_status == value }}>{{ 'Registrada' if value == 'Sin conciliar' else value }}</option>
           {% endfor %}
         </select>
       </label>
@@ -93,11 +93,11 @@
   </form>
 
   {% if annual_control %}
-  <section class="panel" id="vacationAnnualControl">
+  <details class="panel" id="vacationAnnualControl"><summary><strong>Control anual por aniversario · {{ annual_control.employee.full_name }}</strong></summary>
     <header class="vac-records-header"><div><span class="vac-kicker">CONTROL POR ANIVERSARIO</span>
       <h2>{{ annual_control.employee.full_name }} · derechos anuales</h2>
       <p>Referencia al {{ annual_control.as_of|fecha }}. Año del período: año en que se adquiere el aniversario.</p></div></header>
-    {% if annual_control.historical_count %}<p class="alert">Hay {{ annual_control.historical_count }} antecedentes DOS sin conciliar. No se descuentan automáticamente ni se trasladan a liquidación final.</p>{% endif %}
+    {% if annual_control.historical_count %}<p class="alert">Hay {{ annual_control.historical_count }} respaldos disponibles. Verificá saldos antes de trasladarlos a liquidación final.</p>{% endif %}
     <div class="table-wrap"><table class="vac-table" data-ui-no-enhance>
       <thead><tr><th>Año / adquisición</th><th>Plazo de goce</th><th>Mínimo legal (días hábiles)</th><th>Concedidos registrados</th><th>Usados completados</th><th>Programados</th><th>Saldo registrado*</th><th>Control</th></tr></thead>
       <tbody>{% for period in annual_control.periods %}
@@ -107,7 +107,7 @@
       {% else %}<tr><td colspan="8">Todavía no hay aniversarios adquiridos ni movimientos actuales.</td></tr>{% endfor %}</tbody>
     </table></div>
     <p class="vac-meta-note">*Saldo de registros actuales, no saldo jurídico conciliado. Programados no equivale a usufructuados. Verificá continuidad, días hábiles, beneficios especiales, fraccionamientos y pagos antes de liquidar. El vencimiento del plazo no extingue por sí solo el derecho.</p>
-  </section>
+  </details>
   {% endif %}
   <section class="vac-records panel table-panel" id="vacations-records" data-server-search aria-labelledby="vac-records-title">
     <header class="vac-records-header">
@@ -122,28 +122,12 @@
       </a>
     </header>
 
-    <nav class="vac-source-tabs" aria-label="Filtrar según el origen del registro">
-      <a href="{{ vacation_source_links.all }}#vacations-records" {{ 'aria-current=page' if vacation_source == 'all' }}
-         class="{{ 'is-active' if vacation_source == 'all' }}">Todos los registros</a>
-      <a href="{{ vacation_source_links.current }}#vacations-records" {{ 'aria-current=page' if vacation_source == 'current' }}
-         class="{{ 'is-active' if vacation_source == 'current' }}">Registros actuales</a>
-      <a href="{{ vacation_source_links.imported }}#vacations-records" {{ 'aria-current=page' if vacation_source == 'imported' }}
-         class="{{ 'is-active' if vacation_source == 'imported' }}">Registros históricos</a>
-    </nav>
-
-    <div class="vac-records-meta">
-      <span><strong>{{ vacation_current_on_page }}</strong> actuales en esta página</span>
-      <span><strong>{{ vacation_imported_on_page }}</strong> históricos en esta página</span>
-      <span class="vac-meta-note">Los saldos históricos pendientes se identifican como «Sin conciliar»</span>
-    </div>
-
     <div class="table-wrap vac-table-wrap">
       <table class="vac-table" data-ui-no-enhance>
         <thead>
           <tr>
             <th scope="col">Funcionario / Empresa</th>
-            <th scope="col">Período y fechas</th>
-            <th scope="col">Tipo de registro</th>
+            <th scope="col">Período devengado / fechas de goce</th>
             <th scope="col">Días</th>
             <th scope="col">Estado</th>
             <th scope="col">Acciones</th>
@@ -151,61 +135,44 @@
         </thead>
         <tbody>
         {% for row in history_page.rows %}
-          <tr class="{{ 'vac-row-history' if row.origin == 'imported' else 'vac-row-current' }}">
+          <tr>
             <td data-label="Funcionario" class="vac-person-cell">
               <a class="vac-person-name" href="/app/employees/{{ row.employee.id }}">{{ row.employee.full_name }}</a>
               <span class="vac-person-sub">Legajo {{ row.employee.employee_code if row.employee.employee_code is not none else '—' }} · {{ row.company.legal_name }}</span>
             </td>
             <td data-label="Período" class="vac-period-cell">
-              <strong>{{ row.period }}</strong>
-              <span class="vac-date-range">
-                {% if row.start_date %}
-                  {{ row.start_date|fecha if row.start_date is not string else row.start_date }}
-                {% else %}Sin inicio{% endif %}
-                –
-                {% if row.end_date %}
-                  {{ row.end_date|fecha if row.end_date is not string else row.end_date }}
-                {% else %}Sin fin{% endif %}
+              <small>Período devengado</small>
+              <strong title="{{ 'Período calculado por aniversario de ingreso' if row.origin == 'current' else 'Período registrado' }}">
+                {% if row.period_from and row.period_to %}{{ row.period_from|fecha }} – {{ row.period_to|fecha }}{% else %}{{ row.period }}{% endif %}
+              </strong>
+              <span class="vac-date-range"><small>Goce:</small>
+                {{ row.goce_start|fecha if row.goce_start else '—' }} – {{ row.goce_end|fecha if row.goce_end else '—' }}
               </span>
-            </td>
-            <td data-label="Origen">
-              {% if row.origin == 'imported' %}
-                <span class="vac-origin vac-origin-old">Registro histórico</span>
-                <small class="vac-origin-hint">Historial #{{ row.id }}</small>
-              {% else %}
-                <span class="vac-origin vac-origin-new">Registro actual</span>
-                <small class="vac-origin-hint">Movimiento #{{ row.id }}</small>
-              {% endif %}
             </td>
             <td data-label="Días">
               <div class="vac-days">
-                <span><small>{{ 'Registrados' if row.origin == 'imported' else 'Concedidos' }}</small><b>{{ row.days if row.days is not none else '—' }}</b></span>
-                {% if row.origin == 'current' %}
-                  <span><small>Usados</small><b>{{ row.used_days if row.used_days is not none else '—' }}</b></span>
-                  <span class="vac-days-balance {{ 'is-negative' if row.balance is not none and row.balance < 0 }}">
-                    <small>Saldo</small><b>{{ row.balance if row.balance is not none else '—' }}</b>
-                  </span>
-                {% else %}
-                  <span class="vac-days-unknown"><small>Saldo</small><b>Sin conciliar</b></span>
-                {% endif %}
+                <span><small>Días registrados</small><b>{{ row.days if row.days is not none else '—' }}</b></span>
+                <span><small>Usados</small><b>{{ row.used_days if row.used_days is not none else '—' }}</b></span>
+                <span class="vac-days-balance {{ 'is-negative' if row.balance is not none and row.balance < 0 }}">
+                  <small>Saldo</small><b>{{ row.balance if row.balance is not none else '—' }}</b>
+                </span>
               </div>
-              {% if row.origin == 'imported' and row.amount is not none %}
-                <span class="vac-source-amount">Importe registrado: Gs. {{ row.amount }}</span>
-              {% endif %}
+              {% if row.amount is not none %}<span class="vac-source-amount">Importe registrado: Gs. {{ row.amount|gs if row.amount is number else row.amount }}</span>{% endif %}
             </td>
-            <td data-label="Estado"><span class="vac-status vac-status-{{ row.status|lower|replace(' ', '-') }}">{{ row.status }}</span></td>
+            <td data-label="Estado"><span class="vac-status vac-status-{{ row.display_status|lower|replace(' ', '-') }}">{{ row.display_status }}</span></td>
             <td data-label="Acciones">
               {% if row.url %}
                 <a class="vac-detail-link" href="{{ row.url }}">Ver detalle <span aria-hidden="true">↗</span></a>
+                {% if row.support_url %}<a class="vac-origin-hint" href="{{ row.support_url }}">Ver respaldo</a>{% endif %}
               {% else %}
                 <span class="vac-no-detail">Sin detalle</span>
               {% endif %}
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="6" class="vac-empty">
+          <tr><td colspan="5" class="vac-empty">
             <strong>Sin resultados para estos filtros</strong>
-            <span>Probá otro nombre, legajo, período o seleccioná un origen diferente.</span>
+            <span>Probá otro nombre, legajo, período o estado.</span>
             <a class="btn ghost" href="/app/vacations">Restablecer búsqueda</a>
           </td></tr>
         {% endfor %}
