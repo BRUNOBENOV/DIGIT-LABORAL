@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from . import main as core
@@ -77,9 +77,10 @@ async def form_values(request):
     return settlement_defaults(data)
 
 
-def private_context(db, user, data):
+def private_context(db, user, data, *, include_ui=True):
     company_ids = core.company_ids_for_user(db, user)
-    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, selected_ids=[data.get("company_id")])
+    companies = (seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, selected_ids=[data.get("company_id")])
+                 if include_ui else [])
     try:
         company_id = int(data.get("company_id") or 0)
         employee_id = int(data.get("employee_id") or 0)
@@ -92,19 +93,20 @@ def private_context(db, user, data):
     employee_choices = select(Employee).where(Employee.company_id.in_(company_ids))
     if company_id:
         employee_choices = employee_choices.where(Employee.company_id == company_id)
-    employees = seed_choices(db, employee_choices.order_by(Employee.full_name), Employee, selected_ids=[employee_id])
+    employees = (seed_choices(db, employee_choices.order_by(Employee.full_name), Employee, selected_ids=[employee_id])
+                 if include_ui else [])
     query = select(CalculationRecord).where(CalculationRecord.company_id.in_(company_ids), CalculationRecord.source == SOURCE)
     if company:
         query = query.where(CalculationRecord.company_id == company.id)
     if employee:
         query = query.where(CalculationRecord.employee_id == employee.id)
-    history = list(db.scalars(query.order_by(CalculationRecord.id.desc()).limit(30)))
+    history = list(db.scalars(query.order_by(CalculationRecord.id.desc()).limit(30))) if include_ui else []
     if company:
         data.update(employer=company.legal_name, ruc=company.ruc)
     salary_history = employee_salary_history(db, employee.id) if employee else []
     if employee:
         data.update(employee=employee.full_name, ci=employee.document_number, position=employee.position)
-    judicial_documents = judicial_document_choices(db, employee, data.get("judicial_document_id")) if employee and data.get("kind") == "settlement" else []
+    judicial_documents = judicial_document_choices(db, employee, data.get("judicial_document_id")) if include_ui and employee and data.get("kind") == "settlement" else []
     return dict(private=True, companies=companies, employees=employees, company=company,
                 employee=employee, company_id=company_id, employee_id=employee_id, history=history,
                 salary_history=salary_history, judicial_documents=judicial_documents)
@@ -126,13 +128,17 @@ def add_salary_period_warnings(result, db, scoped, data):
         period_start.year, period_start.month,
         monthrange(period_start.year, period_start.month)[1],
     )
+    history = scoped.get("salary_history")
+    if history is None:
+        history = employee_salary_history(db, scoped["employee"].id)
     _, period_warnings = salary_for_period(
-        db, scoped["employee"], period_start, period_end
+        db, scoped["employee"], period_start, period_end,
+        history=history,
     )
     # Imported legajos can carry a current salary without dated SalaryHistory
     # entries. Allow a documented verification for *this calculation/period*
     # without manufacturing historical events or mutating the worker's salary.
-    no_history = not employee_salary_history(db, scoped["employee"].id)
+    no_history = not history
     evidence = clean(data.get("salary_base_verification_note"), 300)
     acknowledged = (
         no_history and str(data.get("salary_base_verified") or "") == "on"
@@ -490,7 +496,7 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
             end_date=exit_record.effective_date.isoformat(),
             reason=exit_record.reason,
         )
-    scoped = private_context(db, user, values)
+    scoped = private_context(db, user, values, include_ui=False)
     if employee := scoped["employee"]:
         if tipo == "settlement" and employee.termination_date and not exit_id:
             values["end_date"] = employee.termination_date.isoformat()
@@ -609,7 +615,7 @@ async def settlement_preview(request: Request):
 async def professional_calculate(request: Request, user: User = Depends(core.require_user),
                                  db: Session = Depends(core.get_db)):
     data = await form_values(request)
-    scoped = private_context(db, user, data)
+    scoped = private_context(db, user, data, include_ui=False)
     try:
         result = calculate_scoped(data, db, scoped)
     except CalculationError as exc:
@@ -649,7 +655,7 @@ async def public_export(request: Request, fmt: str):
 async def professional_export(request: Request, fmt: str, user: User = Depends(core.require_user),
                               db: Session = Depends(core.get_db)):
     data = await form_values(request)
-    scoped = private_context(db, user, data)
+    scoped = private_context(db, user, data, include_ui=False)
     try:
         result = calculate_scoped(data, db, scoped)
         return await download(result, fmt)
@@ -662,7 +668,7 @@ async def save_calculation(request: Request,
                            user: User = Depends(core.require_roles("administrador", "contador", "auxiliar")),
                            db: Session = Depends(core.get_db)):
     data = await form_values(request)
-    scoped = private_context(db, user, data)
+    scoped = private_context(db, user, data, include_ui=False)
     # First check a cross-month correction's target. This must happen before
     # calculating attendance, which may otherwise pick an unrelated approved
     # salary in that month and raise an unhelpful validation error.
@@ -1010,7 +1016,7 @@ async def api_create_calculation(
         raise HTTPException(422, "Tipo de cálculo no válido.")
     if data.get("kind") == "salary" and data.get("rectifies_record_id"):
         raise HTTPException(409, "Iniciá la rectificación desde el detalle de la liquidación original para conservar su trazabilidad.")
-    scoped = private_context(db, user, data)
+    scoped = private_context(db, user, data, include_ui=False)
     if not scoped["company"] or not scoped["employee"]:
         raise HTTPException(422, "Seleccioná empresa y funcionario para guardar el cálculo.")
     try:
@@ -1066,7 +1072,7 @@ async def api_replace_calculation(
         raise HTTPException(409, "Iniciá la rectificación desde el detalle de la liquidación original.")
     data["company_id"] = str(item.company_id)
     data["employee_id"] = str(item.employee_id or "")
-    scoped = private_context(db, user, data)
+    scoped = private_context(db, user, data, include_ui=False)
     if not scoped["company"] or not scoped["employee"] or scoped["company"].id != item.company_id:
         raise HTTPException(422, "El funcionario debe permanecer dentro de la empresa del registro.")
     try:
@@ -1191,8 +1197,11 @@ def payroll_result(payroll, line, detail=None):
         period=payroll.period, status=f"Nómina {payroll.status} · pendiente de constancia de pago y firma",
         earnings=earnings, deductions=deductions, gross=gross, discounts=total, net=line.net,
         net_label="Neto a percibir", partial=False, employer_cost=None, copies=2,
-        facts=[dict(label="Jornadas trabajadas", value=str(detail.days_worked))] if detail else [],
-        warnings=[] if detail else ["Completá las jornadas trabajadas antes de firmar el recibo (art. 235)."],
+        facts=([dict(label="Jornadas trabajadas", value=str(detail.days_worked)),
+                dict(label="Horas ordinarias registradas", value=str(detail.hours_worked)),
+                *([dict(label="Período de asistencia", value=f"{detail.period_start:%d/%m/%Y} al {detail.period_end:%d/%m/%Y}")] if detail.period_start and detail.period_end else [])] if detail else []),
+        warnings=(["Completá las jornadas trabajadas antes de firmar el recibo (art. 235)."] if not detail else
+                  ["Verificá las horas y la forma de pago antes de firmar."] if not detail.hours_worked or not detail.payment_method else []),
         notes=([line.ips_basis_note] if line.ips_basis_note else []) + ["Importes guardados en la nómina. La descarga conserva sus valores; no aplica las tasas actuales.",
                "Revisar respaldo de ausencias, anticipos y otros descuentos. No implica renuncia de derechos."], sources=[])
 
@@ -1203,7 +1212,7 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
     payroll = db.get(Payroll, payroll_id)
     if not payroll or payroll.company_id not in core.company_ids_for_user(db, user):
         raise HTTPException(404)
-    query = select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+    query = select(PayrollLine).where(PayrollLine.payroll_id == payroll.id).options(selectinload(PayrollLine.employee))
     if line_id is not None:
         query = query.where(PayrollLine.id == line_id)
     lines = list(db.scalars(query.order_by(PayrollLine.id)))
