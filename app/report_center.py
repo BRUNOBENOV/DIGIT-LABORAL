@@ -138,7 +138,7 @@ def report_columns(spec: ReportSpec) -> list[str]:
         "company": ["Código", "Empresa", "Nombre comercial", "RUC", "Rubro", "Representante legal", "Contacto", "Teléfono", "Correo", "Dirección", "Ciudad", "N.º patronal IPS", "N.º patronal MTESS", "Estado"],
         "employee": ["Código funcionario", "Funcionario", "Empresa", "Documento", "Cargo", "Ingreso", "Egreso", "Salario base (Gs.)", "Tipo de contrato", "Frecuencia de pago", "Aportante IPS", "Sección", "Correo", "Teléfono", "Estado"],
         "payroll": ["Periodo", "Empresa", "Estado", "Bruto total (Gs.)", "IPS trabajador (Gs.)", "Descuentos (Gs.)", "Neto (Gs.)", "Creado", "Cerrado"],
-        "payroll_line": ["Periodo", "Empresa", "Funcionario", "Sección", "Salario base (Gs.)", "Horas extras (Gs.)", "Comisiones (Gs.)", "Bonificaciones (Gs.)", "Otros ingresos (Gs.)", "Anticipos (Gs.)", "IPS trabajador (Gs.)", "Descuentos (Gs.)", "Bruto (Gs.)", "Neto (Gs.)", "Días trabajados", "Horas trabajadas", "Bonificación familiar (Gs.)", "IPS empleador (Gs.)"],
+        "payroll_line": ["Periodo", "Empresa", "Funcionario", "Sección", "Salario base (Gs.)", "Horas extras (Gs.)", "Comisiones (Gs.)", "Bonificaciones (Gs.)", "Otros ingresos (Gs.)", "Anticipos (Gs.)", "IPS trabajador (Gs.)", "Descuentos (Gs.)", "Bruto (Gs.)", "Neto (Gs.)", "Días trabajados", "Horas trabajadas", "Bonificación familiar (Gs.)", "IPS empleador (Gs.)", "Estado de nómina"],
         "calculation": ["Fecha", "Empresa", "Funcionario", "Tipo de cálculo", "Periodo", "Importe (Gs.)", "Estado", "Origen", "Registrado por"],
         "aguinaldo": ["Año", "Empresa", "Funcionario", "Remuneraciones (Gs.)", "Aguinaldo calculado (Gs.)", "Estado", "Registrado"],
         "vacation": ["Año de periodo", "Empresa", "Funcionario", "Días adquiridos", "Días utilizados", "Días pendientes (referencial)", "Desde", "Hasta", "Estado"],
@@ -147,7 +147,7 @@ def report_columns(spec: ReportSpec) -> list[str]:
         "certificate": ["Fecha", "Empresa", "Funcionario", "Documento", "Tipo", "Estado", "Creado por"],
         "employee_event": ["Fecha efectiva", "Empresa", "Funcionario", "Tipo de evento", "Título", "Detalle", "Importe (Gs.)", "Registrado por"],
         "deadline": ["Vencimiento", "Empresa", "Funcionario", "Tipo", "Descripción", "Prioridad", "Estado", "Observaciones"],
-        "family_allowance": ["Periodo", "Empresa", "Funcionario", "Bonificación familiar (Gs.)", "Días trabajados", "Pago", "Estado de nómina"],
+        "family_allowance": ["Periodo", "Empresa", "Funcionario", "Bonificación familiar (Gs.)", "Días trabajados", "Fecha de cierre de nómina", "Estado de nómina"],
     }
     if spec.dataset == "employee" and spec.variant == "profile":
         return columns["employee"] + ["Dirección", "Fecha de nacimiento"]
@@ -202,7 +202,7 @@ def _employee_query(company_ids: list[int], company_id: int | None, employee_id:
     if employee_id is not None:
         query, count_query = query.where(Employee.id == employee_id), count_query.where(Employee.id == employee_id)
     if spec.variant == "terminated":
-        clause = or_(Employee.termination_date.is_not(None), Employee.status.ilike("%baja%"), Employee.status.ilike("%desped%"), Employee.status.ilike("%egreso%"))
+        clause = or_(Employee.termination_date.is_not(None), Employee.status == "Desvinculado", Employee.status.ilike("%baja%"), Employee.status.ilike("%desped%"), Employee.status.ilike("%egreso%"))
         query, count_query = query.where(clause), count_query.where(clause)
     if year is not None:
         if spec.variant == "terminated":
@@ -279,7 +279,7 @@ def _payroll_line_query(company_ids: list[int], company_id: int | None, employee
         query, count_query = query.where(clause), count_query.where(clause)
     if q:
         term = f"%{q}%"
-        clause = or_(Employee.full_name.ilike(term), Employee.document_number.ilike(term), Company.legal_name.ilike(term), Payroll.period.ilike(term))
+        clause = or_(Employee.full_name.ilike(term), Employee.document_number.ilike(term), cast(Employee.employee_code, String).ilike(term), Company.legal_name.ilike(term), Company.ruc.ilike(term), Payroll.period.ilike(term))
         query, count_query = query.where(clause), count_query.where(clause)
     if status_filter:
         clause = Payroll.status == status_filter
@@ -331,7 +331,7 @@ def _calculation_query(company_ids: list[int], company_id: int | None, employee_
         query, count_query = query.where(clause), count_query.where(clause)
     if q:
         term = f"%{q}%"
-        clause = or_(Company.legal_name.ilike(term), Employee.full_name.ilike(term), CalculationRecord.calculation_type.ilike(term), CalculationRecord.reference_period.ilike(term), CalculationRecord.notes.ilike(term))
+        clause = or_(Company.legal_name.ilike(term), Company.ruc.ilike(term), Employee.full_name.ilike(term), Employee.document_number.ilike(term), cast(Employee.employee_code, String).ilike(term), CalculationRecord.calculation_type.ilike(term), CalculationRecord.reference_period.ilike(term), CalculationRecord.notes.ilike(term))
         query, count_query = query.where(clause), count_query.where(clause)
     if status_filter:
         clause = CalculationRecord.status == status_filter
@@ -437,7 +437,7 @@ def _related_query(dataset: str, company_ids: list[int], company_id: int | None,
                 pass
         if q:
             term = f"%{q}%"
-            clause = or_(LaborOperation.title.ilike(term), LaborOperation.operation_type.ilike(term), LaborOperation.reference_code.ilike(term), Employee.full_name.ilike(term), Company.legal_name.ilike(term))
+            clause = or_(LaborOperation.title.ilike(term), LaborOperation.operation_type.ilike(term), LaborOperation.reference_code.ilike(term), Employee.full_name.ilike(term), Employee.document_number.ilike(term), cast(Employee.employee_code, String).ilike(term), Company.legal_name.ilike(term), Company.ruc.ilike(term))
             query, count_query = query.where(clause), count_query.where(clause)
         if status_filter:
             query, count_query = query.where(LaborOperation.status == status_filter), count_query.where(LaborOperation.status == status_filter)
@@ -518,7 +518,7 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
         item, current_salary = value
         result = [item.employee_code or "", item.full_name, item.company.legal_name, item.document_number, item.position, _date(item.admission_date), _date(item.termination_date), current_salary, item.contract_type, item.payment_frequency, _bool(item.ips_contributor), item.section.name if item.section else "", item.email, item.phone, item.status]
         if spec.variant == "profile":
-            result += [item.address, _date(item.birth_date), item.contract_type]
+            result += [item.address, _date(item.birth_date)]
         return dict(zip(report_columns(spec), result))
     if dataset == "payroll":
         item = value
@@ -532,7 +532,7 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
         return row
     if dataset == "payroll_line":
         line, payroll, employee, company, detail = value
-        values = [payroll.period, company.legal_name, employee.full_name, employee.section.name if employee.section else "", line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income, line.advances, line.ips_employee, line.total_discounts, line.gross, line.net, detail.days_worked if detail else "", str(detail.hours_worked) if detail else "", detail.family_allowance if detail else 0, detail.employer_ips if detail else 0]
+        values = [payroll.period, company.legal_name, employee.full_name, employee.section.name if employee.section else "", line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income, line.advances, line.ips_employee, line.total_discounts, line.gross, line.net, detail.days_worked if detail else "", str(detail.hours_worked) if detail else "", detail.family_allowance if detail else None, detail.employer_ips if detail else None, payroll.status]
         if spec.dataset == "family_allowance":
             values = [payroll.period, company.legal_name, employee.full_name, detail.family_allowance if detail else 0, detail.days_worked if detail else "", _date(payroll.closed_at), payroll.status]
         return dict(zip(report_columns(spec), values))
@@ -604,7 +604,11 @@ def fetch_report(
     *, export_limit: int | None = None,
 ) -> dict[str, Any]:
     """Return a tenant-scoped, database-paginated report result."""
+    raw_search = (q or "").strip()
     q = _clean_search(q)
+    if raw_search and not q:
+        return {"records": [], "total": 0, "page": 1, "page_size": max(1, min(int(page_size or 25), 200)), "pages": 0,
+                "columns": report_columns(spec), "totals": {}}
     status_filter = (status_filter or "").strip()[:40]
     period = (period or "").strip()[:20]
     page = max(1, min(int(page or 1), 1_000_000))
@@ -614,6 +618,7 @@ def fetch_report(
     allowed_sorts = {key for key, label in report_sort_options(spec)}
     if sort not in allowed_sorts:
         sort = "date" if spec.variant == "admission_date" else report_sort_options(spec)[0][0]
+    # A wildcard-only query must never turn into an unfiltered export.
     if not company_ids:
         return {"records": [], "total": 0, "page": 1, "page_size": page_size, "pages": 0, "columns": report_columns(spec)}
     if company_id is not None and company_id not in company_ids:
@@ -822,6 +827,15 @@ def make_xlsx(spec: ReportSpec, rows: list[dict[str, Any]], metadata: dict | Non
         sheet.column_dimensions[get_column_letter(idx)].width = max(12, min(38, width + 2))
     sheet.freeze_panes = "A3"
     sheet.auto_filter.ref = f"A2:{get_column_letter(max(1, len(report_columns(spec))))}{sheet.max_row}"
+    # Match the PDF orientation and repeat headers when the workbook is printed.
+    sheet.print_title_rows = "1:2"
+    sheet.sheet_view.showGridLines = False
+    sheet.page_setup.orientation = "landscape" if len(report_columns(spec)) > 7 else "portrait"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A3 if len(report_columns(spec)) > 12 else sheet.PAPERSIZE_A4
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_options.horizontalCentered = True
     # The data sheet retains its original headers and rows for compatibility.
     summary = workbook.create_sheet("Resumen")
     summary.append(["DIGIT LABORAL · " + spec.label])
@@ -872,6 +886,8 @@ def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "
     if metadata:
         elements.append(Paragraph(xml_escape(" · ".join(f"{k}: {v}" for k,v in metadata.items())),small_style))
     elements.append(Paragraph(f"Registros exportados: {len(rows)}",small_style))
+    if not rows:
+        elements.append(Paragraph("Sin registros para los filtros aplicados.", small_style))
     totals = stored_row_totals(spec,rows)
     if totals:
         elements.append(Paragraph(xml_escape("Totales de filas exportadas: " + " · ".join(

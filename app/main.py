@@ -145,7 +145,7 @@ from .notification_worker import (
 from .post_import_reactivation import reactivation_issue
 
 from .report_export import build_employee_report_pdf
-from .report_center import REPORTS, REPORT_GROUPS, fetch_report, get_report, make_pdf, make_xlsx, report_sort_options
+from .report_center import REPORTS, REPORT_GROUPS, fetch_report, get_report, make_pdf, make_xlsx, report_sort_options, report_columns
 from .backup_service import build_studio_export
 from .seed import seed_database
 from .labor_code_sync import (
@@ -7512,33 +7512,15 @@ def reports_page(
     company_id, employee_id = default_labor_context(
         request, db, user, company_ids, company_id, employee_id
     )
-    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
-    if company_id not in company_ids:
-        company_id = None
-    employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
-    if employee_id and employee_id not in {item.id for item in employees}:
-        employee_id = None
-    calculations_query = select(CalculationRecord).where(CalculationRecord.company_id == company_id) if company_id else select(CalculationRecord).where(False)
-    certificates_query = select(GeneratedCertificate).where(GeneratedCertificate.company_id == company_id) if company_id else select(GeneratedCertificate).where(False)
-    if employee_id:
-        calculations_query = calculations_query.where(CalculationRecord.employee_id == employee_id)
-        certificates_query = certificates_query.where(GeneratedCertificate.employee_id == employee_id)
-    calculations = list(db.scalars(calculations_query.order_by(CalculationRecord.created_at.desc()).limit(50)))
-    certificates = list(db.scalars(certificates_query.order_by(GeneratedCertificate.created_at.desc()).limit(50)))
-    payrolls = list(db.scalars(select(Payroll).where(Payroll.company_id == company_id).order_by(Payroll.period.desc()).limit(24))) if company_id else []
+    # The catalog renders metadata only. Do not fetch salaries, certificates or
+    # payroll records until the user opens a report.
     return render(
         request,
         "reports.html",
         db,
         user,
-        companies=companies,
-        employees=employees,
         selected_company=company_id,
         selected_employee=employee_id,
-        calculations=calculations,
-        certificates=certificates,
-        payrolls=payrolls,
-        calculation_labels={key: calculation_label(key) for key in ("salary", "hours", "aguinaldo", "vacation", "notice")},
         report_groups=[
             {
                 "title": group["title"],
@@ -7692,7 +7674,7 @@ def _all_report_export_rows(db, spec, company_ids, company_id, employee_id, q, s
     return result["records"], len(result["records"])
 
 
-def _report_export_response(report_key, output_format, company_id, employee_id, q, status_filter, year, period, sort, user, db):
+def _report_export_response(report_key, output_format, company_id, employee_id, q, status_filter, year, period, sort, user, db, *, preview=False):
     spec, allowed_company_ids = _validate_report_scope(report_key, company_id, employee_id, user, db)
     fmt = (output_format or "xlsx").strip().lower()
     if fmt not in {"xlsx", "pdf", "csv"}:
@@ -7714,7 +7696,7 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     else:
         output = io.StringIO()
         writer = csv.writer(output)
-        columns = fetch_report(db, spec, allowed_company_ids, company_id, employee_id, q, status_filter, year, period, 1, 1, sort)["columns"]
+        columns = report_columns(spec)
         writer.writerow(columns)
         for row in rows:
             writer.writerow([_csv_safe_cell(row.get(column, "")) for column in columns])
@@ -7723,7 +7705,8 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     filename = safe_download_name(f"Informe {spec.label}", "", fmt)
     write_audit(db, user, "descargar", "informe_laboral", spec.key, f"formato={fmt}; filas={len(rows)}; total={total}")
     db.commit()
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+    disposition = "inline" if preview and fmt == "pdf" else "attachment"
+    headers = {"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
                "X-Report-Total-Available": str(total), "Cache-Control": "private, no-store"}
     return Response(content=payload, media_type=media_type, headers=headers)
 
@@ -7802,6 +7785,7 @@ def report_data_api_export(
 def report_page_export(
     report_key: str,
     format: str = "xlsx",
+    preview: bool = False,
     company_id: OptionalQueryId = None,
     employee_id: OptionalQueryId = None,
     q: str = "",
@@ -7815,7 +7799,7 @@ def report_page_export(
     if year is not None and (year < 1900 or year > 2100):
         raise HTTPException(400, "El año debe estar entre 1900 y 2100.")
     return _report_export_response(
-        report_key, format, company_id, employee_id, q, status, year, period, sort, user, db
+        report_key, format, company_id, employee_id, q, status, year, period, sort, user, db, preview=preview
     )
 
 

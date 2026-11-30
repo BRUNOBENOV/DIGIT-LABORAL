@@ -95,6 +95,13 @@ def test_report_detail_and_excel_pdf_exports_work():
         assert pdf.headers["content-type"].startswith("application/pdf")
         assert pdf.content.startswith(b"%PDF")
 
+        preview = client.get("/app/reports/listado-empresa/export?format=pdf&preview=true")
+        assert preview.status_code == 200
+        assert preview.headers["content-disposition"].startswith("inline;")
+        assert preview.headers["cache-control"] == "private, no-store"
+        assert preview.content.startswith(b"%PDF")
+        assert pdf.headers["content-disposition"].startswith("attachment;")
+
         bad_format = client.get("/api/reports/listado-empresa/export?format=exe")
         assert bad_format.status_code == 400
 
@@ -286,3 +293,52 @@ def test_report_export_summary_uses_only_additive_stored_amounts():
 def test_history_does_not_sum_revisions():
     from app.report_center import stored_row_totals
     assert stored_row_totals(REPORTS["informes-salario"],[{"Importe (Gs.)":100},{"Importe (Gs.)":200}])=={}
+
+
+def test_report_search_by_legajo_document_and_ruc_and_missing_payroll_detail():
+    from decimal import Decimal
+    from app.models import Payroll, PayrollLine
+    marker = "report-filter-" + uuid4().hex[:10]
+    with SessionLocal() as db:
+        company = db.scalar(select(Company).order_by(Company.id))
+        assert company is not None
+        employee = Employee(company_id=company.id, full_name=marker,
+            document_number=marker+"-CI", employee_code=987654321,
+            admission_date=date(2020,1,1),base_salary=3500000)
+        db.add(employee); db.flush()
+        # Use a period not used by fixtures in this company.
+        payroll=Payroll(company_id=company.id,period="2098-11",status="Borrador")
+        db.add(payroll); db.flush()
+        db.add(PayrollLine(payroll_id=payroll.id,employee_id=employee.id,
+            base_salary=3500000,gross=3500000,ips_employee=315000,
+            total_discounts=315000,net=3185000,ips_base=3500000,ips_rate=Decimal("9")))
+        db.add(CalculationRecord(company_id=company.id,employee_id=employee.id,
+            calculation_type="suite_salary", reference_period="2098-11",
+            amount=3185000,status="Aprobado"))
+        db.flush()
+        for key in ("planilla-de-pago","informes-salario"):
+            for search in (marker+"-CI","987654321",company.ruc):
+                result=fetch_report(db,REPORTS[key],[company.id],company.id,employee.id,
+                    q=search,period="2098-11")
+                assert result["total"] == 1
+            assert fetch_report(db,REPORTS[key],[company.id],company.id,employee.id,q="%_")["total"] == 0
+        report=fetch_report(db,REPORTS["planilla-de-pago"],[company.id],company.id,employee.id,
+                            period="2098-11")
+        row=report["records"][0]
+        assert row["Estado de nómina"] == "Borrador"
+        assert row["Bonificación familiar (Gs.)"] is None
+        assert row["IPS empleador (Gs.)"] is None
+        assert report["totals"]["Neto (Gs.)"] == 3185000
+        db.rollback()
+
+
+def test_report_excel_print_settings_and_empty_pdf():
+    spec=REPORTS["planilla-de-pago"]
+    book=load_workbook(BytesIO(make_xlsx(spec,[])))
+    sheet=book["Informe"]
+    assert sheet.print_title_rows == "$1:$2"
+    assert sheet.page_setup.orientation == "landscape"
+    assert int(sheet.page_setup.paperSize) == int(sheet.PAPERSIZE_A3)
+    assert sheet.page_setup.fitToWidth == 1
+    assert "Sin registros para los filtros aplicados." in " ".join(
+        p.extract_text() or "" for p in PdfReader(BytesIO(make_pdf(spec,[]))).pages)
