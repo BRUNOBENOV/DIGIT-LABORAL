@@ -80,3 +80,41 @@ test('un timeout de asistencia libera el formulario y permite carga manual', asy
   listeners['form:submit']({preventDefault() { prevented += 1; }});
   assert.equal(prevented, 1, 'el guardado vuelve a permitirse al vencer la consulta');
 });
+
+
+test('novedades no consulta legajo cero y conserva la evidencia al reintentar', async () => {
+  const nodes = new Map();
+  function node(value = '') {
+    return {value, checked:false, disabled:false, textContent:'', listeners:{},
+      addEventListener(type, fn) { this.listeners[type] = fn; },
+      replaceChildren() {}, appendChild() {}, dispatchEvent() {}};
+  }
+  const inputs = new Map(Object.entries({company_id:'1', employee_id:'0', month:'2026-11',
+    pay_basis:'monthly', novelties_applied:'on', novelties_attendance_confirmed:'',
+    novelties_fingerprint:'original', advances_confirmed:'', advances_fingerprint:'',
+    advances:'', days_paid:'28', days_worked:'', hours_worked:''}).map(([k,v])=>[k,node(v)]));
+  const panel = {open:false, querySelector(s) {
+    if (!nodes.has(s)) nodes.set(s,node());
+    return nodes.get(s);
+  }};
+  const form = {querySelector:()=>panel, elements:{namedItem:n=>inputs.get(n)}, dispatchEvent(){}};
+  let calls=0;
+  const document={getElementById:()=>form, createElement:()=>node()};
+  const fetch=async()=>{calls++;return {ok:true,json:async()=>({
+    fingerprint:'changed', events:[], warnings:[], daily_attendance:[],
+    unpaid_days:0, observed_worked_days:0, observed_ordinary_hours:0
+  })}};
+  const code=readFileSync(join(__dirname,'../../app/static/salary-novelties.js'),'utf8');
+  vm.runInNewContext(code,{document,fetch,AbortController,URLSearchParams,Event});
+  assert.equal(calls,0);
+  assert.match(nodes.get('[data-novelties-status]').textContent,/Seleccioná/);
+  assert.equal(inputs.get('novelties_fingerprint').value,'original');
+  inputs.get('employee_id').value='20';
+  await inputs.get('employee_id').listeners.change();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,1);
+  assert.equal(inputs.get('novelties_fingerprint').value,'original');
+  assert.equal(inputs.get('novelties_applied').value,'on');
+  assert.equal(panel.open,true);
+  assert.match(nodes.get('[data-novelties-status]').textContent,/fuentes cambiaron/);
+});
