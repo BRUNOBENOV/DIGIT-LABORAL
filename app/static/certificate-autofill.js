@@ -31,6 +31,8 @@
   let sequence = 0;
   let timer = null;
   let loading = false;
+  const validId = value => /^[1-9]\d*$/.test(value || '');
+  const retry = document.querySelector('#certificateAutofillRetry');
   const edited = new Set();
   const hints = new Map();
   const notify = () => form.dispatchEvent(new Event('certificate:updated'));
@@ -134,7 +136,8 @@
     controller?.abort();
     window.clearTimeout(timer);
     loading = false;
-    if (!company.value || !employee.value) {
+    if (retry) retry.disabled = false;
+    if (!validId(company.value) || !validId(employee.value)) {
       status.textContent = 'Seleccioná empresa y funcionario para cargar el legajo.';
       return;
     }
@@ -144,6 +147,7 @@
     }
     loading = true;
     status.dataset.error = 'false';
+    if (retry) retry.disabled = true;
     status.textContent = 'Cargando datos del legajo…';
     timer = window.setTimeout(async () => {
       controller = new AbortController();
@@ -156,18 +160,25 @@
         const data = await response.json();
         if (request !== sequence || key !== context || String(data.employee_id) !== employee.value || String(data.company_id) !== company.value) return;
         loading = false;
+        if (retry) retry.disabled = false;
         apply(data);
       } catch (error) {
         if (request !== sequence || error.name === 'AbortError') return;
         loading = false;
         current = null;
         status.dataset.error = 'true';
-        status.textContent = 'No se pudo cargar el legajo. Volvé a seleccionar el funcionario o completá y revisá los datos manualmente.';
+        if (retry) retry.disabled = false;
+        status.textContent = 'No se pudo cargar el legajo. Reintentá la consulta o completá y revisá los datos manualmente.';
       }
     }, 300);
   }
 
   function validate(event) {
+    if (loading) {
+      event.preventDefault();
+      status.textContent = 'La consulta del legajo está en curso. Revisá los datos cuando termine.';
+      return;
+    }
     if (type.value !== 'contrato_trabajo') return;
     const missing = Object.entries(required).filter(([name]) => !hasValue(name, field(name)?.value ?? ''));
     const companyMissing = Object.entries(current?.missing_fields || {}).filter(([name]) => name.startsWith('company_'));
@@ -194,6 +205,7 @@
     if (event.target === fullText) { field('contract_text_stale').value = ''; return; }
     if (event.target.name && !names.includes(event.target.name) && event.target !== company && event.target !== employee && event.target.type !== 'checkbox') invalidateText();
   });
+  retry?.addEventListener('click', load);
   form.addEventListener('certificate:context', load);
   form.addEventListener('certificate:notice-applied', () => { edited.delete('salary'); mark('salary', 'Cálculo de Preaviso guardado'); });
   issuedOn.addEventListener('change', load);
