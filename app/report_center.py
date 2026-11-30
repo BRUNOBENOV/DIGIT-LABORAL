@@ -736,10 +736,10 @@ def fetch_report(
     query = query.order_by(None).order_by(ordered.nulls_last(), primary_ids[spec.dataset].asc())
     # Aggregate over exactly the filtered query, before pagination.
     aggregate_fields = additive_columns(spec)
-    aggregate_source = query.order_by(None).with_only_columns(
-        primary_ids[spec.dataset].label("report_id"),
-        *[column.label(f"sum_{i}") for i,column in enumerate(aggregate_fields.values())],
-        maintain_column_froms=True,
+    # Keep original ORM FROM entities to preserve explicit and relationship joins.
+    # The database can prune columns unused by the outer aggregate.
+    aggregate_source = query.order_by(None).add_columns(
+        *[column.label(f"sum_{i}") for i,column in enumerate(aggregate_fields.values())]
     ).subquery()
     stats = db.execute(select(func.count(), *[
         func.coalesce(func.sum(aggregate_source.c[f"sum_{i}"]),0)
