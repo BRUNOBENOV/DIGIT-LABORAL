@@ -43,7 +43,7 @@ def annual_case(web_case):
 
 def proposal(case, **changes):
     client, _db, _box, company, employee, *_ = case
-    return client.get("/api/liquidaciones/remuneracion-anual", params={
+    return client.get("/api/liquidaciones/remuneracion-anual", headers={"Accept": "application/json"}, params={
         "company_id":company.id, "employee_id":employee.id, "end_date":"2025-03-31", **changes})
 
 
@@ -56,11 +56,13 @@ def selected(case):
         csrf_token=token(client))
 
 
-def saved_salary(company, employee, period, *, base, status="Aprobado", extra=(), deductions=(), dates=None):
+def saved_salary(company, employee, period, *, base, status="Aprobado", extra=(), deductions=(), dates=None, pay_basis=None):
     earnings = [{"label": "Salario del período", "amount": base}, *extra]
     gross = sum(row["amount"] for row in earnings)
     discounts = sum(row["amount"] for row in deductions)
     inputs = {"kind": "salary", "month": period}
+    if pay_basis:
+        inputs["pay_basis"] = pay_basis
     if dates:
         inputs.update(zip(("period_start", "period_end"), dates))
     return CalculationRecord(
@@ -72,14 +74,14 @@ def saved_salary(company, employee, period, *, base, status="Aprobado", extra=()
     )
 
 
-def saved_history(company, employee, month, gross, *, row_number=2):
+def saved_history(company, employee, month, gross, *, row_number=2, **components):
     year, month_number = map(int, month.split("-"))
     company.legacy_code = "101"
     source = parse_mov_row({
         "CODEMP": "101", "CODTRA": "3", "MESDEX": month.replace("-", ""),
         "PAGDEL": "1", "PAGALX": str(monthrange(year, month_number)[1]),
         "SALARI": gross, "SALARI1": gross, "SALACT": "3200000",
-        "DESIPS": "270000", "DESOTR": "300000", "COMREM": "14000", "MONEDA": "Gs.",
+        "DESIPS": "270000", "DESOTR": "300000", "COMREM": "14000", "MONEDA": "Gs.", **components,
     }, row_number)
     return make_mov_event(source, employee.id, "movimientos.xlsx", "synthetic@example.invalid")
 
@@ -198,6 +200,22 @@ def test_private_page_prefills_and_locks_from_closed_payrolls(annual_case):
     assert soup.select_one('[data-annual-manual]') is not None
 
 
+@pytest.mark.parametrize(("frequency", "salary_type", "basis"), [
+    ("Quincenal", "Jornal", "daily"), ("Semanal", "No especificado", ""),
+    ("Mensual", "Jornal", ""), ("Mensual", "Mensual", "monthly"),
+])
+def test_settlement_uses_declared_modality_independently_of_pay_schedule(web_case, frequency, salary_type, basis):
+    client, db, _, company, employee, *_ = web_case
+    employee.payment_frequency = frequency
+    db.add(EmployeeComplianceProfile(employee_id=employee.id, salary_type=salary_type))
+    db.commit()
+    response = client.get("/app/liquidaciones", params={"tipo": "settlement", "company_id": company.id, "employee_id": employee.id})
+    assert response.status_code == 200
+    page = BeautifulSoup(response.text, "html.parser")
+    assert page.select_one('select[name="pay_basis"] option[selected]')["value"] == basis
+    assert page.select_one('input[name="daily_rate"]')["step"] == "0.01"
+
+
 def test_settlement_prefills_from_saved_salary_and_provisional_history_without_closed_payroll(web_case):
     client, db, _box, company, employee, *_ = web_case
     employee.admission_date = date(2024, 1, 1)
@@ -221,7 +239,7 @@ def test_settlement_prefills_from_saved_salary_and_provisional_history_without_c
     data = proposal(web_case, end_date="2025-03-14").json()
     assert data["origin"] == "salary_records" and data["closed_count"] == 0
     assert data["is_available"] and not data["is_complete"] and not data["can_review_history"]
-    assert data["annual_remuneration"] == 5_643_211
+    assert data["annual_remuneration"] == "5643210.65"
     assert data["aguinaldo_accrued"] == 470_268
     jan, feb, march = data["periods"]
     assert jan["calculation_id"] == january.id and jan["remuneration"] == 3_100_000
@@ -233,7 +251,7 @@ def test_settlement_prefills_from_saved_salary_and_provisional_history_without_c
     page = BeautifulSoup(response.text, "html.parser")
     assert page.select_one('[name="end_date"]')["value"] == "2025-03-14"
     annual = page.select_one('[name="annual_remuneration"]')
-    assert annual["value"] == "5643211" and annual.has_attr("readonly")
+    assert annual["value"] == "5643210.65" and annual.has_attr("readonly")
     assert page.select_one('[name="annual_origin"]')["value"] == "salary_records"
 
 
@@ -303,6 +321,53 @@ def test_history_review_requires_full_coverage_and_keeps_provenance(web_case):
     result = json.loads(item.result_json)
     assert not result["partial"] and result["annual_provenance"]["history_reviewed"]
     core._revalidate_calculation_before_approval(item, db)
+
+
+def test_historical_components_keep_cents_exclude_duplicates_and_require_a_current_source(web_case):
+    client, db, _, company, employee, *_ = web_case
+    employee.admission_date = date(2024, 1, 1)
+    monthly = [
+        ("02", "2010100.19", "1100", "0"), ("03", "2050200.23", "0", "0"),
+        ("04", "2100300.34", "0", "7800"), ("06", "2200400.48", "12000", "0"),
+        ("08", "2400500.52", "32100", "0"), ("09", "2500600.62", "8200", "0")]
+    for month, base, additional, overtime in monthly:
+        db.add(saved_history(company, employee, "2025-" + month, base, COMREM=additional, HOR050=overtime))
+    db.add(saved_salary(company, employee, "2025-10", base=2_700_700))
+    db.add(saved_history(company, employee, "2025-10", "2700700", COMREM="99999"))
+    db.commit()
+    params = {"end_date": "2025-11-21"}
+    base = proposal(web_case, **params).json()
+    assert base["annual_remuneration"] == "15962802.38" and base["aguinaldo_accrued"] == 1_330_234
+    tokens = [item["token"] for row in base["periods"] for item in row.get("history_components", [])]
+    assert len(tokens) == 5
+    choices = ",".join(tokens)
+    source = proposal(web_case, **params, annual_history_items=choices).json()
+    assert source["included_count"] == 7 and not source["can_review_history"]
+    assert source["annual_remuneration"] == "16024002.38" and source["aguinaldo_accrued"] == 1_335_334
+    assert base["fingerprint"] != source["fingerprint"]
+    values = dict(selected(web_case), end_date=params["end_date"], annual_history_items=choices,
+                  annual_payroll_fingerprint=source["fingerprint"], annual_remuneration=source["annual_remuneration"])
+    headers = {"X-CSRF-Token": values["csrf_token"]}
+    result = client.post("/api/calculations", json=values, headers=headers)
+    assert result.status_code == 201, result.text
+    record = db.get(CalculationRecord, result.json()["id"])
+    snapshot = json.loads(record.result_json)
+    assert snapshot["partial"] and any("HOR050" in note and "sumado" in note for note in snapshot["notes"])
+    assert client.patch(f"/api/calculations/{record.id}", json={"status": "Aprobado"}, headers=headers).status_code == 409
+    assert client.post("/api/calculations", json=dict(values, annual_history_items=""), headers=headers).status_code == 422
+    assert proposal(web_case, **params, annual_history_items=tokens[0] + "X").status_code == 422
+    assert proposal(web_case, end_date="2025-03-31", annual_history_items=choices).status_code == 422
+
+
+def test_historical_overtime_total_and_breakdown_cannot_be_added_twice(web_case):
+    _, db, _, company, employee, *_ = web_case
+    employee.admission_date = date(2025, 1, 1)
+    db.add(saved_history(company, employee, "2025-01", "2500000", HOREXT="50000", HOR050="30000"))
+    db.commit()
+    source = proposal(web_case).json()
+    choices = [item["token"] for item in source["periods"][0]["history_components"] if item["code"].startswith("HOR")]
+    attempted = proposal(web_case, annual_history_items=",".join(choices))
+    assert attempted.status_code == 422 and "superponen" in attempted.json()["detail"]
 
 
 def test_duplicate_history_period_stays_pending(web_case):

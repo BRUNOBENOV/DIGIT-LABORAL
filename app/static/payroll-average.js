@@ -14,9 +14,9 @@
   const sync = () => {
     amount.readOnly = origin.value === "payroll";
     manual.hidden = origin.value !== "payroll";
-    reviewed.disabled = !proposal?.is_available;
+    reviewed.disabled = !proposal?.is_available || field("pay_basis")?.value !== "monthly";
     reviewed.required = origin.value === "payroll";
-    apply.disabled = !proposal?.is_available || !reviewed.checked;
+    apply.disabled = reviewed.disabled || !reviewed.checked;
   };
   const makeManual = () => {
     origin.value = "manual";
@@ -42,9 +42,10 @@
         td.textContent = value;
         tr.appendChild(td);
       }
-      if (Number.isInteger(row.payroll_id) && row.payroll_id > 0) {
+      const receipt = Number.isInteger(row.calculation_id) && row.calculation_id > 0;
+      if (receipt || (Number.isInteger(row.payroll_id) && row.payroll_id > 0)) {
         const link = document.createElement("a");
-        link.href = "/app/payrolls/" + row.payroll_id;
+        link.href = receipt ? "/app/reports/liquidaciones-salarios/" + row.calculation_id : "/app/payrolls/" + row.payroll_id;
         link.textContent = row.period;
         tr.firstChild.replaceChildren(link);
       }
@@ -68,7 +69,7 @@
     const params = new URLSearchParams(names.map(name => [name, field(name).value]));
     controller = new AbortController();
     panel.setAttribute("aria-busy", "true");
-    status.textContent = "Consultando nóminas del funcionario…";
+    status.textContent = "Consultando nóminas y recibos del funcionario…";
     try {
       const response = await fetch("/api/liquidaciones/promedio-salarial?" + params, {credentials:"same-origin", signal:controller.signal, headers:{Accept:"application/json"}});
       const data = await response.json();
@@ -79,7 +80,9 @@
       }
       proposal = data;
       if (fingerprint.value !== data.fingerprint) reviewed.checked = false;
-      panel.querySelector("[data-average-coverage]").textContent = `${data.closed_count} de ${data.expected_count}`;
+      const coverage = `${data.included_count ?? data.closed_count} de ${data.expected_count}`;
+      panel.querySelector("[data-average-coverage]").textContent = data.receipt_count
+        ? coverage + ` · ${data.closed_count} de nóminas y ${data.receipt_count} de recibos` : coverage;
       panel.querySelector("[data-average-amount]").textContent = data.is_available ? money(data.average_salary,2) : "No disponible";
       panel.querySelector("[data-average-methodology]").textContent = data.methodology + " " + data.review_note;
       showRows(data);
@@ -100,7 +103,7 @@
     }
   };
   apply.addEventListener("click", () => {
-    if (!proposal?.is_available || !reviewed.checked) return;
+    if (!proposal?.is_available || !reviewed.checked || reviewed.disabled) return;
     applying = true;
     amount.value = proposal.average_salary;
     origin.value = "payroll";
@@ -108,7 +111,7 @@
     amount.dispatchEvent(new Event("input", {bubbles:true}));
     applying = false;
     sync();
-    status.textContent = "Promedio aplicado desde las nóminas revisadas. Pulsá Calcular o Recalcular para actualizar la liquidación.";
+    status.textContent = "Promedio aplicado desde las fuentes revisadas. Pulsá Recalcular para actualizar la liquidación.";
   });
   manual.addEventListener("click", () => {
     makeManual();
@@ -124,7 +127,7 @@
     if (event.target === amount && !applying) makeManual();
   });
   const changed = event => {
-    if (!["start_date","end_date"].includes(event.target.name)) return;
+    if (!["start_date","end_date","company_id","employee_id","pay_basis"].includes(event.target.name)) return;
     clearTimeout(timer);
     ++sequence;
     controller?.abort();

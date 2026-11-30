@@ -491,6 +491,9 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     location = (exc.headers or {}).get("Location")
     if location and 300 <= exc.status_code < 400:
         return RedirectResponse(location, status_code=exc.status_code)
+    if request.url.path in {"/api/liquidaciones/remuneracion-anual", "/api/liquidaciones/promedio-salarial"}:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                            headers={**(exc.headers or {}), "Cache-Control": "no-store"})
     if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal")) or (
         request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"} and "application/json" in request.headers.get("accept", "")
     ):

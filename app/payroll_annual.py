@@ -12,91 +12,33 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .aguinaldo_salary_evidence import settlement_salary_amount
+from .settlement_salary_sources import apply_salary_record, saved_salaries, saved_salary_details
 from .legacy_salary_mov_import import EVENT_TYPE as MOV_EVENT_TYPE, event_data as mov_event_data
-from .labor_calculator import CalculationError, aguinaldo_accrual, amount, checked, gs, number, read_date
-from .models import CalculationRecord, Employee, EmployeeEvent, Payroll, PayrollComplianceDetail, PayrollLine, SalaryImportDetail
+from .labor_calculator import CalculationError, aguinaldo_accrual, amount, checked, gs_basis, number, read_date
+from .models import Employee, EmployeeEvent, Payroll, PayrollComplianceDetail, PayrollLine
 from .payroll_average import COMPONENTS
 from .period_coverage import current_paraguay_date
-from .salary_data import APPROVED, PENDING, SALARY_TYPES, calculation_fingerprint, object_json, select_salary_versions
+from .salary_data import PENDING
 
 NO_HISTORY = "No hay remuneraciones guardadas que se puedan aplicar en este intervalo. Revisá los períodos o ingresá el total respaldado."
 METHOD = ("Se toma una fuente por mes: nómina cerrada, recibo salarial aprobado o importe del historial salarial para revisar. "
           "Se usan haberes computables antes de IPS, anticipos y retenciones. La asignación familiar y los reintegros identificados "
-          "se excluyen. El historial salarial se muestra con el importe original, sin agregar conceptos por separado.")
+          "se excluyen. Para el historial de CYNTHIA se conserva el salario de origen con sus decimales. "
+          "Marcá únicamente adicionales en guaraníes respaldados por el recibo y que no estén ya en ese salario.")
+MOV_COMPONENTS = ("COMREM", "HOR030", "HOR050", "HOR080", "HOR100", "HOR130", "HOREXT", "BONIFI")
 SNAPSHOT_KEYS = ("employee_id", "company_id", "admission_date", "window_start", "window_end",
                  "periods", "annual_remuneration", "aguinaldo_accrued", "is_complete",
                  "fingerprint", "history_reviewed")
 
 
-def _saved_salaries(db: Session, employee: Employee, periods: list[str]) -> dict[str, CalculationRecord]:
-    versions = defaultdict(list)
-    records = db.scalars(
-        select(CalculationRecord).where(
-            CalculationRecord.company_id == employee.company_id,
-            CalculationRecord.employee_id == employee.id,
-            CalculationRecord.calculation_type.in_(SALARY_TYPES),
-            CalculationRecord.reference_period.in_(periods),
-        ).order_by(CalculationRecord.created_at.desc(), CalculationRecord.id.desc())
-    )
-    for record in records:
-        versions[record.reference_period].append(record)
-    return {period: select_salary_versions(rows)[employee.id] for period, rows in versions.items()}
-
-
-def _saved_salary_details(db: Session, company_id: int, records) -> dict[int, SalaryImportDetail]:
-    ids = [record.id for record in records if record.status in APPROVED]
-    if not ids:
-        return {}
-    return {
-        detail.calculation_record_id: detail for detail in db.scalars(
-            select(SalaryImportDetail).where(
-                SalaryImportDetail.company_id == company_id,
-                SalaryImportDetail.calculation_record_id.in_(ids),
-            )
-        )
-    }
-
-
-def _apply_salary_record(
-    row: dict, record: CalculationRecord, month_start: date, month_end: date,
-    expected_start: date, expected_end: date, detail: SalaryImportDetail | None,
-) -> None:
-    row.update(source="salary", calculation_id=record.id, source_hash=calculation_fingerprint(record),
-               calculation_status=record.status)
-    if record.status not in APPROVED:
-        row["status"] = ("Liquidación salarial anulada o sustituida"
-                         if record.status in {"Anulado", "Rectificado"}
-                         else "Liquidación salarial pendiente de aprobación")
-        return
-
-    inputs, saved = object_json(record.input_json), object_json(record.result_json)
-    if any(value and value != row["period"] for value in (
-        inputs.get("month"), inputs.get("reference_period"), saved.get("period"),
-    )):
-        row["status"] = "El período guardado en el recibo no coincide"
-        return
-    explicit_start, explicit_end = inputs.get("period_start"), inputs.get("period_end")
-    if detail and detail.source_sha256 == row["source_hash"] and detail.period_start and detail.period_end:
-        source_start, source_end = detail.period_start.isoformat(), detail.period_end.isoformat()
-    elif explicit_start or explicit_end:
-        source_start, source_end = explicit_start, explicit_end
-    else:
-        source_start, source_end = month_start.isoformat(), month_end.isoformat()
-    row.update(period_start=source_start, period_end=source_end)
-    if source_start != expected_start.isoformat() or source_end != expected_end.isoformat():
-        row["status"] = "El período no coincide con el intervalo devengado; revisar recibo"
-        return
-
-    remuneration, problem = settlement_salary_amount(record, inputs, saved)
-    if problem:
-        row["status"] = problem
-    else:
-        row.update(included=True, status="Liquidación salarial aprobada", remuneration=remuneration)
+def _money_value(value: Decimal) -> int | str:
+    """JSON conservando los centésimos originales sin convertirlos a float."""
+    return int(value) if value == value.to_integral_value() else format(value, ".2f")
 
 
 def _apply_salary_history(
     row: dict, events: list[EmployeeEvent], company_code: str, expected_start: date, expected_end: date,
+    selections: set[str],
 ) -> None:
     row.update(source="history")
     if len(events) != 1:
@@ -122,7 +64,7 @@ def _apply_salary_history(
         original = Decimal(str(values.get("SALARI") or ""))
         first_day = Decimal(str(values.get("PAGDEL") or ""))
         last_day = Decimal(str(values.get("PAGALX") or ""))
-        if (not original.is_finite() or not 0 < original <= 2_147_483_647
+        if (not original.is_finite() or not 0 < original <= 2_147_483_647 or original != original.quantize(Decimal(".01"))
                 or not all(day.is_finite() and 1 <= day <= 31 and day == day.to_integral_value()
                            for day in (first_day, last_day))):
             raise ValueError
@@ -131,8 +73,7 @@ def _apply_salary_history(
     except (InvalidOperation, ValueError):
         row["status"] = "Importe o fechas del historial pendientes de revisión"
         return
-    remuneration = amount(original)
-    if remuneration != event.amount:
+    if amount(original) != event.amount:
         row["status"] = "El importe del historial no coincide con su origen"
         return
     row.update(period_start=first.isoformat(), period_end=last.isoformat(),
@@ -141,15 +82,37 @@ def _apply_salary_history(
         row["status"] = "El historial no cubre el intervalo devengado de este mes"
         return
 
-    # This is a recorded amount, and its classification still needs review.
-    # It is usable in the provisional subtotal, with full provenance.
-    row.update(included=True, status="Historial salarial · revisar conceptos", remuneration=remuneration)
+    components = []
+    remuneration = original
+    for code in MOV_COMPONENTS:
+        try:
+            value = Decimal(str(values.get(code) or 0))
+            if not value.is_finite() or not 0 <= value <= 2_147_483_647 or value != value.quantize(Decimal(".01")):
+                raise ValueError
+        except (ValueError, InvalidOperation):
+            row["status"] = f"El rubro histórico {code} requiere revisar su valor de origen"
+            return
+        if value:
+            token = f"{event.id}-{source_hash[:16]}-{code}"
+            included = token in selections
+            components.append(dict(code=code, amount=_money_value(value), token=token, included=included))
+            if included:
+                remuneration += value
+    selected_codes = {component["code"] for component in components if component["included"]}
+    if "HOREXT" in selected_codes and any(code.startswith("HOR") and code != "HOREXT" for code in selected_codes):
+        raise CalculationError("Elegí el total HOREXT o sus recargos desglosados para este mes. Se superponen.", "annual_history_items")
+    if components:
+        row["history_components"] = components
+    row.update(included=True, status="Historial salarial · revisar conceptos", remuneration=_money_value(remuneration))
 
 
 def propose_annual_remuneration(
     db: Session, employee: Employee, end: date, *, start: date | None = None,
-    today: date | None = None, payroll_only: bool = False,
+    today: date | None = None, payroll_only: bool = False, history_items: str = "",
 ) -> dict:
+    if not isinstance(history_items, str) or len(history_items) > 4000:
+        raise CalculationError("Revisá la selección de rubros históricos.", "annual_history_items")
+    selections = set(history_items.split(",")) if history_items else set()
     start = start or employee.admission_date
     if not 1900 <= start.year <= end.year <= 2100 or end < start:
         raise CalculationError("Revisá las fechas de ingreso y egreso.", "end_date")
@@ -171,8 +134,8 @@ def propose_annual_remuneration(
                Payroll.period.in_(periods)).order_by(Payroll.period)
     ).all()
     by_period = {payroll.period: (payroll, line, detail) for payroll, line, detail in records}
-    salaries = {} if payroll_only else _saved_salaries(db, employee, periods)
-    salary_details = _saved_salary_details(db, employee.company_id, salaries.values())
+    salaries = {} if payroll_only else saved_salaries(db, employee, periods)
+    salary_details = saved_salary_details(db, employee.company_id, salaries.values())
     history = defaultdict(list)
     if not payroll_only and not all(
         period in by_period and by_period[period][0].status == "Cerrada" for period in periods
@@ -248,17 +211,20 @@ def propose_annual_remuneration(
             if salary:
                 candidate = dict(period=period, payroll_id=None, line_id=None,
                                  included=False, remuneration=None, components=None)
-                _apply_salary_record(candidate, salary, period_start, period_end, expected_start, expected_end,
+                apply_salary_record(candidate, salary, period_start, period_end, expected_start, expected_end,
                                      salary_details.get(salary.id))
                 if not closed or candidate["included"]:
                     row = candidate
             if (not row["included"] and period in history
                     and not closed
                     and (not salary or salary.status in PENDING)):
-                _apply_salary_history(row, history[period], company_code, expected_start, expected_end)
+                _apply_salary_history(row, history[period], company_code, expected_start, expected_end, selections)
         rows.append(row)
+    available_items = {item["token"] for row in rows for item in row.get("history_components", [])}
+    if selections - available_items:
+        raise CalculationError("Cambió el origen de los rubros históricos. Actualizá las fuentes y revisá la selección.", "annual_history_items")
     included_count = sum(row["included"] for row in rows)
-    total = sum(row["remuneration"] for row in rows if row["included"])
+    total = sum((Decimal(str(row["remuneration"])) for row in rows if row["included"]), Decimal(0))
     historical_count = sum(row.get("source") == "history" and row["included"] for row in rows)
     available = included_count > 0 and not blockers
     complete = available and included_count == len(periods) and not historical_count
@@ -269,7 +235,7 @@ def propose_annual_remuneration(
         warnings.append("Cobertura parcial: faltan meses con remuneraciones computables. Revisá el detalle y completá los importes faltantes.")
     if historical_count:
         warnings.append("La suma incluye importes del historial salarial pendientes de revisar. Confirmá sus conceptos antes de cerrar la liquidación.")
-    annual = total if available else None
+    annual = _money_value(total) if available else None
     basis = dict(employee_id=employee.id, company_id=employee.company_id, admission_date=start.isoformat(),
                  window_start=window_start.isoformat(), window_end=end.isoformat(), periods=rows,
                  annual_remuneration=annual, aguinaldo_accrued=aguinaldo_accrual(total) if available else None,
@@ -277,7 +243,7 @@ def propose_annual_remuneration(
     origin = "salary_records" if any(row.get("source") for row in rows) else "payroll"
     fingerprint = hashlib.sha256(json.dumps(basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if available else None
     return dict(**basis, origin=origin, fingerprint=fingerprint, is_available=available, expected_count=len(periods),
-                included_count=included_count, closed_count=closed_count, recorded_total=total,
+                included_count=included_count, closed_count=closed_count, recorded_total=_money_value(total),
                 can_review_history=available and included_count == len(periods) and historical_count > 0,
                 blockers=blockers, warnings=warnings, methodology=METHOD)
 
@@ -290,17 +256,18 @@ def verify_annual_selection(db: Session, employee: Employee | None, data: dict) 
         data["annual_origin"] = "manual"
         data.pop("annual_payroll_fingerprint", None)
         data.pop("annual_history_reviewed", None)
+        data.pop("annual_history_items", None)
         return None
     if data.get("kind") != "settlement" or not employee:
         raise CalculationError("Seleccioná empresa y funcionario para usar los salarios guardados.", "annual_remuneration")
     proposal = propose_annual_remuneration(
         db, employee, read_date(data, "end_date"), start=read_date(data, "start_date"),
-        payroll_only=origin == "payroll",
+        payroll_only=origin == "payroll", history_items=data.get("annual_history_items", ""),
     )
     if (not proposal["is_available"] or origin != proposal["origin"]
             or data.get("annual_payroll_fingerprint") != proposal["fingerprint"]):
         raise CalculationError("Las fuentes de la remuneración anual cambiaron. Actualizá los salarios guardados o elegí ingreso manual.", "annual_remuneration")
-    if number(data, "annual_remuneration", "remuneración anual", required=True) != proposal["annual_remuneration"]:
+    if number(data, "annual_remuneration", "remuneración anual", required=True, decimals=2) != Decimal(str(proposal["annual_remuneration"])):
         raise CalculationError("El importe anual difiere de las fuentes guardadas. Actualizá los salarios o elegí ingreso manual.", "annual_remuneration")
     if not proposal["can_review_history"]:
         data.pop("annual_history_reviewed", None)
@@ -326,10 +293,14 @@ def annotate_annual(result: dict, proposal: dict | None) -> dict:
                 sources.add("Historial salarial revisado" if proposal.get("history_reviewed")
                             else "Historial salarial pendiente de revisión")
                 detail = f"historial salarial #{row['history_id']} (importe de origen {row['recorded_remuneration']} Gs.)"
+                for component in row.get("history_components", []):
+                    value = gs_basis(Decimal(str(component["amount"])))
+                    decision = f"{value} Gs. (sumado)" if component["included"] else f"{value} (valor de origen, sin sumar)"
+                    detail += f" · {component['code']} {decision}"
             else:
                 sources.add("Nóminas cerradas")
                 detail = f"nómina #{row['payroll_id']}, línea #{row['line_id']}"
-            detail += f": Gs. {gs(row['remuneration'])}."
+            detail += f": Gs. {gs_basis(Decimal(str(row['remuneration'])))}."
         result["notes"].append(f"Aguinaldo · {row['period']} · {detail}")
     result["facts"].extend([
         dict(label="Origen de la remuneración anual", value=" · ".join(sorted(sources))),

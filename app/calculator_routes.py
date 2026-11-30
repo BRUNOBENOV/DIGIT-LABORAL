@@ -27,7 +27,7 @@ from .form_utils import OptionalQueryId
 from .labor_calculator import CalculationError, SOURCE, TITLES, VERSION, amount as round_gs, calculate, clean, settlement_projection
 from .liquidation_export import build_liquidation_pdf, build_liquidation_csv
 from .labor_examples import example_values
-from .models import CalculationRecord, Company, Employee, EmployeeExit, FinalSettlement, Payroll, PayrollLine, PayrollComplianceDetail, User
+from .models import CalculationRecord, Company, Employee, EmployeeComplianceProfile, EmployeeExit, FinalSettlement, Payroll, PayrollLine, PayrollComplianceDetail, User
 from .salary_history import employee_salary_history, salary_from_history, salary_for_period
 from .payroll_average import annotate_average, propose_monthly_average, verify_average_selection
 from .payroll_annual import annotate_annual, propose_annual_remuneration, verify_annual_selection
@@ -340,6 +340,7 @@ def judicial_documents_proposal(company_id: int, employee_id: int, document_id: 
 @router.get("/api/liquidaciones/remuneracion-anual")
 def payroll_annual_proposal(
     company_id: int, employee_id: int, end_date: date, start_date: date | None = None,
+    annual_history_items: str = "",
     user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
 ):
     company = core.company_allowed(db, user, company_id)
@@ -347,7 +348,7 @@ def payroll_annual_proposal(
     if not employee or employee.company_id != company.id:
         raise HTTPException(404, "Funcionario no encontrado en la empresa seleccionada.")
     try:
-        proposal = propose_annual_remuneration(db, employee, end_date, start=start_date)
+        proposal = propose_annual_remuneration(db, employee, end_date, start=start_date, history_items=annual_history_items)
     except CalculationError as exc:
         raise HTTPException(422, str(exc)) from None
     return JSONResponse(proposal, headers=HEADERS)
@@ -489,15 +490,21 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
         if tipo in {"salary", "settlement"}:
             frequency = (employee.payment_frequency or "").strip().lower()
             is_daily = any(word in frequency for word in ("jornal", "diario", "diaria"))
-            unknown_modality = frequency in {"", "no especificado", "sin especificar", "indefinido"}
-            values["pay_basis"] = ("" if tipo == "settlement" and unknown_modality
-                                   else "daily" if is_daily else "monthly")
             if tipo == "salary":
+                values["pay_basis"] = "daily" if is_daily else "monthly"
                 # No presumir 26 días efectivamente trabajados por ser jornalero.
                 values["days_paid"] = "" if is_daily else "30"
-            elif is_daily:
-                # La unidad de employee.salary no es inequívoca en registros
-                # históricos: no fabricar un jornal dividiendo por 26.
+            else:
+                salary_type = db.scalar(select(EmployeeComplianceProfile.salary_type).where(
+                    EmployeeComplianceProfile.employee_id == employee.id))
+                modes = {"mensual": "monthly", "mensualizado": "monthly", "jornal": "daily", "jornalero": "daily",
+                         "diario": "daily", "diaria": "daily"}
+                declared = {modes[value] for value in (frequency, (salary_type or "").strip().lower()) if value in modes}
+                values["pay_basis"] = next(iter(declared)) if len(declared) == 1 else ""
+                if len(declared) > 1:
+                    values["pay_basis_note"] = "La ficha y el perfil indican modalidades distintas. Seleccioná la modalidad vigente según el contrato."
+                elif not declared:
+                    values["pay_basis_note"] = "Falta identificar si el salario es mensual o por jornal. Verificá la modalidad en el contrato."
                 values["daily_rate"] = ""
         if tipo == "salary" and user.role in {"administrador", "contador", "auxiliar"}:
             try:
