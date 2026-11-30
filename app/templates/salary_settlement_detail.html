@@ -206,7 +206,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="return_to" value="report">
           <label>Motivo de eliminación<textarea name="reason" minlength="8" maxlength="500" rows="2" required placeholder="Ej.: carga duplicada o error de ingreso" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:7px"></textarea></label>
-          <button class="btn ghost" style="color:#a12632" type="submit">Eliminar liquidación</button>
+          <button class="btn ghost" style="color:#a12632" type="submit">Confirmar eliminación</button>
         </form>
       </details>
     {% endif %}
@@ -227,7 +227,7 @@
   </section>
   <div class="salary-slip-alert"><strong>Importante:</strong> este recibo es un documento interno de DIGIT-LABORAL. No es un formulario oficial emitido por MTESS o IPS y no acredita por sí solo que el salario haya sido efectivamente pagado.</div>
 
-  <div class="salary-slip-preview-heading"><h2>Vista previa del recibo</h2><a class="btn ghost" href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF en otra pestaña</a></div>
+  <div class="salary-slip-preview-heading"><h2>Vista previa del recibo</h2><div class="salary-slip-actions" style="margin:0"><a class="btn ghost" href="#salary-slip-reop">REOP · {{ reop_batches[0].status if reop_batches else 'Sin intento' }}</a><a class="btn ghost" href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF en otra pestaña</a></div></div>
   <p class="salary-slip-online-note" style="font-size:.78rem;color:#586d88;margin:12px 0">
     Vista previa del mismo PDF que se descarga: <strong>Original y Duplicado</strong> con número {{ model.code }}, sin código QR.
     <a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir visor en otra pestaña</a>.
@@ -292,7 +292,7 @@
   {% elif model.is_annulled %}
   <p class="salary-slip-alert">El cálculo está anulado: su PDF puede descargarse como copia histórica identificada. Para completar o corregir datos emití una nueva liquidación válida.</p>
   {% endif %}
-  <details class="salary-slip-reop-panel" aria-labelledby="salary-slip-reop-title" {% if request.query_params.get('reop_batch') or request.query_params.get('reop_validation_error') or reop_batches %}open{% endif %}>
+  <details id="salary-slip-reop" class="salary-slip-reop-panel" aria-labelledby="salary-slip-reop-title" {% if request.query_params.get('reop_batch') or request.query_params.get('reop_validation_error') or reop_batches %}open{% endif %}>
     <summary class="salary-slip-reop-head">
       <div><span class="eyebrow" style="font-size:.64rem;font-weight:900;letter-spacing:.13em;color:#557096">MTESS · REOP</span><h2 id="salary-slip-reop-title">Presentación oficial de la liquidación</h2><p>Preparación, control de envío y archivo del comprobante oficial vinculado a este cálculo.</p></div>
       <span class="salary-slip-reop-badge">{{ reop_batches[0].status if reop_batches else 'Sin intento registrado' }}</span>
