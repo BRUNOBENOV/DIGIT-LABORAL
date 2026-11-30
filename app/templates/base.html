@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='sort-controls.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='pagination.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='entity-selects.css') }}?v={{ app_version }}">
-  {% if kind == 'salary' and active_path.startswith('/app/liquidaciones') %}<link rel="stylesheet" href="{{ url_for('static', path='salary-novelties.css') }}?v={{ app_version }}-novedades1">{% endif %}
+
   <link rel="stylesheet" href="{{ url_for('static', path='brand-adjustments-267.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='medical-exams-2618.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='calculation-operations-2619.css') }}?v={{ app_version }}">
@@ -37,6 +37,7 @@
 
   <link rel="stylesheet" href="{{ url_for('static', path='company-logo-display.css') }}?v={{ app_version }}">
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-polish-2744.css') }}?v={{ app_version }}">{% endif %}
+  {% if kind == 'salary' and active_path.startswith('/app/liquidaciones') %}<link rel="stylesheet" href="{{ url_for('static', path='salary-novelties.css') }}?v={{ app_version }}-novedades3">{% endif %}
   <style>
     .app-version-indicator{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;margin-left:auto;padding:7px 10px;border:1px solid #E1E7F0;border-radius:9px;background:#F2F5FA;color:#667085;font:650 .64rem/1.1 "Aptos","Segoe UI",Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
     .app-version-indicator .app-version-label{font-size:.54rem;letter-spacing:.1em;font-weight:850;color:#667085}
