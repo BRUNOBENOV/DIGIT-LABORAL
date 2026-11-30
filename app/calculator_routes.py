@@ -72,6 +72,7 @@ async def form_values(request):
         # Nuevos cálculos: sin campo manual IPS y con regla reproducible.
         # Los registros históricos no pasan por form_values al ser aprobados.
         data["monthly_proration_rounding"] = "ips_truncate"
+        data["salary_legal_rule"] = "2026-11-30"
         data.pop("ips_salary_reference", None)
     return settlement_defaults(data)
 
@@ -264,6 +265,8 @@ def calculate_scoped(data, db, scoped):
         # Se graba la versión de la regla en input_json para garantizar que la
         # aprobación reproduzca el mismo resultado y respete snapshots antiguos.
         data.setdefault("monthly_proration_rounding", "ips_truncate")
+        # Server-controlled rule for all new professional computations.
+        data["salary_legal_rule"] = "2026-11-30"
     novelties = None
     if data.get("kind") == "salary" and scoped.get("employee"):
         try:
