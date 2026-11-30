@@ -34,7 +34,7 @@ from .payroll_annual import annotate_annual, propose_annual_remuneration, verify
 from .settlement_presets import settlement_defaults
 from .settlement_evidence import annotate_judicial_document, judicial_document_choices, verify_judicial_document
 from .salary_data import attendance_proposal, apply_attendance_proposal, verify_attendance_inheritance, SALARY_TYPES, official_salary_period_submitted
-from .salary_novelties import salary_novelties
+from .salary_novelties import salary_novelties, verify_advance_proposal
 
 router = APIRouter()
 HEADERS = {"Cache-Control": "no-store", "X-Digit-Laboral-Version": VERSION}
@@ -265,7 +265,9 @@ def calculate_scoped(data, db, scoped):
         # aprobación reproduzca el mismo resultado y respete snapshots antiguos.
         data.setdefault("monthly_proration_rounding", "ips_truncate")
     novelties = None
+    advance_proposal = None
     if data.get("kind") == "salary" and scoped.get("employee"):
+        advance_proposal = verify_advance_proposal(db, scoped["employee"].company_id, scoped["employee"].id, data)
         try:
             novelties = salary_novelties(
                 db, scoped["employee"].company_id, scoped["employee"].id,
@@ -324,6 +326,11 @@ def calculate_scoped(data, db, scoped):
             result["warnings"].append(
                 "Existen permisos, sanciones, reposos o ausencias que requieren conciliación antes de declarar días remunerados."
             )
+    if advance_proposal:
+        result["advance_provenance"] = advance_proposal
+        result["notes"].append("Anticipos confirmados por el liquidador desde registros del mes: " +
+                               ", ".join("#" + str(row["id"]) for row in advance_proposal["rows"]) +
+                               ". No acredita pago ni cambia el estado de los anticipos.")
     return add_salary_period_warnings(result, db, scoped, data)
 
 
