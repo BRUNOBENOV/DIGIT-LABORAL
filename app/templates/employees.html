@@ -86,7 +86,7 @@
 <div class="plan-counter"><b>{{ total_count }}</b><span>funcionarios en el resultado · <b id="employeeResultCount">{{ employees|length }}</b> en esta página</span></div>
 <div class="maintenance-list-toolbar" aria-label="Herramientas del directorio de funcionarios">
   <div class="maintenance-filter-chips" aria-label="Filtros rápidos de funcionarios">
-    {% for key, label in [('all','Todos'),('active','Activos'),('ips','Con IPS'),('no-section','Sin sección')] %}
+    {% for key, label in [('all','Todos'),('active','Activos'),('ips','Con IPS'),('no-section','Sin sección'),('no-ips','Sin IPS'),('exited','Desvinculados')] %}
     <a class="maintenance-filter-chip {{ 'is-active' if employee_quick == key }}" href="{{ pager.url(page=1, employee_quick=key) }}" data-employee-filter="{{ key }}" data-list-filter="employee_quick" data-filter-form="employeeFilters" data-filter-value="{{ key }}" {{ 'aria-current=true' if employee_quick == key }}>{{ label }}</a>
     {% endfor %}
   </div>
