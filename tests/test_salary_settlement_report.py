@@ -254,6 +254,20 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
         # No se deben utilizar URL blob: (bloqueadas por el CSP default-src self).
         assert f'src="/app/reports/liquidaciones-salarios/{record_id}/pdf?vista=1' in detail.text
         assert "createObjectURL" not in detail.text
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(detail.text, "html.parser")
+        metrics = soup.select_one(".salary-slip-metrics")
+        assert metrics and "2.700.000" in metrics.get_text() and "243.000" in metrics.get_text() and "2.457.000" in metrics.get_text()
+        viewer = soup.select_one("#salary-mtess-pdf")
+        reop = soup.select_one("details#salary-slip-reop")
+        assert viewer and reop and not reop.has_attr("open")
+        assert detail.text.index('id="salary-mtess-pdf"') < detail.text.index('id="salary-slip-reop"')
+        assert reop.select_one('a[href*="/app/compliance/salary-import"]')
+        assert soup.select_one('form[action$="/reop/prepare"]')
+        assert soup.select_one('form[action$="/datos-recibo"]')
+        assert soup.select_one('form[action$="/reimprimir"]')
+        assert soup.select_one('details.salary-slip-more form[action$="/delete"]')
+        assert soup.select_one('details.salary-slip-history')
 
         with SessionLocal() as db:
             audit_before = list(db.scalars(select(AuditLog.id).where(
