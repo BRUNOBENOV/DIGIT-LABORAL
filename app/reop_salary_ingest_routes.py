@@ -162,6 +162,21 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
         row["employee_id"] = matched[0].id if len(matched) == 1 else None
         row["employee_name"] = matched[0].full_name if len(matched) == 1 else "Sin coincidencia"
         all_rows.append(row)
+    # Different branch patronales can map to the same legajo and month.
+    # Block every conflicting candidate instead of silently choosing a row.
+    candidates = {}
+    for row in all_rows:
+        if row["employee_id"] is not None and row.get("period"):
+            candidates.setdefault((row["employee_id"], row["period"]), []).append(row)
+    for group in candidates.values():
+        if len(group) < 2:
+            continue
+        for row in group:
+            if row["status"] == "ready":
+                stats["ready"] -= 1
+                stats["blocked"] += 1
+                row["status"] = "blocked"
+                row["problems"].append("Más de una fila coincide con el mismo legajo y mes; resolvé la duplicación antes de importar.")
     return all_rows, stats
 
 
@@ -305,9 +320,15 @@ def reop_salary_import_confirm(
     if not applicable:
         raise HTTPException(409, "No hay filas aptas. Revisá las observaciones en la vista previa.")
     created = 0
-    for row in applicable:
-        # La previsualización es solo propuesta. Reconsultar al escribir evita
-        # sobrescribir cambios ocurridos durante la revisión.
+    for row in sorted(applicable, key=lambda item: (item["employee_id"], item["period"])):
+        # Serialize imports that target the same employee; deterministic order
+        # prevents competing import transactions from acquiring locks in reverse.
+        employee = db.scalar(select(Employee).where(
+            Employee.id == row["employee_id"], Employee.company_id == company.id
+        ).with_for_update())
+        if not employee or _digits(employee.document_number) != row["ci"]:
+            continue
+        # Recheck the current records only after acquiring the legajo lock.
         prior = db.scalar(select(CalculationRecord.id).where(
             CalculationRecord.company_id == company.id,
             CalculationRecord.employee_id == row["employee_id"],
@@ -315,9 +336,6 @@ def reop_salary_import_confirm(
             CalculationRecord.calculation_type.in_(TYPES),
         ).limit(1))
         if prior:
-            continue
-        employee = db.get(Employee, row["employee_id"])
-        if not employee or employee.company_id != company.id or _digits(employee.document_number) != row["ci"]:
             continue
         identity = {
             "employer": company.legal_name, "ruc": company.ruc or "",
