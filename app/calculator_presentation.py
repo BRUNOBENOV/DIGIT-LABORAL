@@ -36,7 +36,7 @@ def calculation_summary(result):
     for row in result["earnings"]:
         label = row["label"]
         key = ("salary" if label in {"Salario del período", "Jornales del período"} else
-               "aguinaldo" if label == "Aguinaldo devengado" else
+               "aguinaldo" if label.startswith("Aguinaldo ") else
                "vacations" if label.startswith("Vacaciones ") else
                "notice" if label.startswith("Indemnización por preaviso no cumplido") else
                "severance" if label.startswith("Indemnización ") else "other")

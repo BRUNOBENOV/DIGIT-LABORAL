@@ -224,3 +224,61 @@ def test_stability_rejects_invalid_regime_and_average_precision(overrides, field
     with pytest.raises(CalculationError) as error:
         calculate(stability_data(**overrides))
     assert error.value.field == field
+
+
+def test_leap_day_indemnity_boundary_uses_original_admission_date():
+    base = settlement_data(start_date="2020-02-29", end_date="2025-08-29")
+    assert settlement_projection(base)["units"] == 5
+    assert settlement_projection(dict(base, end_date="2025-08-30"))["units"] == 6
+
+
+def test_article_102_alert_is_limited_to_dismissals_in_six_month_window():
+    base = settlement_data(start_date="2016-01-01", end_date="2025-07-01")
+    result = calculate(base)
+    assert result["settlement_projection"]["stability_risk_window"]
+    assert any("art. 102" in warning for warning in result["warnings"])
+    assert not settlement_projection(dict(base, end_date="2025-06-30"))["stability_risk_window"]
+    assert not settlement_projection(dict(base, reason="resignation"))["stability_risk_window"]
+
+
+def test_ips_cannot_consume_protected_indemnity_or_aguinaldo():
+    with pytest.raises(CalculationError) as exc:
+        calculate(settlement_data(ips_base="3000000"))
+    assert exc.value.field == "ips_base"
+
+
+def test_prior_year_aguinaldo_is_separate_from_current_year_and_protected():
+    data = settlement_data(reason="resignation", annual_remuneration="12000000",
+                           previous_aguinaldo_due="500000",
+                           previous_aguinaldo_evidence="Saldo 2024: recibos y pagos conciliados.")
+    result = calculate(data)
+    assert earning_amount(result, "Aguinaldo devengado") == 1_000_000
+    assert earning_amount(result, "Aguinaldo pendiente de años anteriores") == 500_000
+    assert result["net"] == 1_500_000
+    with pytest.raises(CalculationError) as exc:
+        calculate(dict(data, previous_aguinaldo_evidence=""))
+    assert exc.value.field == "previous_aguinaldo_evidence"
+    with pytest.raises(CalculationError) as exc:
+        calculate(dict(data, start_date="2025-01-01"))
+    assert exc.value.field == "previous_aguinaldo_due"
+    with pytest.raises(CalculationError) as exc:
+        calculate(dict(data, other_discount="100", discount_reason="Anticipo documentado"))
+    assert exc.value.field == "other_discount"
+
+
+def test_death_shows_separate_reference_under_amended_article_91():
+    result = calculate(settlement_data(reason="death"))
+    assert result["partial"]
+    assert not any("Indemnización" in row["label"] for row in result["earnings"])
+    assert any(row["label"] == "Indemnización por fallecimiento · referencia no sumada" and
+               row["value"] == "Gs. 10.500.000" for row in result["facts"])
+
+
+@pytest.mark.parametrize("change,field", [
+    ({"pay_basis":"unknown"}, "pay_basis"),
+    ({"reason":"unknown"}, "reason"),
+])
+def test_projection_rejects_unrecognized_inputs(change, field):
+    with pytest.raises(CalculationError) as exc:
+        settlement_projection(settlement_data(**change))
+    assert exc.value.field == field

@@ -83,7 +83,7 @@ IPS = group("Aportes y descuentos", [
     field("discount_reason", "Motivo y respaldo de descuentos", "text", maxlength="300")])
 ANNUAL = group("Aguinaldo", [
     field("annual_remuneration", "Remuneraciones computables del año · Gs.", required=True, step="0.01",
-          help="Incluí lo devengado hasta el egreso, antes de descuentos. No ingreses solo el último sueldo."),
+          help="Incluí solo remuneraciones del año calendario del egreso, antes de descuentos. No ingreses solo el último sueldo."),
     field("aguinaldo_paid", "Aguinaldo ya abonado · Gs.")])
 RECEIPT_REVIEW = group("Revisar un recibo", [
     field("reported_net", "Neto informado en el recibo · Gs.",
@@ -202,7 +202,12 @@ GROUPS = {
                            ("apprentice", "Aprendizaje"), ("special", "Actividad con escala especial")],
                   help="Seleccioná la escala realmente aplicable a la fecha de egreso para verificar el art. 220."),
             field("vacation_minimum_manual", "Salario mínimo vacacional de actividad especial · Gs.",
-                  help="Obligatorio para escala especial o períodos sin valor oficial cargado.")]), ANNUAL, IPS, RECEIPT_REVIEW, IDENTITY],
+                  help="Obligatorio para escala especial o períodos sin valor oficial cargado.")]),
+        group("Aguinaldo", [*ANNUAL["fields"],
+            field("previous_aguinaldo_due", "Saldo de aguinaldo de años anteriores · Gs.",
+                  help="Opcional. Ingresá solo el saldo pendiente verificado, sin duplicar el aguinaldo corriente ni los pagos previos."),
+            field("previous_aguinaldo_evidence", "Respaldo del aguinaldo anterior", "text", maxlength="300",
+                  help="Identificá año, base, pagos anteriores y comprobantes si existe un saldo pendiente.")]), IPS, RECEIPT_REVIEW, IDENTITY],
     "aguinaldo": [group("Período", [field("year", "Año liquidado", min="1900", max="2100", required=True)]), ANNUAL, IDENTITY],
     "vacation": [group("Remuneración de vacaciones", [
         PAY_BASIS,
