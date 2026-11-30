@@ -9190,7 +9190,11 @@ def vacations_page(
     })
     companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
     filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
+    from .vacation_control import employee_control
+    selected_worker = db.get(Employee, selected_employee_id) if selected_employee_id else None
+    annual_control = employee_control(db, selected_worker, current_paraguay_date()) if selected_worker and selected_worker.company_id in company_ids else None
     return render(request, "vacations.html", db, user, employees=employees, filter_employees=filter_employees,
+                  annual_control=annual_control,
                   companies=companies, selected_company_id=selected_company_id,
                   selected_employee_id=selected_employee_id,
                   history_page=history, history_prev_query=history_prev_query,
@@ -9213,8 +9217,11 @@ def current_vacation_detail_page(
     item = db.get(Vacation, record_id)
     if not item or item.employee.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404, "Registro de vacaciones no encontrado.")
+    from .unified_labor_history import vacation_period_dates
+    period_from, period_to = vacation_period_dates(item.employee, item.period_year)
     return render(request, "vacation_detail.html", db, user, item=item,
-                  employee=item.employee, company=item.employee.company)
+                  employee=item.employee, company=item.employee.company,
+                  period_from=period_from, period_to=period_to)
 
 
 @app.post("/app/vacations/{record_id:int}/payment")
@@ -9344,6 +9351,9 @@ def create_vacation(
         raise HTTPException(422, "La fecha de pago vacacional es inválida.") from None
     if paid_amount.strip() and paid_on is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, employee_id, start_date, end_date, status_value):
+        raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
     item = Vacation(employee_id=employee_id, period_year=period_year, entitled_days=entitled_days, used_days=used_days, start_date=start_date, end_date=end_date, status=status_value, notes=notes.strip(),
                     paid_amount=int(paid_amount.strip()) if paid_amount.strip() else None, payment_date=paid_on)
     db.add(item)
@@ -12056,6 +12066,37 @@ def audit_page(
     )
 
 
+@app.get("/app/audit/integrity", response_class=HTMLResponse)
+def integrity_audit_page(request: Request, company_id: OptionalQueryId = None,
+                         period: str = "", category: str = "", severity: str = "", page: int = 1,
+                         user: User = Depends(require_roles("administrador")), db: Session = Depends(get_db)):
+    from .integrity_audit import scan_company, CATEGORIES, SEVERITIES
+    company_ids = company_ids_for_user(db, user)
+    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name),
+                             Company, request=request) if company_ids else []
+    today = current_paraguay_date()
+    period = period or today.strftime("%Y-%m")
+    if category and category not in CATEGORIES or severity and severity not in SEVERITIES:
+        raise HTTPException(422, "Filtro de auditoría inválido.")
+    company = company_allowed(db, user, company_id) if company_id is not None else None
+    report = None
+    findings = []
+    pager = None
+    if company is not None:
+        try:
+            report = scan_company(db, company.id, period, today)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        findings = [r for r in report["findings"] if (not category or r["category"] == category)
+                    and (not severity or r["severity"] == severity)]
+        pager = Pagination("/app/audit/integrity", len(findings), page, 50,
+                           {"company_id":company.id,"period":period,"category":category,"severity":severity})
+        findings = findings[pager.offset:pager.offset+pager.page_size]
+    return render(request, "integrity_audit.html", db, user, companies=companies, selected_company=company,
+                  period=period, category=category, severity=severity, categories=CATEGORIES,
+                  severities=SEVERITIES, report=report, findings=findings, pager=pager)
+
+
 @app.get("/app/audit/export.csv")
 def export_audit_csv(
     q: str = "",
@@ -12393,6 +12434,9 @@ async def api_create_vacation(
         payment_amount = _api_int(payload["paid_amount"], "paid_amount", minimum=1, maximum=1000000000000)
         if payment_on is None:
             raise HTTPException(422, "La fecha real del pago vacacional es obligatoria.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, employee.id, start, end, status_value):
+        raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas.")
     item = Vacation(employee_id=employee.id, period_year=year, entitled_days=entitled, used_days=used,
                     start_date=start, end_date=end, status=status_value, notes=notes,
                     paid_amount=payment_amount, payment_date=payment_on)
@@ -12453,6 +12497,9 @@ async def api_update_vacation(
         item.payment_date = _api_date(payload["payment_date"], "payment_date")
     if item.paid_amount and not item.payment_date:
         raise HTTPException(422, "La fecha de pago es obligatoria cuando hay pago vacacional.")
+    from .vacation_control import duplicate_go
+    if duplicate_go(db, item.employee_id, start, end, status_value, exclude_id=item.id):
+        raise HTTPException(409, "Ya existe otro goce aprobado o completado con las mismas fechas.")
     item.period_year, item.entitled_days, item.used_days = year, entitled, used
     item.start_date, item.end_date, item.status, item.notes = start, end, status_value, notes
     from .vacation_salary_link import synchronize_vacation_draft

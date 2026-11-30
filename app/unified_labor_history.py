@@ -20,6 +20,7 @@ from .legacy_salary_mov_import import EVENT_TYPE as MOV_EVENT_TYPE, event_data a
 from .legacy_liq_import import EVENT_TYPE as LIQ_EVENT_TYPE, liq_event_data
 from .models import CalculationRecord, Employee, EmployeeEvent, Vacation, HistoricalMovReconciliation
 from .salary_display import saved_salary_gross
+from .labor_calculator import anniversary
 
 DEFAULT_PAGE_SIZE = 40
 MAX_PAGE_SIZE = 100
@@ -187,13 +188,32 @@ def _legacy_settlement(event: EmployeeEvent) -> dict:
     )
 
 
+def vacation_period_dates(employee, period_year):
+    """Period year is the year the service anniversary is acquired."""
+    admission = employee.admission_date
+    if not admission or period_year <= admission.year or not 1901 <= period_year <= 2100:
+        return None, None
+    years = period_year - admission.year
+    return anniversary(admission, years-1), anniversary(admission, years)
+
+
+def _vac_date(value):
+    try:
+        return date.fromisoformat(value) if isinstance(value,str) else value
+    except ValueError:
+        return None
+
+
 def _live_vacation(record: Vacation) -> dict:
+    period_from, period_to = vacation_period_dates(record.employee, record.period_year)
     return dict(
         origin="current", id=record.id,
         date=record.start_date or record.created_at,
         employee=record.employee, company=record.employee.company,
         label="Vacaciones", period=str(record.period_year),
-        amount=None, status=record.status,
+        amount=record.paid_amount, status=record.status, display_status=record.status,
+        period_from=period_from, period_to=period_to,
+        goce_start=record.start_date, goce_end=record.end_date,
         detail="", source=None, days=record.entitled_days,
         used_days=record.used_days,
         balance=record.entitled_days - record.used_days,
@@ -210,7 +230,10 @@ def _legacy_vacation(event: EmployeeEvent) -> dict:
         origin="imported", id=event.id, date=event.effective_date,
         employee=event.employee, company=event.employee.company,
         label="Vacaciones", period=period, amount=value,
-        status="Sin conciliar", detail="Importe registrado en origen, no validado como pago.",
+        status="Sin conciliar", display_status="Registrada",
+        period_from=_vac_date(info.get("period_from")), period_to=_vac_date(info.get("period_to")),
+        goce_start=_vac_date(info.get("vacation_start")), goce_end=_vac_date(info.get("vacation_end")),
+        detail="Importe registrado en origen, no validado como pago.",
         source=info, days=info.get("days"), used_days=None, balance=None,
         start_date=info.get("vacation_start"), end_date=info.get("vacation_end"),
         url=f"/app/vacations/history/{event.id}",
@@ -360,6 +383,31 @@ def calculation_history_page(
     return result
 
 
+def matching_vacation_evidence(db, live, archive):
+    """Join matching representations before pagination without deleting evidence."""
+    candidates = db.execute(select(Vacation, EmployeeEvent).join(
+        EmployeeEvent, (EmployeeEvent.employee_id == Vacation.employee_id) &
+        (EmployeeEvent.effective_date == Vacation.start_date)
+    ).where(Vacation.id.in_(live.with_only_columns(Vacation.id).order_by(None)),
+        EmployeeEvent.id.in_(archive.with_only_columns(EmployeeEvent.id).order_by(None)),
+        Vacation.status == "Completada", Vacation.end_date.is_not(None))
+        .options(selectinload(Vacation.employee)))
+    by_event, by_live = {}, {}
+    for vac,event in candidates:
+        data = event_legacy_data(event) or {}
+        start,end = vacation_period_dates(vac.employee,vac.period_year)
+        if not start or not end or not vac.start_date or not vac.end_date:
+            continue
+        if (data.get("period_from") != start.isoformat() or data.get("period_to") != end.isoformat()
+                or data.get("vacation_start") != vac.start_date.isoformat()
+                or data.get("vacation_end") != vac.end_date.isoformat()
+                or data.get("days") != vac.used_days or vac.used_days <= 0):
+            continue
+        by_event.setdefault(event.id, []).append(vac.id)
+        by_live.setdefault(vac.id, []).append(event.id)
+    return {ids[0]:eid for eid,ids in by_event.items() if len(ids)==1 and len(by_live[ids[0]])==1}
+
+
 def vacation_history_page(
     db: Session, company_ids: list[int] | set[int],
     *, company_id: int | None = None, employee_id: int | None = None,
@@ -405,12 +453,18 @@ def vacation_history_page(
             cast(Employee.employee_code, String).contains(term, autoescape=True),
         )
         live = live.where(or_(
-            person, cast(Vacation.period_year, String).contains(term, autoescape=True)
+            person, cast(Vacation.period_year, String).contains(term, autoescape=True),
+            cast(Vacation.period_year - 1, String).contains(term, autoescape=True),
+            _normalized_date(Vacation.start_date).contains(term, autoescape=True),
+            _normalized_date(Vacation.end_date).contains(term, autoescape=True)
         ))
         archive = archive.where(or_(
             person, func.lower(EmployeeEvent.detail).contains(term, autoescape=True)
         ))
 
+    matches = matching_vacation_evidence(db, live, archive) if source == "all" and status in {"all","Completada"} else {}
+    if matches:
+        archive = archive.where(EmployeeEvent.id.not_in(matches.values()))
     if source == "current":
         archive = archive.where(False)
     elif source == "imported":
@@ -431,7 +485,11 @@ def vacation_history_page(
         EmployeeEvent.id.label("record_id"),
         _normalized_date(EmployeeEvent.effective_date).label("record_date"),
     ).order_by(None)
-    return _unified_page(
+    result = _unified_page(
         db, live_ids, archive_ids, Vacation, "vacation",
         page=page, page_size=page_size, sort_order=sort_order,
     )
+    for row in result["rows"]:
+        if row["origin"] == "current" and row["id"] in matches:
+            row["support_url"] = f"/app/vacations/history/{matches[row['id']]}"
+    return result

@@ -4,7 +4,7 @@
 {% block content %}
 <div class="vac-detail-page" aria-labelledby="vac-detail-title">
   <header class="vac-detail-header">
-    <span class="vac-kicker">MOVIMIENTO OPERATIVO · VACACIONES</span>
+    <span class="vac-kicker">REGISTRO DE VACACIONES</span>
     <h1 id="vac-detail-title">Vacaciones · período {{ item.period_year }}</h1>
     <p>Registro #{{ item.id }} · {{ employee.full_name }} · {{ company.legal_name }}</p>
   </header>
@@ -19,7 +19,7 @@
       <dl><dt>Funcionario</dt><dd>{{ employee.full_name }}</dd></dl>
       <dl><dt>Legajo</dt><dd>{{ employee.employee_code if employee.employee_code is not none else 'Sin código' }}</dd></dl>
       <dl><dt>Empresa</dt><dd>{{ company.legal_name }}</dd></dl>
-      <dl><dt>Período de referencia</dt><dd>{{ item.period_year }}</dd></dl>
+      <dl><dt>Período devengado</dt><dd>{{ period_from|fecha if period_from else '—' }} – {{ period_to|fecha if period_to else '—' }} ({{ item.period_year }})</dd></dl>
       <dl><dt>Estado registrado</dt><dd><span class="vac-status vac-status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></dd></dl>
       <dl><dt>Fecha de creación</dt><dd>{{ item.created_at|fecha }}</dd></dl>
     </div>
@@ -55,7 +55,7 @@
     {% if item.notes %}
     <div class="vac-detail-note"><b>Observaciones del registro</b><p>{{ item.notes }}</p></div>
     {% endif %}
-    <p class="vac-detail-note" role="note">Este es un movimiento operativo guardado. El saldo corresponde únicamente a este registro; para evaluar el derecho anual completo revisá todos los movimientos y solicitudes del período. Los antecedentes pendientes de revisión siguen identificados como «Sin conciliar».</p>
+    <p class="vac-detail-note" role="note">El saldo corresponde únicamente a este registro; para evaluar el derecho anual completo revisá todos los movimientos y solicitudes del período.</p>
   </section>
 </div>
 {% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Auditoría inteligente | Digit Laboral{% endblock %}
+{% block page_name %}Auditoría inteligente{% endblock %}
+{% block content %}
+<div class="page-header"><div><span class="eyebrow">UTILITARIOS · CONTROL INTERNO</span>
+<h1>Centro de incidencias</h1><p>Detectá diferencias y vínculos incoherentes en datos guardados. Solo lectura: no se recalculan ni modifican registros.</p></div>
+<a class="btn ghost" href="/app/audit">Registro de acciones</a></div>
+<section class="panel"><form method="get" action="/app/audit/integrity" class="form-grid">
+<label>Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="all">
+<option value="">Seleccioná empresa</option>{% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company and company.id==selected_company.id }}>{{ company.company_code or '—' }} · {{ company.legal_name }}</option>{% endfor %}</select></label>
+<label>Mes de control<input type="month" name="period" value="{{ period }}" required></label>
+<label>Área<select name="category"><option value="">Todas</option>{% for key,name in categories.items() %}<option value="{{ key }}" {{ 'selected' if category==key }}>{{ name }}</option>{% endfor %}</select></label>
+<label>Gravedad<select name="severity"><option value="">Todas</option>{% for key,name in severities.items() %}<option value="{{ key }}" {{ 'selected' if severity==key }}>{{ name }}</option>{% endfor %}</select></label>
+<div class="form-actions span-2"><button class="btn primary" type="submit">Ejecutar auditoría</button></div>
+</form><p>El mes limita nóminas, cálculos salariales y comunicaciones; funcionarios, vacaciones y egresos se revisan sobre los registros actuales de la empresa.</p></section>
+{% if report is not none %}
+<section class="panel"><div class="panel-head"><div><span>RESULTADO · {{ period }}</span><h2>{{ selected_company.legal_name }}</h2></div></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px">
+{% for key,name in severities.items() %}<div style="border:1px solid var(--border-color,#dce4ee);border-radius:10px;padding:13px"><small>{{ name }}</small><div style="font-size:1.65rem;font-weight:750">{{ report.counts.get(key,0) }}</div></div>{% endfor %}
+<div style="border:1px solid var(--border-color,#dce4ee);border-radius:10px;padding:13px"><small>Incidencias totales</small><div style="font-size:1.65rem;font-weight:750">{{ report.findings|length }}</div></div>
+</div>
+<p><strong>Alcance revisado:</strong> {% for key,name in categories.items() %}{{ name }}: {{ report.coverage.get(key,0) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<p>Una incidencia crítica identifica una incoherencia estructural o aritmética; «Revisar» requiere comprobar el respaldo. Cero incidencias no certifica cumplimiento legal, ni confirma datos externos o históricos DOS.</p>
+</section>
+<section class="panel table-panel"><div class="panel-head"><div><span>CONTROL CRUZADO</span><h2>Incidencias detectadas</h2></div><small>{{ pager.total }} resultados filtrados</small></div>
+<div class="table-wrap"><table><thead><tr><th>Gravedad</th><th>Área</th><th>Registro</th><th>Hallazgo</th><th>Acción</th></tr></thead><tbody>
+{% for item in findings %}<tr><td><strong style="color:{{ '#a62b26' if item.severity=='critical' else '#926013' }}">{{ severities[item.severity] }}</strong></td><td>{{ categories[item.category] }}</td><td>{{ item.label }}</td><td><small>{{ item.code }}</small><br>{{ item.detail }}</td><td><a href="{{ item.url }}">Revisar registro</a></td></tr>
+{% else %}<tr><td colspan="5">No se encontraron incidencias con estos filtros dentro del alcance revisado.</td></tr>{% endfor %}
+</tbody></table></div><div class="form-actions">
+{% if pager.page>1 %}<a class="btn ghost" href="{{ pager.url(page=pager.page-1) }}">Anterior</a>{% endif %}<span>Página {{ pager.page }} de {{ pager.pages }}</span>
+{% if pager.page<pager.pages %}<a class="btn ghost" href="{{ pager.url(page=pager.page+1) }}">Siguiente</a>{% endif %}</div></section>
+{% endif %}
+{% endblock %}

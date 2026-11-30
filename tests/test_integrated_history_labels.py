@@ -28,15 +28,16 @@ def test_vacation_history_is_integrated_but_unreconciled_balances_are_explicit()
     page = (ROOT / "app/templates/vacations.html").read_text(encoding="utf-8")
     detail = (ROOT / "app/templates/legacy_vacation_detail.html").read_text(encoding="utf-8")
     operational = (ROOT / "app/templates/vacation_detail.html").read_text(encoding="utf-8")
-    assert "Registros históricos" in page
-    assert "Registro histórico" in page
+    assert "Registros históricos" not in page
+    assert "Registro histórico" not in page
+    assert "Tipo de registro" not in page
     assert "DIGIT-LABORAL" in page
     assert "Sin conciliar" in page
     assert "Exportar historial · CSV" in page
     assert "no incluye movimientos operativos recientes" in page
     assert "Movimiento conservado en el historial de DIGIT-LABORAL" in detail
     assert "no modifican automáticamente los saldos ni las liquidaciones" in detail
-    assert "Sin conciliar" in operational
+    assert "Período devengado" in operational
     # No se eliminó ni transformó el origen técnico del expediente.
     assert "source.source_hash" in detail
     assert "source.source_filename" in detail
