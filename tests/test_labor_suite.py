@@ -1793,8 +1793,10 @@ def test_payroll_review_prevents_conflicting_individual_close_and_checks_attenda
     csrf = token(client)
     route = f"/app/payrolls/{pid}/lines/{lid}"
     data = dict(csrf_token=csrf, base_salary="3500000", ips_base="3500000", ips_rate="9")
-    assert client.post(route, data={**data, "days_worked":"29"}).status_code == 422
-    assert client.post(route, data={**data, "days_worked":"2","hours_worked":"49"}).status_code == 422
+    invalid_days = client.post(route, data={**data, "days_worked":"29"}, follow_redirects=False)
+    assert invalid_days.status_code == 422, invalid_days.text[:500]
+    invalid_hours = client.post(route, data={**data, "days_worked":"2","hours_worked":"49"}, follow_redirects=False)
+    assert invalid_hours.status_code == 422, invalid_hours.text[:500]
     assert client.post(route, data=data, follow_redirects=False).status_code == 303
     assert db.query(PayrollComplianceDetail).filter_by(payroll_line_id=lid).first() is None
     assert client.post(route, data={**data,"days_worked":"20","hours_worked":"160",
