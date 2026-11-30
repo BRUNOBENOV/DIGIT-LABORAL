@@ -486,7 +486,7 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
             end_date=exit_record.effective_date.isoformat(),
             reason=exit_record.reason,
         )
-    scoped = private_context(db, user, values)
+    scoped = private_context(db, user, values, include_ui=False)
     if employee := scoped["employee"]:
         if tipo == "settlement" and employee.termination_date and not exit_id:
             values["end_date"] = employee.termination_date.isoformat()
