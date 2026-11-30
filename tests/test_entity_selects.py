@@ -232,7 +232,11 @@ def test_active_only_employee_lookup_excludes_former_and_archived_staff(entity_d
     for code, record_key in (("211099", "archived"), ("211100", "terminated")):
         # The historic record remains available to read, not to suggest as a new choice.
         assert lookup(client, "employees", q=code, company_id=data["company"], scope="all")["items"]
-        assert lookup(client, "employees", q=code, company_id=data["company"], active_only=True, scope="all")["items"] == []
+        # The numeric term can also occur in another worker's document; the
+        # active-only contract excludes the inactive legajo, not other matches.
+        matches = lookup(client, "employees", q=code, company_id=data["company"], active_only=True, scope="all")["items"]
+        assert data[record_key] not in {item["id"] for item in matches}
+        assert all("· Activo" in item["description"] for item in matches)
         assert client.get("/api/selectors/employees", params={
             "selected_id": data[record_key], "active_only": True, "scope": "all",
         }).status_code == 404

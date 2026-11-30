@@ -289,3 +289,41 @@ def test_final_settlement_uses_one_traceability_list_without_source_banners(web_
     assert traceability.select_one('a[href^="/app/legacy-notices/"]') is not None
     assert "Historial de preavisos DOS" not in response.text
     assert "Vacaciones históricas del sistema anterior" not in response.text
+
+
+def test_employee_history_directory_pages_and_inactive_selector_are_scoped(web_case):
+    from app.models import Employee
+    client, db, _, company, employee, other = web_case
+    for i in range(55):
+        db.add(Employee(company_id=company.id, full_name=f"Persona historial {i:03d}",
+                        document_number=f"880{i:05d}", employee_code=9000+i,
+                        status="Desvinculado"))
+    db.commit()
+    response = client.get("/app/employee-history", params={"company_id":company.id,"page":2,"q":"Persona historial"})
+    assert response.status_code == 200
+    assert "Página 2 de 2" in response.text
+    assert "Persona historial 054" in response.text
+    assert "Persona historial 000" not in response.text.split('class="panel employee-history-directory"')[1]
+    assert other.full_name not in response.text
+    result = client.get("/api/selectors/employees",params={"company_id":company.id,"q":"9054","scope":"all"})
+    assert result.status_code == 200 and len(result.json()["items"]) == 1
+    assert client.get("/app/employee-history",params={"employee_id":other.id}).status_code == 404
+
+
+def test_employee_history_displays_only_legajo_documents_and_registered_advances(web_case):
+    from datetime import date
+    from app.models import Document, LaborOperation, SalaryHistory
+    client, db, _, company, employee, other = web_case
+    db.add_all([
+        Document(company_id=company.id,employee_id=employee.id,title="Respaldo propio",original_name="propio.pdf",stored_name="test/propio.pdf"),
+        Document(company_id=other.company_id,employee_id=other.id,title="Documento ajeno",original_name="ajeno.pdf",stored_name="test/ajeno.pdf"),
+        LaborOperation(company_id=company.id,employee_id=employee.id,operation_type="advance",title="Anticipo registrado QA",effective_date=date(2026,9,5),amount=150000,status="Pendiente"),
+        SalaryHistory(employee_id=employee.id,previous_salary=3500000,new_salary=4000000,effective_from=date(2099,1,1)),
+    ])
+    db.commit()
+    response=client.get("/app/employee-history",params={"employee_id":employee.id})
+    assert response.status_code == 200
+    assert "Respaldo propio" in response.text and "Documento ajeno" not in response.text
+    assert "Anticipo registrado QA" in response.text and "Programado" in response.text
+    assert 'id="eh-timeline"' in response.text and 'id="eh-docs"' in response.text
+    assert "Antecedente DOS" not in response.text or "constancia de pago" in response.text
