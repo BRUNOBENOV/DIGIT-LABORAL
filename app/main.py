@@ -7670,7 +7670,7 @@ def _all_report_export_rows(db, spec, company_ids, company_id, employee_id, q, s
     return result["records"], len(result["records"])
 
 
-def _report_export_response(report_key, output_format, company_id, employee_id, q, status_filter, year, period, sort, user, db):
+def _report_export_response(report_key, output_format, company_id, employee_id, q, status_filter, year, period, sort, user, db, *, preview=False):
     spec, allowed_company_ids = _validate_report_scope(report_key, company_id, employee_id, user, db)
     fmt = (output_format or "xlsx").strip().lower()
     if fmt not in {"xlsx", "pdf", "csv"}:
@@ -7701,7 +7701,8 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     filename = safe_download_name(f"Informe {spec.label}", "", fmt)
     write_audit(db, user, "descargar", "informe_laboral", spec.key, f"formato={fmt}; filas={len(rows)}; total={total}")
     db.commit()
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+    disposition = "inline" if preview and fmt == "pdf" else "attachment"
+    headers = {"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
                "X-Report-Total-Available": str(total), "Cache-Control": "private, no-store"}
     return Response(content=payload, media_type=media_type, headers=headers)
 
@@ -7780,6 +7781,7 @@ def report_data_api_export(
 def report_page_export(
     report_key: str,
     format: str = "xlsx",
+    preview: bool = False,
     company_id: OptionalQueryId = None,
     employee_id: OptionalQueryId = None,
     q: str = "",
@@ -7793,7 +7795,7 @@ def report_page_export(
     if year is not None and (year < 1900 or year > 2100):
         raise HTTPException(400, "El año debe estar entre 1900 y 2100.")
     return _report_export_response(
-        report_key, format, company_id, employee_id, q, status, year, period, sort, user, db
+        report_key, format, company_id, employee_id, q, status, year, period, sort, user, db, preview=preview
     )
 
 
