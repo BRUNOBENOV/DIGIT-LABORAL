@@ -44,9 +44,7 @@ def related_employers(db: Session, user: User, employee: Employee) -> list[Emplo
     document = normalize_document_number(employee.document_number)
     if not document:
         return []
-    cleaned = func.replace(
-        func.replace(func.replace(func.replace(Employee.document_number, ".", ""), "-", ""), " ", ""), "/", ""
-    )
+    cleaned = func.replace(func.replace(Employee.document_number, ".", ""), " ", "")
     query = select(Employee).where(
         Employee.id != employee.id,
         Employee.company_id.in_(core.company_ids_for_user(db, user)),
@@ -145,9 +143,7 @@ def change_company_confirm(
         return review_page(request, db, user, employee, error="El nuevo Código Legajo debe ser positivo.", status=422)
     document = normalize_document_number(employee.document_number)
     # Restrict duplicate checks to the destination company, without loading its employees.
-    normalized_sql = func.replace(
-        func.replace(func.replace(func.replace(Employee.document_number, ".", ""), "-", ""), " ", ""), "/", ""
-    )
+    normalized_sql = func.replace(func.replace(Employee.document_number, ".", ""), " ", "")
     if db.scalar(select(Employee.id).where(
         Employee.company_id == destination.id, normalized_sql == document
     ).limit(1)) is not None:
@@ -230,9 +226,7 @@ def register_new_employer(
     document = normalize_document_number(source.document_number)
     if not document:
         return review_page(request, db, user, source, error="El funcionario no tiene una cédula válida.", status=422)
-    normalized_sql = func.replace(
-        func.replace(func.replace(func.replace(Employee.document_number, ".", ""), "-", ""), " ", ""), "/", ""
-    )
+    normalized_sql = func.replace(func.replace(Employee.document_number, ".", ""), " ", "")
     duplicate = db.scalar(select(Employee.id).where(
         Employee.company_id == destination.id, normalized_sql == document
     ).limit(1))
