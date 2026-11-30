@@ -143,7 +143,7 @@ from .notification_worker import (
 from .post_import_reactivation import reactivation_issue
 
 from .report_export import build_employee_report_pdf
-from .report_center import REPORTS, REPORT_GROUPS, fetch_report, get_report, make_pdf, make_xlsx, report_sort_options
+from .report_center import REPORTS, REPORT_GROUPS, fetch_report, get_report, make_pdf, make_xlsx, report_sort_options, report_columns
 from .backup_service import build_studio_export
 from .seed import seed_database
 from .labor_code_sync import (
@@ -7508,33 +7508,15 @@ def reports_page(
     company_id, employee_id = default_labor_context(
         request, db, user, company_ids, company_id, employee_id
     )
-    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
-    if company_id not in company_ids:
-        company_id = None
-    employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
-    if employee_id and employee_id not in {item.id for item in employees}:
-        employee_id = None
-    calculations_query = select(CalculationRecord).where(CalculationRecord.company_id == company_id) if company_id else select(CalculationRecord).where(False)
-    certificates_query = select(GeneratedCertificate).where(GeneratedCertificate.company_id == company_id) if company_id else select(GeneratedCertificate).where(False)
-    if employee_id:
-        calculations_query = calculations_query.where(CalculationRecord.employee_id == employee_id)
-        certificates_query = certificates_query.where(GeneratedCertificate.employee_id == employee_id)
-    calculations = list(db.scalars(calculations_query.order_by(CalculationRecord.created_at.desc()).limit(50)))
-    certificates = list(db.scalars(certificates_query.order_by(GeneratedCertificate.created_at.desc()).limit(50)))
-    payrolls = list(db.scalars(select(Payroll).where(Payroll.company_id == company_id).order_by(Payroll.period.desc()).limit(24))) if company_id else []
+    # The catalog renders metadata only. Do not fetch salaries, certificates or
+    # payroll records until the user opens a report.
     return render(
         request,
         "reports.html",
         db,
         user,
-        companies=companies,
-        employees=employees,
         selected_company=company_id,
         selected_employee=employee_id,
-        calculations=calculations,
-        certificates=certificates,
-        payrolls=payrolls,
-        calculation_labels={key: calculation_label(key) for key in ("salary", "hours", "aguinaldo", "vacation", "notice")},
         report_groups=[
             {
                 "title": group["title"],
@@ -7710,7 +7692,7 @@ def _report_export_response(report_key, output_format, company_id, employee_id, 
     else:
         output = io.StringIO()
         writer = csv.writer(output)
-        columns = fetch_report(db, spec, allowed_company_ids, company_id, employee_id, q, status_filter, year, period, 1, 1, sort)["columns"]
+        columns = report_columns(spec)
         writer.writerow(columns)
         for row in rows:
             writer.writerow([_csv_safe_cell(row.get(column, "")) for column in columns])
