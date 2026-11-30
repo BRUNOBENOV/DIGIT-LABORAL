@@ -431,3 +431,12 @@ tbody tr:hover td{background:#EEF3FD}
     border-right-color:#263653;
   }
 }
+
+/* Server-rendered previews use the exact same composition as exported documents. */
+.company-profile-logo-frame[data-rendered-logo]>img,
+.branding-logo-shell[data-rendered-logo]>img,
+.logo-adjuster-preview[data-rendered-logo]>img {
+  width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;
+  object-fit:contain!important;transform:none!important;
+}
+.workspace-group-symbol svg {display:block;flex:none;pointer-events:none}

@@ -236,22 +236,15 @@ MAX_UPLOAD_SIZE = settings.max_upload_size
 
 
 def _trim_logo_margins(image: Image.Image) -> Image.Image:
-    rgba = image.convert("RGBA")
-    alpha_bbox = rgba.getchannel("A").getbbox()
-    if alpha_bbox:
-        rgba = rgba.crop(alpha_bbox)
-    white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-    diff = ImageChops.difference(rgba, white_bg)
-    bbox = diff.getbbox()
-    if bbox:
-        candidate = rgba.crop(bbox)
-        if candidate.width >= max(40, rgba.width // 5) and candidate.height >= max(40, rgba.height // 5):
-            rgba = candidate
-    return rgba
+    from .logo_presentation import trim_logo_margins
+
+    return trim_logo_margins(image)
 
 
 def smart_normalize_logo(content: bytes) -> tuple[bytes, str]:
     with Image.open(io.BytesIO(content)) as opened:
+        if opened.width * opened.height > 25_000_000:
+            raise ValueError("Logo exceeds pixel limit")
         image = ImageOps.exif_transpose(opened).convert("RGBA")
     image = _trim_logo_margins(image)
     target_box = (980, 280)
@@ -259,7 +252,7 @@ def smart_normalize_logo(content: bytes) -> tuple[bytes, str]:
     contained = ImageOps.contain(image, target_box, method=Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", canvas_size, (255, 255, 255, 0))
     offset = ((canvas.width - contained.width) // 2, (canvas.height - contained.height) // 2)
-    canvas.paste(contained, offset, contained)
+    canvas.alpha_composite(contained, offset)
     output = io.BytesIO()
     canvas.save(output, format="PNG", optimize=True)
     return output.getvalue(), "image/png"
@@ -2195,11 +2188,24 @@ def company_detail(request: Request, company_id: int, user: User = Depends(requi
 
 
 @app.get("/app/companies/{company_id}/logo")
-def company_logo(company_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+def company_logo(company_id: int, user: User = Depends(require_user), db: Session = Depends(get_db),
+                 render: bool = False, fit: str | None = None, scale: int | None = None,
+                 alignment: str | None = None, background: str | None = None):
     company = company_allowed(db, user, company_id)
     branding = db.scalar(select(CompanyBranding).where(CompanyBranding.company_id == company.id))
     if not branding or not branding.logo_bytes:
         raise HTTPException(404, "Logo no encontrado.")
+    if render:
+        from .logo_presentation import prepare_company_logo
+        image = prepare_company_logo(
+            branding.logo_bytes,
+            fit=fit if fit is not None else branding.logo_fit,
+            scale=scale if scale is not None else branding.logo_scale,
+            alignment=alignment if alignment is not None else branding.logo_alignment,
+            background=background if background is not None else branding.logo_background,
+        )
+        if image:
+            return Response(content=image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
     return Response(
         content=branding.logo_bytes,
         media_type=branding.logo_content_type or "image/png",

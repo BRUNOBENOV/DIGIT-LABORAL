@@ -98,7 +98,7 @@
         <a class="workspace-home-link {{ 'active' if active_path == '/app' else '' }} {{ 'home-in-section-context' if active_path.startswith('/app/') else '' }}" href="/app"><span class="workspace-home-symbol">⌂</span><span class="workspace-home-label">Inicio</span></a>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/companies') or active_path.startswith('/app/employees') or active_path.startswith('/app/users') or active_path.startswith('/app/parameters') or active_path.startswith('/app/sections') or active_path.startswith('/app/medical-exams') or active_path.startswith('/app/maintenance/post-import') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol">01</span><span class="workspace-group-name">Mantenimientos</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="18" rx="2"/><path d="M7 7h2m4 0h1M7 11h2m4 0h1M7 15h2m4 0h1M17 9h4v12H3"/></svg></span><span class="workspace-group-name">Mantenimientos</span><span class="workspace-group-chevron">⌄</span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/companies') else '' }}" href="/app/companies">{{ 'Mi empresa' if user.role == 'empresa' else 'Empresas' }}</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/employees') else '' }}" href="/app/employees">Funcionarios</a>
@@ -116,7 +116,7 @@
 
         {% if user.role in ['administrador', 'contador', 'auxiliar'] %}
         <details class="workspace-nav-group" {% if active_path.startswith('/app/liquidaciones') or active_path.startswith('/app/vacations') or active_path.startswith('/app/aguinaldo') or active_path.startswith('/app/calculations') or active_path.startswith('/app/payrolls') or active_path.startswith('/app/calculation-operations') or active_path.startswith('/app/employee-history') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol">02</span><span class="workspace-group-name">Cálculo</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 10h2m4 0h2M8 14h2m4 0h2M8 18h2m4 0h2"/></svg></span><span class="workspace-group-name">Cálculo</span><span class="workspace-group-chevron">⌄</span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if (active_path.startswith('/app/calculations') or active_path == '/app/liquidaciones') and request.query_params.get('tipo') == 'salary' else '' }}" href="/app/calculations?tipo=salary">Salario</a>
             <a class="workspace-nav-link {{ 'active' if active_path == '/app/liquidaciones' and request.query_params.get('tipo', 'settlement') == 'settlement' else '' }}" href="/app/liquidaciones?tipo=settlement">Liquidación final</a>
@@ -135,7 +135,7 @@
         {% endif %}
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/reports') or (user.role != 'empresa' and active_path.startswith('/app/compliance')) or (user.role == 'administrador' and active_path.startswith('/app/audit')) %}open{% endif %}>
-          <summary><span class="workspace-group-symbol">03</span><span class="workspace-group-name">Informes</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM13 2v7h7M8 17v-3m4 3v-6m4 6v-4"/></svg></span><span class="workspace-group-name">Informes</span><span class="workspace-group-chevron">⌄</span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/reports') else '' }}" href="/app/reports" title="Abrir catálogo de informes laborales">Centro de informes</a>
             {% if user.role != 'empresa' %}
@@ -146,7 +146,7 @@
         </details>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/certificates') or active_path.startswith('/app/documents') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol">04</span><span class="workspace-group-name">Certificados</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M7 7h10M7 10h6m2 5 2 6 2-2 2 1-2-6"/><circle cx="17" cy="13" r="3"/></svg></span><span class="workspace-group-name">Certificados</span><span class="workspace-group-chevron">⌄</span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path == '/app/certificates' else '' }}" href="/app/certificates">Documentos laborales</a>
             {% if user.role in ['administrador', 'contador', 'auxiliar'] %}<a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/certificates/mtess') else '' }}" href="/app/certificates/mtess">Protocolos y Declaraciones MTESS</a>{% endif %}
@@ -155,7 +155,7 @@
         </details>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/requests') or active_path.startswith('/app/notifications') or active_path.startswith('/app/calendar') or active_path.startswith('/app/labor-code') or active_path.startswith('/app/ai') or active_path.startswith('/herramientas/comparar') or active_path.startswith('/app/security') or active_path.startswith('/app/guia') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol">05</span><span class="workspace-group-name">Utilitarios</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6a5 5 0 0 0-6 6L3 17a2.1 2.1 0 0 0 3 3l5-5a5 5 0 0 0 6-6l-3 3-3-3z"/><path d="m17 3 4 4"/></svg></span><span class="workspace-group-name">Utilitarios</span><span class="workspace-group-chevron">⌄</span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/requests') else '' }}" href="/app/requests">Solicitudes y trámites</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calendar') else '' }}" href="/app/calendar">Agenda laboral</a>
