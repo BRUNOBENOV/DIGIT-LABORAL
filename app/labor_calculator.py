@@ -235,6 +235,9 @@ def calculate(data, *, judicial_evidence_verified=False):
     def fact(label, value):
         result["facts"].append(dict(label=label, value=str(value)))
 
+    # Old snapshots did not store this rule identifier. Keep their economic
+    # reproduction intact; new salary forms explicitly select the dated rules.
+    salary_legal_2026 = kind == "salary" and data.get("salary_legal_rule") == "2026-11-30"
     protected = 0
     proposed_ips_base = 0
     salary = ZERO
@@ -394,6 +397,19 @@ def calculate(data, *, judicial_evidence_verified=False):
                 for key, label, _factor, _base_type, _payment_type in overtime_components
             }
             total_component_hours = sum(quantities.values(), ZERO)
+            if salary_legal_2026:
+                extra_hours = quantities["day_extra_hours"] + quantities["night_extra_hours"]
+                if worked_days is not None and extra_hours > worked_days * 3:
+                    result["warnings"].append(
+                        "Horas extraordinarias superiores a tres por jornada declarada. "
+                        "Revisá marcaciones, límites semanales y excepciones (arts. 201 y 202); "
+                        "las horas efectivamente trabajadas deben remunerarse."
+                    )
+                if quantities["holiday_hours"] and pay_basis == "daily":
+                    result["warnings"].append(
+                        "Feriados a jornal: el importe calculado es solo el recargo del 100%. "
+                        "Confirmá que la remuneración ordinaria de esas horas ya integra los jornales pagados."
+                    )
             manual_overtime = number(data, "overtime", "ajuste manual de horas extras")
             if total_component_hours and manual_overtime:
                 raise CalculationError(
@@ -536,6 +552,10 @@ def calculate(data, *, judicial_evidence_verified=False):
             elif wage_rule.get("reason") == "unknown_category":
                 raise CalculationError("Elegí una escala de salario mínimo reconocida.", "minimum_wage_category")
 
+            # MTESS publica una asignación y un límite generales, no el mínimo
+            # nocturno, de aprendizaje o de actividad especial del beneficiario.
+            family_minimum = (minimum_wage_for_period(period, "general_day").get("amount")
+                              if salary_legal_2026 else minimum)
             family_children = number(data, "family_children", "cantidad de hijos con derecho", maximum="20")
             family_manual = number(data, "family", "bonificación familiar manual")
             family_verified = checked(data, "family_right_verified")
@@ -555,28 +575,32 @@ def calculate(data, *, judicial_evidence_verified=False):
                         "Usá la cantidad de hijos para calcular la asignación familiar automática o el importe manual "
                         "para una excepción, pero no ambos.", "family"
                     )
-                elif minimum is None:
+                elif family_minimum is None:
                     result["warnings"].append(
                         "No se calculó automáticamente la asignación familiar porque no se pudo determinar el mínimo "
                         "legal mensual de referencia para este período y categoría."
                     )
-                elif Decimal(proposed_ips_base) > Decimal(minimum) * 2:
+                elif Decimal(proposed_ips_base) > Decimal(family_minimum) * 2:
                     result["warnings"].append(
                         "No se agregó automáticamente la asignación familiar: la base mensual supera el límite de "
                         "dos salarios mínimos indicado en el artículo 263. Verificá la remuneración y el régimen aplicable."
                     )
                 else:
-                    per_child = amount(Decimal(minimum) * Decimal("0.05"))
+                    per_child = amount(Decimal(family_minimum) * Decimal("0.05"))
                     family_total = per_child * int(family_children)
                     add("Bonificación familiar", family_total,
-                        f"Gs. {gs(minimum)} × 5% × {int(family_children)} hijo(s)",
+                        f"Gs. {gs(family_minimum)} × 5% × {int(family_children)} hijo(s)",
                         "Arts. 261–268; derecho y comunicación documental confirmados por el liquidador")
                     fact("Hijos con derecho a asignación familiar", int(family_children))
                     fact("Asignación familiar por hijo", "Gs. " + gs(per_child))
+                    if salary_legal_2026:
+                        protected += family_total
             elif family_manual:
                 add("Bonificación familiar manual", family_manual,
                     "Importe ingresado por el liquidador; revisar derecho, vigencia y soporte documental",
                     "Arts. 261–268; revisión manual")
+                if salary_legal_2026:
+                    protected += int(family_manual)
                 result["warnings"].append(
                     "La bonificación familiar fue ingresada manualmente. Verificá el salario mínimo aplicable, "
                     "el límite de remuneración, la comunicación escrita, la documentación y el derecho por cada hijo."
@@ -998,6 +1022,27 @@ def calculate(data, *, judicial_evidence_verified=False):
             if (kind == "settlement" or base != proposed_ips_base) and not basis_note:
                 raise CalculationError("Explicá el criterio utilizado para la base IPS.", "ips_reason")
             contribution = amount(base * rate / 100)
+            if salary_legal_2026:
+                if rate != Decimal("9") or employer_rate != Decimal("16.5"):
+                    result["warnings"].append(
+                        "Las tasas IPS difieren del régimen general (9% obrero y 16,5% patronal). "
+                        "Verificá el régimen especial y su respaldo; no se presume una tasa distinta."
+                    )
+                if base < proposed_ips_base:
+                    result["warnings"].append(
+                        "La base IPS revisada es inferior a los haberes remunerativos. "
+                        "Verificá exclusiones legales y respaldo antes de declarar."
+                    )
+                if (pay_basis == "monthly" and days == 30 and minimum
+                        and base < Decimal(minimum)):
+                    result["warnings"].append(
+                        "Base IPS inferior al mínimo de referencia para un mes completo. "
+                        "Revisá régimen, base mínima imponible y excepciones del IPS."
+                    )
+                if contribution > proposed_ips_base:
+                    raise CalculationError(
+                        "El aporte obrero supera los haberes remunerativos y consumiría conceptos no salariales.",
+                        "ips_base")
             if kind == "settlement":
                 # Paid aguinaldo is already a deduction; remaining protected
                 # items must not be consumed by a manually inflated IPS charge.
@@ -1028,12 +1073,37 @@ def calculate(data, *, judicial_evidence_verified=False):
         available = sum(r["amount"] for r in earnings) - sum(r["amount"] for r in deductions) - protected
         if kind == "settlement" and advances + other > max(0, available):
             raise CalculationError("Los descuentos adicionales afectarían conceptos protegidos; revisalos por separado.", "other_discount")
+        if salary_legal_2026:
+            discount_kind = str(data.get("salary_discount_kind") or "")
+            if discount_kind not in {"", "civil_debt", "authorized_dues", "authority_order", "other_review"}:
+                raise CalculationError("Seleccioná un fundamento válido para otros descuentos.", "salary_discount_kind")
+            if other and discount_kind == "civil_debt" and other > Decimal(proposed_ips_base) * Decimal("0.30"):
+                raise CalculationError(
+                    "La amortización de deuda civil excede el 30% de la remuneración mensual (art. 242).",
+                    "other_discount")
+            if other and discount_kind in {"", "other_review"}:
+                result["warnings"].append(
+                    "Otros descuentos: verificá que correspondan a un supuesto legal del art. 240 "
+                    "y los límites aplicables de los arts. 242 y 245; el motivo por sí solo no autoriza la deducción."
+                )
+            if advances:
+                result["notes"].append(
+                    "Anticipos salariales: sin intereses, deducibles del mes respectivo salvo convenio escrito en contrario (art. 242)."
+                )
+            if protected and advances + other > max(0, available):
+                raise CalculationError(
+                    "Los descuentos consumirían la asignación familiar, que debe abonarse íntegramente (arts. 268 y 269).",
+                    "other_discount")
         add("Anticipos documentados", advances, reason, deduction=True)
         add("Otros descuentos autorizados", other, reason, deduction=True)
 
     result["gross"] = sum(row["amount"] for row in earnings)
     result["discounts"] = sum(row["amount"] for row in deductions)
     result["net"] = result["gross"] - result["discounts"]
+    if salary_legal_2026 and result["net"] < protected:
+        raise CalculationError(
+            "La asignación familiar debe conservarse íntegra, sin descuentos (arts. 268 y 269).",
+            "other_discount")
     if result["net"] < 0:
         raise CalculationError("Los descuentos superan los haberes. Revisá los importes; no se reemplaza un saldo negativo por cero.")
     result["net_label"] = ("Subtotal parcial" if result["partial"] else
