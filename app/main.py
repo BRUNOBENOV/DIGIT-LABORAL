@@ -9994,7 +9994,7 @@ def employee_history_page(
     term = q.strip()[:120]
     if term:
         query = query.where(or_(Employee.full_name.icontains(term, autoescape=True), Employee.document_number.icontains(term, autoescape=True),
-                               cast(Employee.employee_code, String).contains(term, autoescape=True)))
+                               func.cast(Employee.employee_code, String).contains(term, autoescape=True)))
     employees = seed_choices(db, query.order_by(Employee.full_name, Employee.id), Employee, request=request)
     selected = db.get(Employee, selected_employee) if selected_employee else None
     if selected and selected.company_id not in company_ids:
