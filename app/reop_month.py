@@ -41,8 +41,18 @@ def payment_settings(db, company_id, period, month, employee_id=None):
     return {"default": "auto", "overrides": {}}
 
 
+def import_observed(progress):
+    """An import in flight is not permission to send the same rows again."""
+    if not isinstance(progress, dict):
+        return False
+    return (progress.get("phase") == "imported" or
+            (progress.get("phase") == "processing" and
+             (progress.get("step") in {"import-queued", "importing"} or
+              (type(progress.get("imported")) is int and progress["imported"] > 0))))
+
+
 def submitted_documents(db, company_id, period, storage):
-    """An importer can finish before the official listing publishes the rows."""
+    """Reserve potentially imported rows until official reconciliation or rejection."""
     keys = set()
     batches = db.scalars(select(IntegrationBatch).options(
         defer(IntegrationBatch.file_bytes), defer(IntegrationBatch.receipt_bytes)
@@ -51,7 +61,8 @@ def submitted_documents(db, company_id, period, storage):
             IntegrationBatch.status != "Rechazado"))
     for batch in batches:
         data = object_json(batch.payload_json)
-        if batch.status not in {"Presentado", "Aceptado"} and (data.get("assistant_progress") or {}).get("phase") != "imported":
+        if (batch.status not in {"Presentado", "Aceptado"} and not data.get("assistant_import_observed")
+                and not import_observed(data.get("assistant_progress"))):
             continue
         if data.get("reop_documents"):
             keys.update((str(patronal), doc_key(document)) for patronal, document in data["reop_documents"])

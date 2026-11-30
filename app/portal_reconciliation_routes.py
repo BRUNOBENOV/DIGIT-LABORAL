@@ -86,7 +86,7 @@ async def portal_reconciliation_preview(
     selected_ids = [employee.id for employee in scoped if employee.company_id == company.id]
 
     latest = select_salary_versions(db.scalars(
-        salary_query(company.id, period)
+        salary_query(company.id, period).where(CalculationRecord.employee_id.in_(selected_ids))
     ).all())
     payroll = db.scalar(select(Payroll).where(Payroll.company_id == company.id, Payroll.period == period))
     payroll_lines = {x.employee_id: x for x in db.scalars(
@@ -102,7 +102,9 @@ async def portal_reconciliation_preview(
     output, counts = [], {"same_company": 0, "prior_company": 0, "not_found": 0, "approved": 0, "pending": 0}
     for row in items:
         matches = related.get(row["document"], [])
-        current = next((x for x in matches if x.company_id == company.id), None)
+        current_matches = [x for x in matches if x.company_id == company.id]
+        ambiguous = len(current_matches) > 1
+        current = current_matches[0] if len(current_matches) == 1 else None
         elsewhere = [x for x in matches if x.company_id != company.id]
         record = latest.get(current.id) if current else None
         stored = object_json(record.result_json) if record else {}
@@ -115,7 +117,7 @@ async def portal_reconciliation_preview(
         if not isinstance(gross, int) or isinstance(gross, bool) or gross < 0:
             gross = int(payroll_line.gross) if payroll_line else None
         status = record.status if record else (payroll.status if payroll_line and payroll else "Sin liquidación")
-        if current: counts["same_company"] += 1
+        if current or ambiguous: counts["same_company"] += 1
         elif elsewhere: counts["prior_company"] += 1
         else: counts["not_found"] += 1
         if record and record.status in APPROVED: counts["approved"] += 1
@@ -125,8 +127,13 @@ async def portal_reconciliation_preview(
         attended_hours = str(annex.hours_worked) if annex else inputs.get("hours_worked")
         payment = annex.payment_method if annex else inputs.get("payment_method")
         payment_date = annex.payment_date.isoformat() if annex and annex.payment_date else inputs.get("payment_date")
-        if current:
+        if ambiguous:
+            status = "Cédula duplicada · revisar legajos"
+            action = {"label": "Revisar legajos", "url": f"/app/employees?company_id={company.id}&q={row['document']}"}
+        elif current:
             action = {"label": "Abrir legajo en " + company.legal_name, "url": f"/app/employees/{current.id}"}
+        elif len(elsewhere) > 1:
+            action = {"label": "Revisar vínculos anteriores", "url": f"/app/employees?q={row['document']}"}
         elif elsewhere:
             action = {
                 "label": "Crear vínculo en " + company.legal_name,
@@ -137,6 +144,9 @@ async def portal_reconciliation_preview(
                       "url": f"/app/employees?company_id={company.id}"}
         output.append({
             **row, "company_id": company.id, "employee_id": current.id if current else None,
+            "identity_ambiguous": ambiguous,
+            "matching_employee_ids": [x.id for x in current_matches],
+            "multiple_prior_employers": len(elsewhere) > 1 and not current and not ambiguous,
             "other_employers": [{"name": x.company.legal_name, "employee_id": x.id} for x in elsewhere],
             "saved_gross": gross, "salary_status": status,
             "salary_source": "Liquidación guardada Digit" if record else ("Nómina guardada Digit" if payroll_line else "Sin datos"),

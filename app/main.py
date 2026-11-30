@@ -11398,6 +11398,7 @@ async def save_salary_batch_progress(
     db: Session = Depends(get_db),
 ):
     from .salary_import_view import checked_progress
+    from .reop_month import import_observed
     batch = _salary_export_batch(db, user, batch_id, lock=True)
     if batch.authority != "REOP":
         raise HTTPException(422, "El seguimiento corresponde a REOP.")
@@ -11409,6 +11410,8 @@ async def save_salary_batch_progress(
     previous = payload.get("assistant_progress") or {}
     if previous.get("phase") != "imported" and progress != previous:
         payload["assistant_progress"] = progress
+        if import_observed(progress) or import_observed(previous):
+            payload["assistant_import_observed"] = True
         payload["assistant_observed_at"] = datetime.now(UTC).isoformat()
         batch.payload_json = json.dumps(payload, ensure_ascii=False)
         db.commit()
@@ -11527,6 +11530,7 @@ def salary_import_export(
             raise HTTPException(409, "El lote guardado corresponde a otros datos. Volvé a verificar la planilla.")
         if delivery == "reop-browser" and (
             batch.status != "Generado" or batch.receipt_file_name
+            or payload.get("assistant_import_observed")
             or (payload.get("assistant_progress") or {}).get("phase") == "imported"
         ):
             raise HTTPException(409, "El lote ya tiene un resultado. Revisalo en REOP antes de realizar otra carga.")

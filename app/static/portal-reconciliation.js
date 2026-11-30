@@ -37,7 +37,7 @@
       try {
         runtime.sendMessage(extensionId, payload, data => {
           if (runtime.lastError || !data) {
-            reject(new Error("Actualizá la extensión Digit Laboral a 1.6.0 y abrí la planilla IPS en otra pestaña."));
+            reject(new Error("Actualizá la extensión Digit Laboral y abrí la planilla IPS en otra pestaña."));
           } else if (!data.ok) {
             reject(new Error(data.message || "La extensión no pudo leer la planilla visible."));
           } else {
@@ -64,6 +64,8 @@
     addStat("Sin legajo", String(data.counts.not_found));
     addStat("Salarios aprobados", String(data.counts.approved));
     addStat("Pendientes", String(data.counts.pending));
+    const ambiguous = data.rows.filter(row => row.identity_ambiguous || row.multiple_prior_employers).length;
+    if (ambiguous) addStat("Identidades a revisar", String(ambiguous));
     notice.textContent = data.notice || "";
     for (const worker of data.rows) {
       const tr = document.createElement("tr");
@@ -72,9 +74,11 @@
       if (previous) identity.append(el("small", "Legajo previo: " + previous));
       tr.append(identity, cell(worker.movement || "No informado"));
       tr.append(cell(worker.days_ips, "Declarado en IPS", true));
+      tr.append(cell(money(worker.salary_real_ips), "Salario real declarado IPS", true));
       tr.append(cell(money(worker.salary_paid_ips), "Salario a pagar declarado IPS", true));
       tr.append(cell(money(worker.saved_gross), worker.salary_source, true));
-      tr.append(cell(worker.salary_status, worker.employee_id ? "Legajo de la empresa" : "Sin legajo en esta empresa"));
+      tr.append(cell(worker.salary_status, worker.identity_ambiguous ? "Más de un legajo con esta cédula" :
+        worker.employee_id ? "Legajo de la empresa" : worker.multiple_prior_employers ? "Revisá qué vínculo corresponde" : "Sin legajo en esta empresa"));
       tr.append(cell(
         "Días: " + displayed(worker.days_actual) + " · Horas: " + displayed(worker.hours_actual),
         "Origen: " + worker.attendance_source,

@@ -77,3 +77,38 @@ def test_same_identity_in_two_patronales_keeps_separate_workbooks():
 def test_partial_foreign_or_inconsistent_evidence_is_rejected(change):
     with pytest.raises(ValueError):
         checked_snapshot({**observed([]), **change}, PATRONAL, PERIOD)
+
+
+def test_numeric_document_variants_cannot_be_sent_twice():
+    local = row(1)
+    local[1] = "10-001"
+    snapshot = checked_snapshot(observed([communication(1)]), PATRONAL, PERIOD)
+    assert compare_ledger([local], {PATRONAL: snapshot})["all_confirmed"]
+    with pytest.raises(ValueError, match="No hay filas"):
+        select_delivery([local], {PATRONAL: snapshot}, True, snapshot["digest"])
+
+
+def test_inflight_import_reserves_rows_until_reconciliation():
+    from app.reop_month import import_observed
+    from app.salary_import_view import checked_progress
+    snapshot = checked_snapshot(observed([]), PATRONAL, PERIOD)
+    progress = checked_progress(dict(phase="processing", step="import-queued", valid=1, errors=0, imported=0), 1)
+    assert import_observed(progress)
+    assert not import_observed(dict(phase="prevalidated"))
+    assert not import_observed(dict(phase="processing", step="validation-queued"))
+    submitted = {(PATRONAL, "10001")}
+    assert compare_ledger([row(1)], {PATRONAL:snapshot}, submitted=submitted)["counts"]["awaiting"] == 1
+    with pytest.raises(ValueError, match="No hay filas"):
+        select_delivery([row(1)], {PATRONAL:snapshot}, True, snapshot["digest"], submitted=submitted)
+
+
+@pytest.mark.parametrize("progress", [
+    dict(phase="processing", step="validation-queued", valid=1, errors=0, imported=0),
+    dict(phase="processing", step="import-queued", valid=2, errors=0, imported=1),
+    dict(phase="prevalidated", valid=2, errors=0, imported=1),
+    dict(phase="corrections", valid=2, errors=0, imported=0),
+])
+def test_server_rejects_inconsistent_portal_progress(progress):
+    from app.salary_import_view import checked_progress
+    with pytest.raises(ValueError):
+        checked_progress(progress, 2)

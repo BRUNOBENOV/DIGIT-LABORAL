@@ -50,6 +50,8 @@
   let busy = false;
   let tracking;
   let lastProgress = "";
+  let progressInFlight = "";
+  let retryTimer;
   let observer;
   let scanTimer;
   let observationTimer;
@@ -211,7 +213,8 @@
             valid + errors > rows || imported > valid) continue;
         const counts = {rows, valid, errors, imported};
         const completed = /\bprevalidacion (?:terminada|completa|finalizada|exitosa)\b|\blist[ao] para (?:importar|confirmar)\b/.test(text);
-        if (imported === rows && /\bimportacion completa\b/.test(text)) return {phase: "imported", ...counts};
+        if (imported === rows && valid === rows && errors === 0 &&
+            /\bimportacion (?:completa|completada|finalizada|terminada|exitosa)\b/.test(text)) return {phase: "imported", ...counts};
         if (errors > 0 && (completed || /\brequiere correcciones\b/.test(text))) return {phase: "corrections", ...counts};
         if (imported === 0 && /\ben cola para importar\b/.test(text)) {
           return {phase: "processing", step: "import-queued", jobsAhead: jobsAhead(panel), ...counts};
@@ -261,11 +264,20 @@
 
   function reportProgress(progress) {
     const fingerprint = JSON.stringify(progress);
-    if (fingerprint === lastProgress) return;
-    lastProgress = fingerprint;
+    if (fingerprint === lastProgress || progressInFlight) return;
+    progressInFlight = fingerprint;
     showProgress(progress);
-    void message("progress", {batchId: pending.batchId, ...progress}).catch(() => {});
-    if (progress.phase === "imported") stopObservation();
+    void message("progress", {batchId: pending.batchId, ...progress}).then(() => {
+      lastProgress = fingerprint;
+      progressInFlight = "";
+      if (progress.phase === "imported") stopObservation();
+      else if (tracking) updateView();
+    }).catch(() => {
+      progressInFlight = "";
+      // Do not lose a terminal observation because a message failed once.
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { if (tracking) updateView(); }, 1500);
+    });
   }
 
   function updateView() {
@@ -313,6 +325,7 @@
     observer = undefined;
     clearTimeout(scanTimer);
     clearTimeout(observationTimer);
+    clearTimeout(retryTimer);
     scanTimer = undefined;
   }
 
