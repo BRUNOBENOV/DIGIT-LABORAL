@@ -189,3 +189,33 @@ def test_generic_reports_support_200_and_clamp_old_search_pages(directory):
     response = client.get("/api/reports/listado-empleado", params={"company_id": company_id, "q": marker+" Employee 2002", "page": 80, "page_size": 200})
     assert response.status_code == 200
     assert response.json()["page"] == 1 and response.json()["total"] == 1
+
+
+def test_directories_and_dashboard_do_not_load_logo_blobs_or_employee_collections(directory):
+    from sqlalchemy import event
+    from app.database import engine
+
+    client, marker, company_id, _ = directory
+    statements = []
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        page = client.get("/app/companies", params={"q": marker, "page_size": 25})
+        assert page.status_code == 200
+        assert _soup(page).select_one('[data-company-logo="yes"] img.company-logo-card')
+        assert not any("company_branding.logo_bytes as " in stmt or
+                       re.search(r"select[^;]*company_branding\.logo_bytes\s*,", stmt)
+                       for stmt in statements)
+        statements.clear()
+        home = client.get("/app")
+        assert home.status_code == 200
+        # All logo references should be scalar presence checks, not binary projections.
+        assert not any("company_branding.logo_bytes as " in stmt or
+                       re.search(r"select[^;]*company_branding\.logo_bytes\s*,", stmt)
+                       for stmt in statements)
+        # Dashboard must count employees in SQL rather than load a relationship.
+        assert not any("select employees.id," in stmt for stmt in statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)

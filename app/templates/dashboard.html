@@ -131,7 +131,7 @@
       <header><div><span class="eyebrow">{{ 'MI EMPRESA' if is_company else 'EMPRESAS' }}</span><h2>{{ 'Expediente vinculado' if is_company else 'Acceso a expedientes' }}</h2></div><a href="/app/companies">Ver todas</a></header>
       <div class="home-recent-list">
         {% for company in companies[:5] %}
-          <a href="/app/companies/{{ company.id }}"><span class="home-company-mark">{{ company.legal_name[:2]|upper }}</span><span class="home-recent-copy"><b>{{ company.legal_name }}</b><small>{{ company.city or 'Sin ciudad registrada' }} · {{ company.employees|length }} funcionario(s)</small></span><span class="status-pill {{ company.status|lower }}">{{ company.status }}</span></a>
+          <a href="/app/companies/{{ company.id }}"><span class="home-company-mark">{{ company.legal_name[:2]|upper }}</span><span class="home-recent-copy"><b>{{ company.legal_name }}</b><small>{{ company.city or 'Sin ciudad registrada' }} · {{ recent_company_employee_counts.get(company.id, 0) }} funcionario(s)</small></span><span class="status-pill {{ company.status|lower }}">{{ company.status }}</span></a>
         {% else %}
           <div class="home-attention-empty"><b>No hay empresas registradas</b>{% if user.role in ['administrador', 'contador'] %}<a href="/app/companies?open=companyModal">Registrar la primera empresa</a>{% elif is_lawyer %}<small>Solicitá al administrador acceso a un expediente.</small>{% endif %}</div>
         {% endfor %}
