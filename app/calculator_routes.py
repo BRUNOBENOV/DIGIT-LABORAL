@@ -128,14 +128,17 @@ def add_salary_period_warnings(result, db, scoped, data):
         period_start.year, period_start.month,
         monthrange(period_start.year, period_start.month)[1],
     )
+    history = scoped.get("salary_history")
+    if history is None:
+        history = employee_salary_history(db, scoped["employee"].id)
     _, period_warnings = salary_for_period(
         db, scoped["employee"], period_start, period_end,
-        history=scoped["salary_history"],
+        history=history,
     )
     # Imported legajos can carry a current salary without dated SalaryHistory
     # entries. Allow a documented verification for *this calculation/period*
     # without manufacturing historical events or mutating the worker's salary.
-    no_history = not scoped["salary_history"]
+    no_history = not history
     evidence = clean(data.get("salary_base_verification_note"), 300)
     acknowledged = (
         no_history and str(data.get("salary_base_verified") or "") == "on"
