@@ -827,6 +827,15 @@ def make_xlsx(spec: ReportSpec, rows: list[dict[str, Any]], metadata: dict | Non
         sheet.column_dimensions[get_column_letter(idx)].width = max(12, min(38, width + 2))
     sheet.freeze_panes = "A3"
     sheet.auto_filter.ref = f"A2:{get_column_letter(max(1, len(report_columns(spec))))}{sheet.max_row}"
+    # Match the PDF orientation and repeat headers when the workbook is printed.
+    sheet.print_title_rows = "1:2"
+    sheet.sheet_view.showGridLines = False
+    sheet.page_setup.orientation = "landscape" if len(report_columns(spec)) > 7 else "portrait"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A3 if len(report_columns(spec)) > 12 else sheet.PAPERSIZE_A4
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_options.horizontalCentered = True
     # The data sheet retains its original headers and rows for compatibility.
     summary = workbook.create_sheet("Resumen")
     summary.append(["DIGIT LABORAL · " + spec.label])
@@ -877,6 +886,8 @@ def make_pdf(spec: ReportSpec, rows: list[dict[str, Any]], company_name: str = "
     if metadata:
         elements.append(Paragraph(xml_escape(" · ".join(f"{k}: {v}" for k,v in metadata.items())),small_style))
     elements.append(Paragraph(f"Registros exportados: {len(rows)}",small_style))
+    if not rows:
+        elements.append(Paragraph("Sin registros para los filtros aplicados.", small_style))
     totals = stored_row_totals(spec,rows)
     if totals:
         elements.append(Paragraph(xml_escape("Totales de filas exportadas: " + " · ".join(
