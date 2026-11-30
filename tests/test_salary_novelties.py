@@ -27,6 +27,9 @@ def add_novelty(db, company, employee, subtype, start, end, treatment="review",
 
 def test_approved_unpaid_absence_is_proposed_without_inventing_ordinary_hours(web_case):
     client, db, _, company, employee, _ = web_case
+    # The shared fixture defaults admission to today's date; these are full-month cases.
+    employee.admission_date = date(2024, 1, 1)
+    db.commit()
     add_novelty(db, company, employee, "Suspensión", date(2026, 9, 14),
                 date(2026, 9, 15), "unpaid")
     proposal = salary_novelties(db, company.id, employee.id, "2026-09")
@@ -76,6 +79,9 @@ def test_registered_suspension_or_partial_permission_never_deducts_salary(web_ca
 
 def test_stale_novelty_snapshot_rejected_and_valid_monthly_salary_saved(web_case):
     client, db, _, company, employee, _ = web_case
+    # The shared fixture defaults admission to today's date; these are full-month cases.
+    employee.admission_date = date(2024, 1, 1)
+    db.commit()
     op = add_novelty(db, company, employee, "Suspensión",
                      date(2026, 9, 14), date(2026, 9, 15), "unpaid")
     summary = salary_novelties(db, company.id, employee.id, "2026-09")
@@ -165,4 +171,14 @@ def test_attendance_with_conflicting_absence_cannot_be_applied(web_case):
     db.commit()
     p = salary_novelties(db, company.id, employee.id, "2026-09")
     assert not p["can_apply_attendance"] and not p["can_apply_paid_days"]
+    assert p["requires_review"]
+
+
+def test_partial_employment_does_not_propose_full_month_salary(web_case):
+    _, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2026, 9, 10)
+    db.commit()
+    add_novelty(db, company, employee, "Suspensión", date(2026, 9, 14), date(2026, 9, 15), "unpaid")
+    p = salary_novelties(db, company.id, employee.id, "2026-09")
+    assert p["unpaid_days"] == 2 and not p["can_apply_paid_days"]
     assert p["requires_review"]
