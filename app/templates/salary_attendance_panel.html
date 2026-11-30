@@ -20,7 +20,12 @@
     </details>
   </div>
   <details class="dl-salary-novelties" data-salary-novelties aria-labelledby="salary-novelties-heading" {% if values.get('novelties_applied') == 'on' or values.get('novelties_attendance_confirmed') == 'on' or values.get('advances_confirmed') == 'on' or error_field in ['novelties_fingerprint','advances','days_paid','days_worked','hours_worked'] %}open{% endif %}>
-    <summary><span id="salary-novelties-heading">Novedades y anticipos del mes</span><small data-novelties-status role="status" aria-live="polite">{% if company_id and employee_id %}Consultando movimientos…{% else %}Seleccioná un funcionario para consultar.{% endif %}</small></summary>
+    <summary class="dl-novelties-heading">
+      <span class="dl-novelties-heading-copy">
+        <strong id="salary-novelties-heading" style="display:block">Novedades y anticipos del mes</strong>
+        <small data-novelties-status role="status" aria-live="polite" style="display:block;margin-top:4px">{% if company_id and employee_id %}Consultando movimientos…{% else %}Seleccioná un funcionario para consultar.{% endif %}</small>
+      </span>
+    </summary>
     <div class="dl-novelties-body">
     <input type="hidden" name="novelties_applied" value="{{ values.get('novelties_applied','') }}">
     <input type="hidden" name="novelties_attendance_confirmed" value="{{ values.get('novelties_attendance_confirmed','') }}">
