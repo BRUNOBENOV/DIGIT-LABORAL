@@ -8647,6 +8647,10 @@ def update_payroll_line(
     ips_basis_note: Annotated[str, Form()] = "",
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
+    hours_worked: Annotated[str, Form()] = "",
+    payment_method: Annotated[str, Form()] = "",
+    period_start: Annotated[str, Form()] = "",
+    period_end: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
@@ -8670,6 +8674,8 @@ def update_payroll_line(
     if any(not isinstance(value, int) or value < 0 or value > 2147483647 for value in earning_values.values()):
         raise HTTPException(422, "Los haberes y descuentos deben ser enteros no negativos dentro del límite admitido.")
     days_value = None
+    month_start = date.fromisoformat(payroll.period + "-01")
+    month_end = date(month_start.year, month_start.month, calendar.monthrange(month_start.year, month_start.month)[1])
     if str(days_worked).strip():
         try:
             days_value = int(str(days_worked).strip())
@@ -8680,6 +8686,24 @@ def update_payroll_line(
         if not 0 <= days_value <= calendar_days:
             raise HTTPException(422, f"Las jornadas trabajadas deben estar entre 0 y {calendar_days} para el mes liquidado.")
 
+    hours_value = None
+    if str(hours_worked).strip():
+        try:
+            hours_value = Decimal(str(hours_worked).strip())
+            if not hours_value.is_finite() or not Decimal("0") <= hours_value <= Decimal("744") or hours_value != hours_value.quantize(Decimal("0.01")):
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            raise HTTPException(422, "Indicá horas ordinarias válidas, con hasta dos decimales.") from None
+    start_value = end_value = None
+    if period_start or period_end:
+        try:
+            start_value, end_value = date.fromisoformat(period_start), date.fromisoformat(period_end)
+        except ValueError:
+            raise HTTPException(422, "Completá ambas fechas del período trabajado.") from None
+        if not (month_start <= start_value <= end_value <= month_end):
+            raise HTTPException(422, "Las fechas deben pertenecer al mes de la nómina.")
+        if start_value < line.employee.admission_date or (line.employee.termination_date and end_value > line.employee.termination_date):
+            raise HTTPException(422, "Las fechas indicadas están fuera del vínculo laboral registrado.")
     gross = base_salary + overtime + commissions + bonuses + other_income
     if gross > 2_147_483_647:
         raise HTTPException(
@@ -8749,19 +8773,37 @@ def update_payroll_line(
     line.net = net
 
     detail = db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id == line.id))
-    if detail is None:
-        detail = PayrollComplianceDetail(payroll_line_id=line.id)
+    if detail is None and (days_value is not None or hours_value is not None or payment_method.strip() or start_value):
+        if days_value is None:
+            raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
+        detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=days_value, hours_worked=0, payment_method="")
         db.add(detail)
-    if days_value is not None:
-        detail.days_worked = days_value
+    if detail is not None:
+        effective_days = days_value if days_value is not None else detail.days_worked
+        effective_hours = hours_value if hours_value is not None else Decimal(str(detail.hours_worked or 0))
+        effective_start = start_value or detail.period_start or month_start
+        effective_end = end_value or detail.period_end or month_end
+        if not 0 <= effective_days <= (effective_end - effective_start).days + 1:
+            raise HTTPException(422, "Las jornadas exceden las fechas efectivas declaradas.")
+        if effective_hours > Decimal(effective_days) * 24:
+            raise HTTPException(422, "Las horas ordinarias no son compatibles con las jornadas declaradas.")
+        if days_value is not None:
+            detail.days_worked = days_value
+        if hours_value is not None:
+            detail.hours_worked = hours_value
+        if payment_method.strip():
+            detail.payment_method = payment_method.strip()[:60]
+        if start_value:
+            detail.period_start, detail.period_end = start_value, end_value
     employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
     if not employer_rate.is_finite() or employer_rate < 0 or employer_rate > 100:
         raise HTTPException(422, "El parámetro de aporte patronal IPS es inválido.")
     # Both sides of the IPS contribution must use the persisted imponible
     # base. Gross earnings can include concepts outside that base.
-    detail.employer_ips = round_gs(
-        Decimal(ips_base_value) * employer_rate / Decimal("100")
-    ) if employee_is_ips else 0
+    if detail is not None:
+        detail.employer_ips = round_gs(
+            Decimal(ips_base_value) * employer_rate / Decimal("100")
+        ) if employee_is_ips else 0
 
     recalculate_payroll(db, payroll)
     write_audit(db, user, "editar", "linea_liquidacion", str(line.id), line.employee.full_name)
