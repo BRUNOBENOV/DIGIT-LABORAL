@@ -293,7 +293,8 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
     const track = Object.entries(entries).find(([, entry]) => entry.batchId === message.batchId && sameSource(entry, sender));
     const waiting = existing?.batchId === message.batchId && sameSource(existing, sender);
     if (message.type === "status") {
-      return {active: Boolean(track || waiting), progress: track?.[1].progress || null, review: waiting ? existing.review : null};
+      return {active: Boolean(track || waiting), progress: track?.[1].progress || null,
+        review: waiting ? existing.review : track && !track[1].targetDocument ? "portal" : null};
     }
     if (!track && !waiting) throw new Error("Abrí REOP para revisar el lote.");
     const tabId = track ? Number(track[0]) : existing.targetTab ?? (await chrome.storage.session.get(PORTAL_TAB))[PORTAL_TAB];
@@ -361,6 +362,14 @@ function openPortal(tab) {
     if (pending) {
       const {targetDocument, ...unbound} = pending;
       await chrome.storage.session.set({[STATE]: {...unbound, targetTab: tab.id}});
+    } else {
+      // An explicit toolbar click reauthorizes tracking after REOP reloads.
+      const entries = await readTracking();
+      const entry = entries[tab.id];
+      if (entry && !entry.targetDocument) {
+        entry.rebindAllowed = true;
+        await chrome.storage.session.set({[TRACKING]: entries});
+      }
     }
   }).then(() => injectPortal(tab.id)).catch(() => chrome.action.setBadgeText({tabId: tab.id, text: "!"}).catch(() => {}));
 }
@@ -385,8 +394,14 @@ chrome.runtime.onMessage.addListener(reply(async (message, sender) => {
   }
   const pending = await readPending();
   if (message.type === "info" && pending?.targetTab !== sender.tab.id) {
-    const entry = (await readTracking())[sender.tab.id];
-    if (entry && entry.targetDocument === sender.documentId) {
+    const entries = await readTracking();
+    const entry = entries[sender.tab.id];
+    if (entry && (entry.targetDocument === sender.documentId || (!entry.targetDocument && entry.rebindAllowed))) {
+      if (!entry.targetDocument) {
+        entry.targetDocument = sender.documentId;
+        delete entry.rebindAllowed;
+        await chrome.storage.session.set({[TRACKING]: entries});
+      }
       const {batchId, period, patronal, rows, filename, progress, expiresAt} = entry;
       return {batchId, period, patronal, rows, filename, progress, expiresAt, tracking: true};
     }
@@ -450,10 +465,14 @@ function clearForTab(tabId, removed = false) {
     }
     const entries = await readTracking();
     const remaining = Object.entries(entries).filter(([target, entry]) =>
-      Number(target) !== tabId && (entry.sourceTab !== tabId || Boolean(entry.resumeKey)));
-    if (remaining.length !== Object.keys(entries).length) {
-      await chrome.storage.session.set({[TRACKING]: Object.fromEntries(remaining)});
+      !(Number(target) === tabId && removed) && (entry.sourceTab !== tabId || Boolean(entry.resumeKey)));
+    for (const [target, entry] of remaining) {
+      if (Number(target) === tabId) {
+        delete entry.targetDocument;
+        delete entry.rebindAllowed;
+      }
     }
+    await chrome.storage.session.set({[TRACKING]: Object.fromEntries(remaining)});
     if (removed && (await chrome.storage.session.get(PORTAL_TAB))[PORTAL_TAB] === tabId) {
       await chrome.storage.session.remove(PORTAL_TAB);
     }

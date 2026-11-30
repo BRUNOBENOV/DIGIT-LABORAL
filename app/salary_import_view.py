@@ -70,11 +70,16 @@ def checked_progress(value: dict, rows: int) -> dict:
     valid, errors, imported = counts
     if valid + errors > rows or imported > valid:
         raise ValueError("Conteos de REOP inconsistentes.")
-    if (phase == "prevalidated" and (valid != rows or errors)) or (phase == "imported" and imported != rows):
+    if ((phase == "corrections" and errors == 0)
+            or (phase == "prevalidated" and (valid != rows or errors or imported))
+            or (phase == "imported" and (valid != rows or errors or imported != rows))):
         raise ValueError("El lote todavía está incompleto.")
     result = dict(phase=phase, rows=rows, valid=valid, errors=errors, imported=imported)
     if phase == "processing" and value.get("step") in {"validation-queued", "validating", "import-queued", "importing"}:
         result["step"] = value["step"]
+        if ((result["step"] == "validation-queued" and valid + errors != 0)
+                or (result["step"] == "import-queued" and imported != 0)):
+            raise ValueError("El estado de la cola no coincide con las filas del lote.")
         ahead = value.get("jobsAhead")
         if result["step"].endswith("-queued") and type(ahead) is int and 0 <= ahead <= 100000:
             result["jobsAhead"] = ahead

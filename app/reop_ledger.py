@@ -9,14 +9,17 @@ from datetime import UTC, datetime, timedelta
 
 MONTH = re.compile(r"20\d{2}-(?:0[1-9]|1[0-2])")
 PATRONAL = re.compile(r"[0-9]{1,20}")
-LABELS = {"multiple": "Revisar duplicados", "different": "Importe diferente", "awaiting": "Importada, falta verificar en el listado", "missing": "Falta cargar",
+LABELS = {"multiple": "Revisar duplicados", "different": "Importe diferente", "awaiting": "Enviada o en importación · verificar listado", "missing": "Falta cargar",
           "extra": "Solo en REOP", "unchecked": "Sin verificar", "same": "Ya coincide"}
 STAGES = {"prepare": "Falta preparar", "ready": "Lista para importar",
           "imported": "Importada, falta verificar", "confirmed": "Confirmada en REOP"}
 
 
 def doc_key(value):
-    return re.sub(r"[.\s]", "", str(value or "")).upper()
+    raw = re.sub(r"[.\s]", "", str(value or "")).upper()
+    # Numeric Paraguayan CI may have thousands separators or hyphens.
+    # Preserve the punctuation of alphanumeric foreign identifiers.
+    return raw.replace("-", "") if re.fullmatch(r"[0-9]+(?:-[0-9]+)*", raw) else raw
 
 
 def gross_income(row):
@@ -62,7 +65,7 @@ def compare_ledger(rows, snapshots, *, include_extras=True, submitted=()):
         local[str(row[0] or ""), doc_key(row[1])].append(gross_income(row))
     for patronal, snapshot in snapshots.items():
         for item in snapshot["records"]:
-            remote[patronal, item["document"]].append(item)
+            remote[patronal, doc_key(item["document"])].append(item)
     output, counts = [], Counter()
     keys = local.keys() | remote.keys() if include_extras else local.keys()
     for patronal, document in keys:

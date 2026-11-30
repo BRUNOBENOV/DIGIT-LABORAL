@@ -185,7 +185,14 @@ test('el resultado observado queda vinculado al lote y a los documentos de orige
   await bridge.internal({...report, phase: 'attached'});
   assert.equal((await bridge.external(poll)).progress.phase, 'imported');
   bridge.navigate(portal.tab.id);
-  assert.equal((await bridge.external(poll)).active, false);
+  assert.equal((await bridge.external(poll)).active, true);
+  assert.equal((await bridge.external(poll)).review, "portal");
+  const refreshed = {...portal, documentId: 'portal-reloaded'};
+  assert.equal((await bridge.internal({...report, phase: 'attached'}, refreshed)).ok, false);
+  await bridge.click(refreshed);
+  const resumed = await bridge.internal({type: 'info'}, refreshed);
+  assert.equal(resumed.tracking, true);
+  assert.equal(resumed.progress.phase, 'imported');
 });
 
 test('la copia temporal se descarta por vencimiento o al salir de la vista previa', async () => {
