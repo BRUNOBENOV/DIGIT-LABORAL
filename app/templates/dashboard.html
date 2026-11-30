@@ -6,8 +6,8 @@
 <div class="home-dashboard">
   <section class="home-welcome">
     <div class="home-welcome-copy"><span class="eyebrow">PANEL DE TRABAJO</span>
-      <h1>{% if is_company %}Tu empresa, sin vueltas{% elif is_lawyer %}Tu trabajo jurídico-laboral, ordenado{% else %}Todo tu trabajo, organizado por área{% endif %}</h1>
-      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Accedé a mantenimientos, cálculos, informes, certificados y utilitarios sin buscar opciones entre menús dispersos.{% endif %}</p>
+      <h1>{% if is_company %}Tu empresa, sin vueltas{% elif is_lawyer %}Tu trabajo jurídico-laboral, ordenado{% else %}Centro de operaciones laborales{% endif %}</h1>
+      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Controlá el trabajo mensual, detectá pendientes y accedé a las operaciones de cada empresa.{% endif %}</p>
     </div>
     <div class="home-welcome-actions"><a class="btn outline" href="/app/guia">Guía de uso</a>
       {% if is_company %}<a class="btn primary" href="/app/requests">+ Nueva solicitud</a>{% elif is_lawyer %}<a class="btn primary" href="/app/requests?assigned_filter=mine">Mis trámites asignados</a>{% elif user.role in ['administrador', 'contador'] %}<a class="btn primary" href="/app/companies?open=companyModal">+ Nueva empresa</a>{% else %}<a class="btn primary" href="/app/employees?open=employeeModal">+ Nuevo funcionario</a>{% endif %}
@@ -37,6 +37,7 @@
     {% endif %}
   </section>
 
+  {% if monthly_work is not none %}{% include 'monthly_dashboard.html' %}{% endif %}
   <section class="home-areas" aria-label="Áreas de trabajo">
     <div class="home-section-heading"><div><span class="eyebrow">NAVEGACIÓN PRINCIPAL</span><h2>Áreas de trabajo</h2></div><p>Elegí un área para ver sus funciones y subsecciones.</p></div>
     <div class="home-module-grid">

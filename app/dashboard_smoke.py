@@ -10,6 +10,7 @@ logger = logging.getLogger("digit.dashboard_smoke")
 TEMPLATES = (
     "base.html",
     "dashboard.html",
+    "monthly_dashboard.html",
     "companies.html",
     "company_detail.html",
     "employees.html",

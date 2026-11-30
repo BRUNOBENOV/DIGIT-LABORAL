@@ -1831,7 +1831,8 @@ def logout(request: Request):
 
 
 @app.get("/app", response_class=HTMLResponse)
-def dashboard(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+def dashboard(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db),
+              work_period: str = "", work_filter: str = "pending", work_page: int = 1):
     if user.role == "superadmin":
         return RedirectResponse("/admin", status_code=303)
     company_ids = company_ids_for_user(db, user)
@@ -1940,6 +1941,25 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         automation_alerts.insert(0, {"level": "danger", "title": "Cumplimiento vencido", "detail": f"{compliance_overdue_count} comunicaciones REI/REOP superaron su fecha prevista.", "href": "/app/compliance"})
     elif compliance_pending_count:
         automation_alerts.append({"level": "warning", "title": "Presentaciones pendientes", "detail": f"{compliance_pending_count} registros REI/REOP requieren validación o presentación.", "href": "/app/compliance"})
+    monthly_work = None
+    if user.role in {"administrador","contador","auxiliar"}:
+        from .monthly_dashboard import build_monthly_dashboard
+        today=current_paraguay_date()
+        work_period=work_period or today.strftime("%Y-%m")
+        if work_filter not in {"all","pending","critical","complete"}:
+            raise HTTPException(422,"Filtro de trabajo mensual inválido.")
+        try:
+            monthly_work=build_monthly_dashboard(db,company_ids,work_period,today,PENDING_COMPLIANCE_STATUSES)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        filtered=[r for r in monthly_work["rows"] if work_filter=="all" or
+                  (work_filter=="pending" and r["priority"]<2) or
+                  (work_filter=="critical" and r["priority"]==0) or
+                  (work_filter=="complete" and r["priority"]==2 and r["expected"]>0)]
+        pages=max(1,(len(filtered)+19)//20)
+        work_page=max(1,min(work_page,pages))
+        monthly_work.update(visible=filtered[(work_page-1)*20:work_page*20],filtered_count=len(filtered),
+                            page=work_page,pages=pages,filter=work_filter,today=today)
     return render(
         request,
         "dashboard.html",
@@ -1962,6 +1982,7 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         incomplete_company_count=incomplete_company_count,
         recent_calculations=recent_calculations,
         automation_alerts=automation_alerts,
+        monthly_work=monthly_work,
     )
 
 
