@@ -8656,7 +8656,7 @@ def update_payroll_line(
 ):
     payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
     line = db.get(PayrollLine, line_id)
-    if not payroll or not line or line.payroll_id != payroll.id or payroll.company_id not in company_ids_for_user(db, user):
+    if not payroll or not line or line.payroll_id != payroll.id or payroll.company_id not in company_ids_for_user(db, user) or line.employee.company_id != payroll.company_id:
         raise HTTPException(404)
     if payroll.status == "Cerrada":
         raise HTTPException(409, "La liquidación está cerrada.")
