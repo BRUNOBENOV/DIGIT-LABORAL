@@ -9977,6 +9977,9 @@ def employee_history_page(
     company_id: OptionalQueryId = None,
     employee_id: OptionalQueryId = None,
     q: str = "",
+    page: int = 1,
+    calc_page: int = 1,
+    vac_page: int = 1,
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
@@ -9990,15 +9993,29 @@ def employee_history_page(
         query = query.where(Employee.company_id == selected_company)
     term = q.strip()[:120]
     if term:
-        query = query.where(or_(Employee.full_name.ilike(f"%{term}%"), Employee.document_number.ilike(f"%{term}%")))
-    employees = seed_choices(db, query.order_by(Employee.full_name).limit(500), Employee, request=request)
+        query = query.where(or_(Employee.full_name.icontains(term, autoescape=True), Employee.document_number.icontains(term, autoescape=True),
+                               cast(Employee.employee_code, String).contains(term, autoescape=True)))
+    employees = seed_choices(db, query.order_by(Employee.full_name, Employee.id), Employee, request=request)
     selected = db.get(Employee, selected_employee) if selected_employee else None
     if selected and selected.company_id not in company_ids:
         raise HTTPException(404, "Funcionario no encontrado.")
     if selected and selected_company and selected.company_id != selected_company:
         raise HTTPException(400, "El funcionario no pertenece a la empresa seleccionada.")
     history = {}
+    directory, directory_pager = [], None
+    related_records = []
+    today = current_paraguay_date()
+    current_salary = 0
+    if not selected:
+        directory_pager = Pagination("/app/employee-history",
+            db.scalar(select(func.count()).select_from(query.subquery())) or 0,
+            page, 50, {"company_id": selected_company, "q": term})
+        directory = list(db.scalars(query.options(selectinload(Employee.company))
+            .order_by(Employee.full_name, Employee.id).offset(directory_pager.offset).limit(directory_pager.page_size)))
     if selected:
+        from .employee_company_change_routes import related_employers
+        related_records = related_employers(db, user, selected)
+        current_salary = salary_at(db, selected, today)
         history = {
             "events": list(db.scalars(select(EmployeeEvent).where(
                 EmployeeEvent.employee_id == selected.id,
@@ -10006,29 +10023,48 @@ def employee_history_page(
             ).order_by(EmployeeEvent.effective_date.desc(), EmployeeEvent.created_at.desc()).limit(100))),
             "salary_history": list(db.scalars(select(SalaryHistory).where(SalaryHistory.employee_id == selected.id).order_by(SalaryHistory.effective_from.desc()).limit(100))),
             "calculation_feed": calculation_history_page(
-                db, company_ids, employee_id=selected.id, page=1, page_size=40,
+                db, company_ids, company_id=selected.company_id, employee_id=selected.id, page=calc_page, page_size=40,
                 include_center_calculations=True, include_mov_salary=True, include_liq_settlement=True,
             ),
-            "operations": list(db.scalars(select(LaborOperation).where(LaborOperation.employee_id == selected.id).order_by(LaborOperation.effective_date.desc()).limit(100))),
+            "operations": list(db.scalars(select(LaborOperation).where(LaborOperation.employee_id == selected.id, LaborOperation.company_id == selected.company_id).order_by(LaborOperation.effective_date.desc(), LaborOperation.id.desc()).limit(100))),
             "vacation_feed": vacation_history_page(
-                db, company_ids, employee_id=selected.id, page=1, page_size=40,
+                db, company_ids, company_id=selected.company_id, employee_id=selected.id, page=vac_page, page_size=40,
             ),
             "aguinaldos": list(db.scalars(select(Aguinaldo).where(Aguinaldo.employee_id == selected.id).order_by(Aguinaldo.year.desc()).limit(100))),
             "medical_exams": (
                 list(db.scalars(select(MedicalExam).where(MedicalExam.employee_id == selected.id).order_by(MedicalExam.exam_date.desc()).limit(100)))
                 if user.role in {"administrador", "contador"} else []
             ),
-            "payroll_lines": list(db.scalars(select(PayrollLine).where(PayrollLine.employee_id == selected.id).order_by(PayrollLine.id.desc()).limit(100))),
+            "payroll_lines": list(db.scalars(select(PayrollLine).join(Payroll).where(PayrollLine.employee_id == selected.id, Payroll.company_id == selected.company_id).options(selectinload(PayrollLine.payroll)).order_by(Payroll.period.desc(), PayrollLine.id.desc()).limit(100))),
         }
-        history["event_detail_overrides"] = {
-            event.id: (historical_vacation_detail(event) if event.event_type == LEGACY_VACATION_EVENT_TYPE
-                       else notice_history_detail(event))
-            for event in history["events"]
-            if event.event_type in {LEGACY_VACATION_EVENT_TYPE, LEGACY_NOTICE_EVENT_TYPE}
-        }
+        history["event_detail_overrides"] = {}
+        # Reuse the current legajo's records; never merge other employers by CI.
+        history["documents"] = db.execute(select(Document.id, Document.title, Document.category,
+            Document.original_name, Document.created_at).where(Document.company_id == selected.company_id,
+            Document.employee_id == selected.id).order_by(Document.created_at.desc(), Document.id.desc()).limit(30)).all()
+        history["certificates"] = db.execute(select(GeneratedCertificate.id, GeneratedCertificate.title,
+            GeneratedCertificate.issue_date, GeneratedCertificate.status).where(GeneratedCertificate.company_id == selected.company_id,
+            GeneratedCertificate.employee_id == selected.id).order_by(GeneratedCertificate.issue_date.desc(), GeneratedCertificate.id.desc()).limit(30)).all()
+        history["exits"] = db.execute(select(EmployeeExit.id, EmployeeExit.effective_date, EmployeeExit.reason,
+            EmployeeExit.status).where(EmployeeExit.company_id == selected.company_id,
+            EmployeeExit.employee_id == selected.id).order_by(EmployeeExit.effective_date.desc(), EmployeeExit.id.desc()).limit(30)).all()
+        # Changes are displayed as a relative amount, not a reconstruction of DOS wages.
+        chart = sorted(history["salary_history"], key=lambda row: (row.effective_from, row.id))[-12:]
+        max_salary = max([int(row.new_salary or 0) for row in chart] + [1])
+        history["salary_chart"] = [{"date": row.effective_from, "amount": row.new_salary,
+            "width": round(max(0, row.new_salary or 0) * 100 / max_salary, 1),
+            "future": row.effective_from > today} for row in chart]
+        history["advance_rows"] = db.execute(select(LaborOperation.id, LaborOperation.effective_date,
+            LaborOperation.amount, LaborOperation.status, LaborOperation.title).where(
+            LaborOperation.company_id == selected.company_id, LaborOperation.employee_id == selected.id,
+            LaborOperation.operation_type == "advance").order_by(LaborOperation.effective_date.desc(), LaborOperation.id.desc()).limit(30)).all()
+        history["timeline"] = history["events"][:20]
+        history["calc_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "vac_page": history["vacation_feed"]["page"]})
+        history["vac_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "calc_page": history["calculation_feed"]["page"]})
     return render(request, "employee_history.html", db, user, companies=companies, employees=employees,
                   selected_company=selected_company, selected_employee=selected.id if selected else None,
-                  current_salary=salary_at(db, selected, current_paraguay_date()) if selected else 0,
+                  current_salary=current_salary, today=today, related_records=related_records,
+                  directory=directory, directory_pager=directory_pager,
                   selected=selected, history=history, search_term=term, format_gs=format_gs)
 
 
