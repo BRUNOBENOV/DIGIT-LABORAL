@@ -252,6 +252,11 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
             if hours_invalid:
                 err.append("cantidad de horas trabajadas inválida")
                 hours = Decimal(0)
+            if effective_source == "payroll" and isinstance(days, int) and dstart <= dend:
+                if days > (dend - dstart).days + 1:
+                    err.append("las jornadas superan los días calendario del período informado")
+                if not hours_invalid and days >= 0 and hours > Decimal(days) * 24:
+                    err.append("las horas ordinarias superan las jornadas efectivamente registradas")
         if authority == "REI":
             if not employee.ips_contributor:
                 err.append("funcionario no identificado como aportante IPS")
