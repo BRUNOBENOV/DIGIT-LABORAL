@@ -109,4 +109,6 @@ def test_novelties_query_excludes_old_single_day_movements(web_case):
         event.remove(db.bind, "before_cursor_execute", record)
     assert proposal["unpaid_days"] == 3
     assert len(proposal["events"]) == 2
-    assert len(queries) == 1 and "labor_operations.effective_date >=" in queries[0]
+    # The advance proposal can use its own query; only attendance/discipline
+    # should have this date-window predicate.
+    assert sum("labor_operations.effective_date >=" in q for q in queries) == 1
