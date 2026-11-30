@@ -800,40 +800,68 @@ def build_document_body(
     return title, body
 
 
-def export_data_from_certificate(certificate: Any) -> ExportData:
-    company = certificate.company
+def certificate_issuer_snapshot(company: Any, document_type: str) -> dict[str, Any]:
+    """Persist issuer text at creation; legacy documents retain existing fallback."""
     branding = getattr(company, "branding", None)
-    metadata = decode_metadata(certificate.observations)
     company_legal_representative = (getattr(company, "legal_representative", "") or "").strip()
     signatory_name = (
         company_legal_representative
         or ((getattr(branding, "signature_name", "") or "").strip() if branding else "")
         or (getattr(company, "responsible_name", "") or "").strip()
     )
-    work_certificate = certificate.document_type in {"certificado_trabajo_a", "certificado_trabajo_b", "constancia"}
+    work_certificate = document_type in {"certificado_trabajo_a", "certificado_trabajo_b", "constancia"}
     configured_signature_title = (getattr(branding, "signature_title", "") or "").strip() if branding else ""
     if company_legal_representative:
         signatory_title = "Representante legal"
-    elif work_certificate or certificate.document_type == "notificacion_preaviso":
+    elif work_certificate or document_type == "notificacion_preaviso":
         signatory_title = (
             configured_signature_title
             if configured_signature_title and configured_signature_title.casefold() not in {"representante legal", "representante legal."}
             else "Responsable autorizado"
         )
     else:
-        signatory_title = configured_signature_title or ("Responsable" if certificate.document_type == "constancia" else "Representante legal")
+        signatory_title = configured_signature_title or ("Responsable" if document_type == "constancia" else "Representante legal")
+    return {
+        "company_ruc": getattr(company, "ruc", "") or "",
+        "company_address": getattr(company, "address", "") or "",
+        "company_phone": getattr(company, "phone", "") or "",
+        "company_email": getattr(company, "email", "") or "",
+        "legal_representative": signatory_name,
+        "signature_title": signatory_title,
+        "show_ruc": bool(getattr(branding, "show_ruc", True)),
+        "show_contact": bool(getattr(branding, "show_contact", True)),
+    }
+
+
+def certificate_issuer_data(certificate: Any) -> dict[str, Any]:
+    current = certificate_issuer_snapshot(certificate.company, certificate.document_type)
+    saved = decode_metadata(certificate.observations).get("issuer_snapshot")
+    if isinstance(saved, dict):
+        # Empty saved strings are meaningful: do not substitute today's representative.
+        for key in current:
+            value = saved.get(key)
+            if isinstance(value, bool if key.startswith("show_") else str):
+                current[key] = value
+    return current
+
+
+def export_data_from_certificate(certificate: Any) -> ExportData:
+    company = certificate.company
+    branding = getattr(company, "branding", None)
+    metadata = decode_metadata(certificate.observations)
+    issuer = certificate_issuer_data(certificate)
     return ExportData(
         document_type=certificate.document_type,
         title=certificate.title,
         city=certificate.city,
         issue_date=certificate.issue_date,
         company_name=certificate.company_name_snapshot,
-        company_ruc=getattr(company, "ruc", "") or "",
-        company_address=getattr(company, "address", "") or "",
-        company_phone=getattr(company, "phone", "") or "",
-        company_email=getattr(company, "email", "") or "",
-        legal_representative=signatory_name,
-        signature_title=signatory_title,
+        company_ruc=issuer["company_ruc"],
+        company_address=issuer["company_address"],
+        company_phone=issuer["company_phone"],
+        company_email=issuer["company_email"],
+        legal_representative=issuer["legal_representative"],
+        signature_title=issuer["signature_title"],
         logo_bytes=prepare_company_logo(
             getattr(branding, "logo_bytes", None) if branding else None,
             fit=getattr(branding, "logo_fit", "contain") if branding else "contain",
