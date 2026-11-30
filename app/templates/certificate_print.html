@@ -96,9 +96,13 @@ body{margin:0;background:#edf1f6;color:#202a39;font-family:"Aptos","Segoe UI","H
   .logo{width:100%;height:auto;max-height:64px;aspect-ratio:2}
   .company b{font-size:12px}.company small{font-size:9px}
 }
+.document-print-status{max-width:210mm;margin:12px auto 0;padding:8px 12px;border:1px solid #d9e2ef;background:#f8fafc;border-radius:8px;color:#41536c;font-size:12px;line-height:1.5}
+@media print{.document-print-status{display:none!important}}
+@media screen and (max-width:650px){.document-print-status{margin:8px}}
 </style></head><body>
-<div class="print-toolbar"><a href="/app/certificates">← Volver</a><button type="button" onclick="window.print()">Imprimir</button><a class="word" href="/app/certificates/{{ certificate.id }}/download.docx">Descargar Word</a><a class="pdf" href="/app/certificates/{{ certificate.id }}/download.pdf">Descargar PDF</a></div>
-<main class="paper {{ 'notice-letter' if notice_letter }}"><header class="letterhead">{% if certificate.company.branding and certificate.company.branding.logo_bytes %}<img class="logo" src="/app/companies/{{ certificate.company_id }}/logo/print?variant=letterhead" alt="Logo">{% else %}<span class="mark">{{ certificate.company.branding.document_prefix if certificate.company.branding else 'DL' }}</span>{% endif %}<span class="company"><b>{{ certificate.company_name_snapshot }}</b><small>{% if not certificate.company.branding or certificate.company.branding.show_ruc %}{% if certificate.company.ruc %}RUC {{ certificate.company.ruc }}{% endif %}{% endif %}{% if not certificate.company.branding or certificate.company.branding.show_contact %}{% if certificate.company.address %} · {{ certificate.company.address }}{% endif %}{% if certificate.company.phone %} · Tel. {{ certificate.company.phone }}{% endif %}{% endif %}</small></span></header>
+<div class="print-toolbar"><a href="/app/certificates?company_id={{ certificate.company_id }}{% if certificate.employee_id %}&amp;employee_id={{ certificate.employee_id }}{% endif %}">← Volver</a><button type="button" onclick="window.print()">Imprimir</button><a class="word" href="/app/certificates/{{ certificate.id }}/download.docx">Descargar Word</a><a class="pdf" href="/app/certificates/{{ certificate.id }}/download.pdf">Descargar PDF</a></div>
+<div class="document-print-status" role="status"><b>{{ certificate.status }}</b> · Documento #{{ certificate.id }} · {{ 'Datos del emisor conservados al guardar' if metadata.issuer_snapshot else 'Documento anterior: datos del emisor según la ficha actual' }}</div>
+<main class="paper {{ 'notice-letter' if notice_letter }}"><header class="letterhead">{% if certificate.company.branding and certificate.company.branding.logo_bytes %}<img class="logo" src="/app/companies/{{ certificate.company_id }}/logo/print?variant=letterhead" alt="Logo">{% else %}<span class="mark">{{ certificate.company.branding.document_prefix if certificate.company.branding else 'DL' }}</span>{% endif %}<span class="company"><b>{{ certificate.company_name_snapshot }}</b><small>{% if issuer.show_ruc %}{% if issuer.company_ruc %}RUC {{ issuer.company_ruc }}{% endif %}{% endif %}{% if issuer.show_contact %}{% if issuer.company_address %} · {{ issuer.company_address }}{% endif %}{% if issuer.company_phone %} · Tel. {{ issuer.company_phone }}{% endif %}{% endif %}</small></span></header>
 {% if notice_letter and metadata.document_number %}<p class="number">N.º {{ metadata.document_number }}</p>{% endif %}
 {% if certificate.document_type != 'constancia' or 'Se expide la presente constancia en ' not in certificate.body %}<p class="date" style="text-align:right;">{{ certificate.city.upper() if certificate.document_type in ['certificado_trabajo_a','certificado_trabajo_b','constancia','notificacion_preaviso'] else certificate.city }}, {{ certificate.issue_date|fecha_larga }}</p>{% endif %}
 {% if not notice_letter %}<p class="document-kicker">DOCUMENTO LABORAL</p><h1>{{ certificate.title }}</h1>{% if metadata.document_number %}<p class="number">Documento N.º {{ metadata.document_number }}</p>{% endif %}{% endif %}
@@ -127,7 +131,7 @@ body{margin:0;background:#edf1f6;color:#202a39;font-family:"Aptos","Segoe UI","H
 {% if signature_mode == 'both' %}
 <div class="signature-pair">
   <div class="sigline"><b>{{ 'Firma del trabajador/a' if certificate.document_type == 'contrato_trabajo' else 'Firma / recepción del trabajador/a' }}</b><small>{{ certificate.employee_name_snapshot }}</small><small>C.I. N.º {{ certificate.employee_document_snapshot }}</small></div>
-  <div class="sigline"><b>Firma del empleador/a</b><small>{{ certificate.company.legal_representative or (certificate.company.branding.signature_name if certificate.company.branding else '') or certificate.company.responsible_name or 'Firma autorizada' }}</small><small>{{ 'Representante legal' if certificate.company.legal_representative else (certificate.company.branding.signature_title if certificate.company.branding and certificate.company.branding.signature_title and certificate.company.branding.signature_title|replace('.', '')|lower != 'representante legal' else 'Responsable autorizado') }}</small><small>{{ certificate.company_name_snapshot }}</small></div>
+  <div class="sigline"><b>Firma del empleador/a</b><small>{{ issuer.legal_representative or 'Firma autorizada' }}</small><small>{{ issuer.signature_title }}</small><small>{{ certificate.company_name_snapshot }}</small></div>
 </div>
 {% if receipt_mode in ['receipt_date','receipt_disclaimer'] %}
 <p class="signature-note">Fecha de recepción: ____/____/________{% if receipt_mode == 'receipt_disclaimer' %}. La firma acredita recepción y no necesariamente conformidad con el contenido{% endif %}.</p>
@@ -137,13 +141,13 @@ body{margin:0;background:#edf1f6;color:#202a39;font-family:"Aptos","Segoe UI","H
 <p class="signature-note">RECIBIDO / AUTORIZACIÓN: ____________________ FECHA: ____/____/________</p>
 {% elif certificate.document_type in ['certificado_trabajo_a','certificado_trabajo_b','constancia'] %}
 <div class="signature work-certificate-signature">
-  {% set work_signatory = certificate.company.legal_representative or (certificate.company.branding.signature_name if certificate.company.branding else '') or certificate.company.responsible_name or 'Firma autorizada' %}
-  {% set work_signatory_title = 'Representante legal' if certificate.company.legal_representative else (certificate.company.branding.signature_title if certificate.company.branding and certificate.company.branding.signature_title and certificate.company.branding.signature_title|replace('.', '')|lower != 'representante legal' else 'Responsable autorizado') %}
+  {% set work_signatory = issuer.legal_representative or 'Firma autorizada' %}
+  {% set work_signatory_title = issuer.signature_title %}
   <b>{{ work_signatory }}</b>
   <small>{{ work_signatory_title }}</small>
   <small>{{ certificate.company_name_snapshot }}</small>
-  {% if certificate.company.address %}<small>{{ certificate.company.address }}</small>{% endif %}
-  {% if certificate.company.phone %}<small>TEL. {{ certificate.company.phone }}</small>{% endif %}
+  {% if issuer.company_address %}<small>{{ issuer.company_address }}</small>{% endif %}
+  {% if issuer.company_phone %}<small>TEL. {{ issuer.company_phone }}</small>{% endif %}
 </div>
 {% endif %}
 <p class="meta">{{ certificate.company.branding.document_footer if certificate.company.branding else 'Generado por Digit Laboral' }} · {{ certificate.created_by }} · {{ certificate.created_at|fecha }} · Estado: {{ certificate.status }}.</p>{% if certificate.status == 'Borrador' %}<p class="draft">BORRADOR · REVISAR ANTES DE FIRMAR</p>{% endif %}</main></body></html>

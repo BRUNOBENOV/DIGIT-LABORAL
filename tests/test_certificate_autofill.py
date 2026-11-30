@@ -390,3 +390,33 @@ def test_custom_signature_text_is_not_removed_by_legacy_cleanup():
     )
     assert contract_body_for_display("contrato_trabajo", custom) == custom
     assert contract_body_for_display("constancia", custom) == custom
+
+
+def test_new_certificate_issuer_snapshot_survives_company_changes_in_all_formats(dossier_case):
+    client, db, _, company, employee, _ = dossier_case
+    company.legal_representative = "Representante Original QA"
+    company.address = "Domicilio Original QA"
+    db.commit()
+    data = contract_data(client, company, employee)
+    data["intent"] = "approve"
+    response = client.post("/app/certificates", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    item_id = int(re.search(r"created=(\d+)", response.headers["location"]).group(1))
+    saved = db.get(GeneratedCertificate, item_id)
+    assert decode_metadata(saved.observations)["issuer_snapshot"]["legal_representative"] == "Representante Original QA"
+    company.legal_representative = "Representante Posterior QA"
+    company.address = "Domicilio Posterior QA"
+    db.commit()
+    html = client.get(f"/app/certificates/{item_id}/print")
+    pdf = client.get(f"/app/certificates/{item_id}/download.pdf")
+    word = client.get(f"/app/certificates/{item_id}/download.docx")
+    assert html.status_code == pdf.status_code == word.status_code == 200
+    doc = Document(io.BytesIO(word.content))
+    word_text = "\n".join([p.text for p in doc.paragraphs] + [
+        cell.text for table in doc.tables for row in table.rows for cell in row.cells])
+    pdf_text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf.content)).pages)
+    for text in (html.text, pdf_text, word_text):
+        assert "Representante Original QA" in text
+        assert "Representante Posterior QA" not in text
+        assert "Domicilio Posterior QA" not in text
+    assert "Datos del emisor conservados al guardar" in html.text
