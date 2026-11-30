@@ -8564,7 +8564,6 @@ def create_payroll(
     if not ips_rate.is_finite() or not Decimal("0") <= ips_rate <= Decimal("100") or ips_rate != ips_rate.quantize(Decimal("0.01")):
         raise HTTPException(422, "El parámetro de aporte IPS obrero es inválido.")
     # Batch history once; preserve the same dated salary selection as the individual engine.
-    from .salary_history import salary_for_loaded_period as payroll_salary_from_loaded_history
     from collections import defaultdict
     histories = defaultdict(list)
     employee_ids = [employee.id for employee in employees]
@@ -8577,7 +8576,7 @@ def create_payroll(
     salary_review_warnings = []
     for employee in employees:
         # Use the existing pure history resolver with the batched records.
-        gross, employee_warnings = payroll_salary_from_loaded_history(employee, period_start, period_end, histories[employee.id])
+        gross, employee_warnings = salary_for_period(db, employee, period_start, period_end, history=histories[employee.id])
         salary_review_warnings.extend(employee_warnings)
         if employee.id in individual and individual[employee.id].status in APPROVED:
             salary_review_warnings.append(f"{employee.full_name}: existe liquidación individual aprobada #{individual[employee.id].id}; comparar antes de cerrar.")
