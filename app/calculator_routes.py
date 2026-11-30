@@ -1019,7 +1019,7 @@ async def api_replace_calculation(
     item, _ = saved_result(db, user, record_id)
     if item.status in {"Aprobado", "Validado", "Anulado", "Rectificado"}:
         raise HTTPException(409, "Este registro aprobado, anulado o sustituido no puede sobrescribirse. Creá una rectificación desde su detalle.")
-    if item.calculation_type == "suite_salary" and json.loads(item.input_json or "{}").get("rectifies_record_id"):
+    if item.calculation_type == "suite_salary" and core.json_dict(item.input_json).get("rectifies_record_id"):
         raise HTTPException(409, "Editá una rectificación salarial desde su procedimiento para conservar el vínculo y el motivo.")
     if db.scalar(select(FinalSettlement.id).where(FinalSettlement.calculation_record_id == item.id)):
         raise HTTPException(409, "Los cálculos vinculados a egresos solo se sustituyen desde el procedimiento de liquidación final.")
@@ -1084,7 +1084,7 @@ async def api_update_calculation_status(
             raise HTTPException(409, "Una liquidación anulada o sustituida no puede modificarse.")
         if "status" in payload:
             requested = payload["status"]
-            if requested not in {"Borrador", "Revisar", "Aprobado"}:
+            if not isinstance(requested, str) or requested not in {"Borrador", "Revisar", "Aprobado"}:
                 raise HTTPException(422, "Estado no válido.")
             if item.status in {"Aprobado", "Validado"} and requested != "Aprobado":
                 raise HTTPException(409, "Creá una rectificación; no se puede devolver un salario aprobado a borrador o revisión por API.")
