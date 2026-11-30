@@ -60,6 +60,8 @@ from .document_export import (
     decode_metadata,
     encode_metadata,
     export_data_from_certificate,
+    certificate_issuer_snapshot,
+    certificate_issuer_data,
     format_date_long_es,
     safe_download_name,
 )
@@ -7210,6 +7212,7 @@ def create_certificate(
             headers={"Cache-Control": "no-store, max-age=0"},
         )
 
+    metadata["issuer_snapshot"] = certificate_issuer_snapshot(company, document_type)
     item = GeneratedCertificate(
         company_id=company.id,
         employee_id=employee.id,
@@ -7261,6 +7264,7 @@ def print_certificate(certificate_id: int, request: Request, user: User = Depend
     return render(
         request, "certificate_print.html", db, user,
         certificate=item, metadata=metadata, detail_table=detail_table,
+        issuer=certificate_issuer_data(item),
         display_body=contract_body_for_display(item.document_type, item.body),
         signature_mode=document_signature_mode(item.document_type),
         receipt_mode=document_receipt_mode(item.document_type),
@@ -8544,17 +8548,32 @@ def create_payroll(
             or_(Employee.status == "Activo", Employee.termination_date <= period_end),
         ).order_by(Employee.full_name)
     ))
-    ips_rate = get_parameter(db, "ips_employee_rate_general", 9) / 100
+    ips_rate = Decimal(str(get_parameter(db, "ips_employee_rate_general", 9)))
+    if not ips_rate.is_finite() or not Decimal("0") <= ips_rate <= Decimal("100") or ips_rate != ips_rate.quantize(Decimal("0.01")):
+        raise HTTPException(422, "El parámetro de aporte IPS obrero es inválido.")
+    # Batch history once; preserve the same dated salary selection as the individual engine.
+    from collections import defaultdict
+    histories = defaultdict(list)
+    employee_ids = [employee.id for employee in employees]
+    if employee_ids:
+        for change in db.scalars(select(SalaryHistory).where(SalaryHistory.employee_id.in_(employee_ids))
+            .order_by(SalaryHistory.effective_from, SalaryHistory.created_at, SalaryHistory.id)):
+            histories[change.employee_id].append(change)
+    from .salary_data import salary_query, select_salary_versions, APPROVED
+    individual = select_salary_versions(db.scalars(salary_query(company_id, period)))
     salary_review_warnings = []
     for employee in employees:
-        gross, employee_warnings = salary_for_period(db, employee, period_start, period_end)
+        # Use the existing pure history resolver with the batched records.
+        gross, employee_warnings = salary_for_period(db, employee, period_start, period_end, history=histories[employee.id])
         salary_review_warnings.extend(employee_warnings)
-        ips = round_gs(Decimal(gross) * Decimal(str(ips_rate))) if employee.ips_contributor else 0
+        if employee.id in individual and individual[employee.id].status in APPROVED:
+            salary_review_warnings.append(f"{employee.full_name}: existe liquidación individual aprobada #{individual[employee.id].id}; comparar antes de cerrar.")
+        ips = round_gs(Decimal(gross) * ips_rate / Decimal("100")) if employee.ips_contributor else 0
         db.add(PayrollLine(
             payroll_id=payroll.id, employee_id=employee.id, base_salary=gross, gross=gross,
             ips_employee=ips, total_discounts=ips, net=gross - ips,
             ips_base=gross if employee.ips_contributor else 0,
-            ips_rate=round(ips_rate * 100, 2) if employee.ips_contributor else 0,
+            ips_rate=ips_rate if employee.ips_contributor else 0,
         ))
     if salary_review_warnings:
         review_block = (
@@ -8591,9 +8610,12 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     payroll = db.get(Payroll, payroll_id)
     if not payroll or payroll.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
-    lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id).order_by(PayrollLine.id)))
+    lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
     details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
-    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, ips_rate=get_parameter(db, "ips_employee_rate_general", 9))
+    from .payroll_review import review_payroll
+    review = review_payroll(db, payroll, lines, details)
+    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9))
 
 
 @app.post("/app/payrolls/{payroll_id}/lines/{line_id}")
@@ -8613,12 +8635,16 @@ def update_payroll_line(
     ips_basis_note: Annotated[str, Form()] = "",
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
+    hours_worked: Annotated[str, Form()] = "",
+    payment_method: Annotated[str, Form()] = "",
+    period_start: Annotated[str, Form()] = "",
+    period_end: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
-    payroll = db.get(Payroll, payroll_id)
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
     line = db.get(PayrollLine, line_id)
-    if not payroll or not line or line.payroll_id != payroll.id or payroll.company_id not in company_ids_for_user(db, user):
+    if not payroll or not line or line.payroll_id != payroll.id or payroll.company_id not in company_ids_for_user(db, user) or line.employee.company_id != payroll.company_id:
         raise HTTPException(404)
     if payroll.status == "Cerrada":
         raise HTTPException(409, "La liquidación está cerrada.")
@@ -8636,14 +8662,36 @@ def update_payroll_line(
     if any(not isinstance(value, int) or value < 0 or value > 2147483647 for value in earning_values.values()):
         raise HTTPException(422, "Los haberes y descuentos deben ser enteros no negativos dentro del límite admitido.")
     days_value = None
+    month_start = date.fromisoformat(payroll.period + "-01")
+    month_end = date(month_start.year, month_start.month, calendar.monthrange(month_start.year, month_start.month)[1])
     if str(days_worked).strip():
         try:
             days_value = int(str(days_worked).strip())
         except ValueError as exc:
             raise HTTPException(422, "Las jornadas trabajadas deben ser un entero entre 0 y 31.") from exc
-        if not 0 <= days_value <= 31:
-            raise HTTPException(422, "Las jornadas trabajadas deben estar entre 0 y 31.")
+        year, month = map(int, payroll.period.split("-"))
+        calendar_days = calendar.monthrange(year, month)[1]
+        if not 0 <= days_value <= calendar_days:
+            raise HTTPException(422, f"Las jornadas trabajadas deben estar entre 0 y {calendar_days} para el mes liquidado.")
 
+    hours_value = None
+    if str(hours_worked).strip():
+        try:
+            hours_value = Decimal(str(hours_worked).strip())
+            if not hours_value.is_finite() or not Decimal("0") <= hours_value <= Decimal("744") or hours_value != hours_value.quantize(Decimal("0.01")):
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            raise HTTPException(422, "Indicá horas ordinarias válidas, con hasta dos decimales.") from None
+    start_value = end_value = None
+    if period_start or period_end:
+        try:
+            start_value, end_value = date.fromisoformat(period_start), date.fromisoformat(period_end)
+        except ValueError:
+            raise HTTPException(422, "Completá ambas fechas del período trabajado.") from None
+        if not (month_start <= start_value <= end_value <= month_end):
+            raise HTTPException(422, "Las fechas deben pertenecer al mes de la nómina.")
+        if start_value < line.employee.admission_date or (line.employee.termination_date and end_value > line.employee.termination_date):
+            raise HTTPException(422, "Las fechas indicadas están fuera del vínculo laboral registrado.")
     gross = base_salary + overtime + commissions + bonuses + other_income
     if gross > 2_147_483_647:
         raise HTTPException(
@@ -8657,8 +8705,8 @@ def update_payroll_line(
         )
     except (ValueError, TypeError, ArithmeticError) as exc:
         raise HTTPException(422, "La tasa IPS ingresada no es válida.") from exc
-    if not rate.is_finite() or rate < 0 or rate > 100:
-        raise HTTPException(422, "La tasa IPS debe estar entre 0 y 100.")
+    if not rate.is_finite() or rate < 0 or rate > 100 or rate != rate.quantize(Decimal("0.01")):
+        raise HTTPException(422, "La tasa IPS debe estar entre 0 y 100 y tener como máximo dos decimales.")
 
     if employee_is_ips:
         if str(ips_base).strip():
@@ -8670,7 +8718,7 @@ def update_payroll_line(
                 raise HTTPException(422, "La base IPS debe ser un entero entre 0 y 2.147.483.647.")
             submitted_base = int(base)
             # If the field still carries the old gross, it was not changed.
-            if line.ips_base is None or (line.ips_base == line.gross and submitted_base == line.ips_base):
+            if line.ips_base == line.gross and submitted_base == line.ips_base and not ((ips_basis_note or "").strip() or line.ips_basis_note):
                 ips_base_value = gross
             else:
                 ips_base_value = submitted_base
@@ -8713,19 +8761,37 @@ def update_payroll_line(
     line.net = net
 
     detail = db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id == line.id))
-    if detail is None:
-        detail = PayrollComplianceDetail(payroll_line_id=line.id)
+    if detail is None and (days_value is not None or hours_value is not None or payment_method.strip() or start_value):
+        if days_value is None:
+            raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
+        detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=days_value, hours_worked=0, payment_method="")
         db.add(detail)
-    if days_value is not None:
-        detail.days_worked = days_value
+    if detail is not None:
+        effective_days = days_value if days_value is not None else detail.days_worked
+        effective_hours = hours_value if hours_value is not None else Decimal(str(detail.hours_worked or 0))
+        effective_start = start_value or detail.period_start or month_start
+        effective_end = end_value or detail.period_end or month_end
+        if not 0 <= effective_days <= (effective_end - effective_start).days + 1:
+            raise HTTPException(422, "Las jornadas exceden las fechas efectivas declaradas.")
+        if effective_hours > Decimal(effective_days) * 24:
+            raise HTTPException(422, "Las horas ordinarias no son compatibles con las jornadas declaradas.")
+        if days_value is not None:
+            detail.days_worked = days_value
+        if hours_value is not None:
+            detail.hours_worked = hours_value
+        if payment_method.strip():
+            detail.payment_method = payment_method.strip()[:60]
+        if start_value:
+            detail.period_start, detail.period_end = start_value, end_value
     employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
     if not employer_rate.is_finite() or employer_rate < 0 or employer_rate > 100:
         raise HTTPException(422, "El parámetro de aporte patronal IPS es inválido.")
     # Both sides of the IPS contribution must use the persisted imponible
     # base. Gross earnings can include concepts outside that base.
-    detail.employer_ips = round_gs(
-        Decimal(ips_base_value) * employer_rate / Decimal("100")
-    ) if employee_is_ips else 0
+    if detail is not None:
+        detail.employer_ips = round_gs(
+            Decimal(ips_base_value) * employer_rate / Decimal("100")
+        ) if employee_is_ips else 0
 
     recalculate_payroll(db, payroll)
     write_audit(db, user, "editar", "linea_liquidacion", str(line.id), line.employee.full_name)
@@ -8740,7 +8806,7 @@ def payroll_status(
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
-    payroll = db.get(Payroll, payroll_id)
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
     if not payroll or payroll.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
     if status_value not in {"Borrador", "En revisión", "Cerrada"}:
@@ -8756,8 +8822,14 @@ def payroll_status(
         lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
         if not lines:
             raise HTTPException(409, "La nómina no contiene funcionarios.")
+        from .payroll_review import review_payroll
+        details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
+            PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
         for line in lines:
-            payroll_result(payroll, line)
+            payroll_result(payroll, line, details.get(line.id))
+        review = review_payroll(db, payroll, lines, details)
+        if review["conflicts"]:
+            raise HTTPException(409, "Existen liquidaciones individuales aprobadas con importes diferentes. Revisá las líneas marcadas antes de cerrar la nómina.")
         recalculate_payroll(db, payroll)
     payroll.status = status_value
     if status_value == "Cerrada":
