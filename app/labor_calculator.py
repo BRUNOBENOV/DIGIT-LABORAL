@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from .labor_wage_rules import minimum_wage_for_period
 from .settlement_presets import settlement_defaults
 
-VERSION = "2026.11.23"
+VERSION = "2026.11.30"
 SOURCE = "Centro laboral"
 TITLES = {"salary": "Liquidación de salario", "settlement": "Liquidación de haberes",
           "aguinaldo": "Aguinaldo", "vacation": "Vacaciones", "hours": "Horas y recargos"}
@@ -227,6 +227,7 @@ def calculate(data, *, judicial_evidence_verified=False):
     protected = 0
     proposed_ips_base = 0
     salary = ZERO
+    contracted_daily_rate = None
     if kind in {"salary", "settlement", "vacation"}:
         # En jornalero, el jornal pactado es suficiente para liquidar:
         # la referencia mensual (jornal × 26) sirve solo para otros
@@ -237,7 +238,8 @@ def calculate(data, *, judicial_evidence_verified=False):
         if daily_basis and explicit_jornal:
             # El jornal contractual, no un supuesto sueldo mensual, determina las
             # jornadas pendientes y el valor vacacional en el egreso.
-            salary = positive(data, "daily_rate", "jornal pactado") * Decimal("26")
+            contracted_daily_rate = positive(data, "daily_rate", "jornal pactado", decimals=2 if kind == "settlement" else 0)
+            salary = contracted_daily_rate * Decimal("26")
         elif daily_basis and kind == "settlement":
             raise CalculationError("Ingresá el jornal real pactado para la liquidación final.", "daily_rate")
         else:
@@ -247,7 +249,8 @@ def calculate(data, *, judicial_evidence_verified=False):
         if pay_basis not in {"monthly", "daily"}:
             raise CalculationError("Elegí una modalidad salarial válida.", "pay_basis")
         max_days = "31" if pay_basis == "daily" else "30"
-        days = number(data, "days_paid", "días remunerados", required=True, maximum=max_days)
+        days = number(data, "days_paid", "días remunerados", required=True, maximum=max_days,
+                      decimals=2 if kind == "settlement" and pay_basis == "daily" else 0)
         daily_rate = ZERO
         if kind == "salary" and pay_basis == "daily" and str(data.get("ips_salary_reference") or "").strip():
             raise CalculationError(
@@ -256,9 +259,7 @@ def calculate(data, *, judicial_evidence_verified=False):
                 "ips_salary_reference",
             )
         if pay_basis == "daily":
-            daily_rate = (positive(data, "daily_rate", "jornal pactado")
-                          if str(data.get("daily_rate") or "").strip()
-                          else salary / Decimal("26"))
+            daily_rate = contracted_daily_rate or salary / Decimal("26")
             add("Jornales del período", daily_rate * days,
                 f"Gs. {daily_rate:.4f} × {days} jornadas",
                 "Jornal pactado o referencia mensual / 26; confirmar asistencia y contrato")
@@ -740,7 +741,7 @@ def calculate(data, *, judicial_evidence_verified=False):
             fact("Años computables para indemnización", units)
             fact("Días de indemnización", projection["days"])
             if settlement_daily:
-                fact("Base diaria indemnizatoria del jornalero", "Gs. " + gs(indemnity_daily_base))
+                fact("Base diaria indemnizatoria del jornalero", "Gs. " + gs_basis(indemnity_daily_base))
                 result["notes"].append(
                     "Base diaria y remuneraciones verificadas para el jornalero: " +
                     clean(data.get("indemnity_daily_evidence"), 300)

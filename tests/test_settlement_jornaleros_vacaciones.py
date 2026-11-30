@@ -31,6 +31,18 @@ def test_jornalero_requires_explicit_daily_rate_even_with_positive_salary():
     assert error.value.field == "daily_rate"
 
 
+def test_fractional_jornales_round_only_after_multiplication():
+    data = settlement_data(reason="resignation", pay_basis="daily", daily_rate="128765.43",
+                           days_paid="8.5", pending_days="10", annual_remuneration="3000000", apply_ips="")
+    result = calculate(data)
+    assert item(result, "Jornales del período") == 1_094_506
+    assert item(result, "Vacaciones pendientes") == 1_287_654
+    for changed, field in [({"daily_rate": "128765.435"}, "daily_rate"), ({"pay_basis": "monthly"}, "days_paid")]:
+        with pytest.raises(CalculationError) as error:
+            calculate({**data, **changed})
+        assert error.value.field == field
+
+
 def test_indemnity_and_notice_use_verified_daily_base_without_guessed_divisor():
     data = settlement_data(
         reason="dismissal", pay_basis="daily", salary="117077",

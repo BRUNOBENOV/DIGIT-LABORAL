@@ -28,6 +28,7 @@
   {% endfor %}
   {% if step.number == 1 %}
     {{ salary_hint() }}
+    {% if kind == 'settlement' and values.get('pay_basis_note') %}<p class="dl-caption">{{ values.pay_basis_note }}</p>{% endif %}
     {% if private and kind == 'salary' %}{% include 'salary_attendance_panel.html' %}{% endif %}
     {% if kind == 'settlement' %}<p class="dl-alert" role="status" data-stability-detected hidden></p>{% endif %}
   {% endif %}
@@ -36,7 +37,7 @@
   {% endif %}
   {% if kind == 'settlement' and step.number == 2 %}
     {{ settlement_preview() }}
-    {% if private %}<details class="dl-inline-editor dl-average-disclosure"><summary>Buscar promedio en nóminas cerradas</summary>{% include 'payroll_average_panel.html' %}</details>{% endif %}
+    {% if private %}<details class="dl-inline-editor dl-average-disclosure"><summary>Ver promedio y fuentes de los últimos seis meses</summary>{% include 'payroll_average_panel.html' %}</details>{% endif %}
   {% elif kind == 'salary' and step.number == 2 %}{{ salary_preview() }}{% endif %}
   {% if step.number == 5 %}
     {% if result %}<button type="button" class="dl-button dl-outline" data-open-document data-result-action>Ver documento completo</button>{% elif kind == 'settlement' %}<p class="dl-caption">El documento se habilita al calcular.</p>{% endif %}

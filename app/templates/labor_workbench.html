@@ -88,7 +88,10 @@
     form.querySelectorAll('[data-field="daily_rate"]').forEach(node => { node.hidden = !daily; });
     salary.required = !daily;
     jornal.required = daily;
-    if (paid) paid.max = daily ? "31" : "30";
+    if (paid) {
+      paid.max = daily ? "31" : "30";
+      paid.step = daily ? "0.01" : "1";
+    }
   };
   basis.addEventListener("change", refresh);
   refresh();

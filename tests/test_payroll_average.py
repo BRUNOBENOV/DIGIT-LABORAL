@@ -15,6 +15,7 @@ from app.models import CalculationRecord, EmployeeComplianceProfile, Payroll, Pa
 from app.payroll_average import propose_monthly_average, verify_average_selection
 from tests.test_labor_suite import token, web_case
 from tests.test_settlement_legal_cases import settlement_data
+from tests.test_payroll_annual import saved_history, saved_salary
 
 
 @pytest.fixture
@@ -105,6 +106,45 @@ def test_monthly_modality_must_be_explicit(average_case,salary_type):
     result=proposal(average_case)
     assert result['closed_count']==6 and result['average_salary'] is None
     assert any('tipo de salario' in message for message in result['blockers'])
+
+
+def test_approved_monthly_receipt_fills_one_gap_and_is_revalidated(average_case):
+    _, db, _, company, employee, _, lines = average_case
+    lines[0].payroll.status = "Borrador"
+    receipt = saved_salary(company, employee, "2025-05", base=3_000_000, pay_basis="monthly",
+                           extra=[{"label": "Bonificación familiar", "amount": 120_000}])
+    db.add_all([receipt, saved_salary(company, employee, "2025-06", base=8_000_000, pay_basis="monthly")])
+    db.commit()
+    result = proposal(average_case)
+    assert result["is_available"] and result["average_salary"] == "3550000.00"
+    assert (result["closed_count"], result["receipt_count"], result["included_count"]) == (5, 1, 6)
+    assert result["periods"][0]["calculation_id"] == receipt.id
+    assert "calculation_id" not in result["periods"][1]
+    values = selected_inputs(average_case)
+    assert verify_average_selection(db, employee, values)["fingerprint"] == result["fingerprint"]
+    receipt.input_json = json.dumps({**json.loads(receipt.input_json), "pay_basis": "daily"})
+    db.add(saved_history(company, employee, "2025-05", "3000000"))
+    db.commit()
+    blocked = proposal(average_case)
+    assert not blocked["is_available"] and "CYNTHIA" in blocked["periods"][0]["status"]
+    with pytest.raises(CalculationError):
+        verify_average_selection(db, employee, values)
+
+
+def test_six_complete_months_across_seven_slips_use_six_as_divisor(web_case):
+    _, db, _, company, employee, *_ = web_case
+    employee.admission_date = date(2024, 1, 1)
+    db.add(EmployeeComplianceProfile(employee_id=employee.id, salary_type="Mensual"))
+    for month in range(5, 12):
+        dates = ("2025-05-22", "2025-05-31") if month == 5 else ("2025-11-01", "2025-11-21") if month == 11 else None
+        salary = 1_000_000 if month == 5 else 2_000_000 if month == 11 else 3_000_000
+        db.add(saved_salary(company, employee, f"2025-{month:02}", base=salary, pay_basis="monthly", dates=dates))
+    db.commit()
+    result = proposal(web_case, end_date="2025-11-21")
+    assert result["is_available"] and result["divisor_months"] == 6
+    assert result["receipt_count"] == 7 and result["average_salary"] == "3000000.00"
+    short = proposal(web_case, end_date="2025-11-20")
+    assert not short["is_available"] and short["average_salary"] is None
 
 
 def test_less_than_six_months_only_applies_to_actual_shorter_service(average_case):

@@ -133,7 +133,7 @@ GROUPS = {
                   help="Usá la cantidad de hijos para el cálculo automático. Este importe se reserva para casos excepcionales revisados manualmente."),
             field("reimbursements", "Reintegros documentados · Gs.")], True), IPS, RECEIPT_REVIEW, IDENTITY],
     "settlement": [
-        group("Relación laboral", [PAY_BASIS, SALARY, DAILY_RATE,
+        group("Relación laboral", [PAY_BASIS, SALARY, dict(DAILY_RATE, attrs={**DAILY_RATE["attrs"], "step": "0.01"}),
             field("days_paid", "Días de salario pendientes / jornales efectivamente adeudados", value="0", max="31", required=True,
                   help="Mensualizado: sueldo / 30 por días adeudados. Jornalero: jornal real × jornadas pendientes. No repitas pagos previos."),
             field("start_date", "Fecha de ingreso", "date", required=True),
