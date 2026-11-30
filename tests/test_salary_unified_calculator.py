@@ -380,3 +380,22 @@ def test_jornalero_page_only_requires_daily_wage_and_does_not_assume_26_paid_day
     routes = (Path(__file__).resolve().parents[1] / "app/calculator_routes.py").read_text(encoding="utf-8")
     assert 'values["days_paid"] = "" if is_daily else "30"' in routes
     assert 'values["days_paid"] = "26" if is_daily' not in routes
+
+
+@pytest.mark.parametrize("changes, field", [
+    ({"month": "2026-02", "days_worked": "29"}, "days_worked"),
+    ({"month": "2026-02", "pay_basis": "daily", "daily_rate": "150000", "days_paid": "29"}, "days_paid"),
+    ({"month": "2026-10", "period_start": "2026-10-21", "period_end": "2026-10-31", "days_worked": "12"}, "days_worked"),
+    ({"days_worked": "2", "hours_worked": "49"}, "hours_worked"),
+    ({"days_worked": "0", "hours_worked": "1"}, "hours_worked"),
+])
+def test_salary_rejects_attendance_outside_real_calendar(changes, field):
+    with pytest.raises(CalculationError) as exc:
+        calculate(salary(**changes))
+    assert exc.value.field == field
+
+
+def test_february_keeps_monthly_divisor_and_accepts_real_attendance():
+    result = calculate(salary(month="2026-02", days_paid="30", days_worked="28", hours_worked="168"))
+    assert result["gross"] == 3500000
+    assert result["net"] == 3185000
