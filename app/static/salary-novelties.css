@@ -27,3 +27,13 @@
 .dl-novelties-metrics>div{padding:8px}
 .dl-novelties-actions a,.dl-novelties-actions button{min-height:34px}
 @media(max-width:680px){.dl-novelties-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dl-novelties-metrics small{font-size:.65rem;overflow-wrap:anywhere}.dl-novelties-metrics strong{font-size:.95rem}}
+
+/* Applies only to private salary workbench, not settlement or public calculator. */
+.dl-salary-compact .dl-context{padding:12px 14px;gap:9px}
+.dl-salary-compact .dl-workbench-head p{margin-bottom:8px}
+.dl-salary-compact .dl-quick-step-body{padding:12px}
+.dl-salary-compact .dl-quick-step-body .dl-fields{gap:10px 12px}
+.dl-salary-compact .dl-quick-step-body .dl-field label{margin-bottom:4px;line-height:1.35}
+.dl-salary-compact .dl-quick-step-body .dl-field input:not([type="checkbox"]),.dl-salary-compact .dl-quick-step-body .dl-field select{min-height:36px}
+.dl-salary-compact .dl-quick-step-body .dl-inline-editor{margin-top:8px}
+@media(min-width:1350px){.dl-salary-compact .dl-calculator-layout{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr)}}
