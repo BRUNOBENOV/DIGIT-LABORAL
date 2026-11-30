@@ -83,3 +83,30 @@ def test_salary_history_preloaded_empty_and_nonempty_are_equivalent(web_case):
     db.commit()
     history = employee_salary_history(db, employee.id)
     assert salary_for_period(db, employee, start, end, history=history) == salary_for_period(db, employee, start, end)
+
+
+def test_novelties_query_excludes_old_single_day_movements(web_case):
+    from datetime import date
+    import json
+    from sqlalchemy import event
+    from app.models import LaborOperation
+    from app.salary_novelties import salary_novelties
+    _, db, _, company, employee, _ = web_case
+    for day, end in [(date(2026, 8, 1), None), (date(2026, 9, 5), None),
+                     (date(2026, 8, 30), date(2026, 9, 2))]:
+        db.add(LaborOperation(company_id=company.id, employee_id=employee.id,
+            operation_type="discipline", title=str(day), effective_date=day, end_date=end,
+            status="Aprobado", payload_json=json.dumps({"subtype": "Suspensión", "pay_treatment": "unpaid"})))
+    db.commit()
+    queries = []
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if "from labor_operations" in statement.lower():
+            queries.append(statement.lower())
+    event.listen(db.bind, "before_cursor_execute", record)
+    try:
+        proposal = salary_novelties(db, company.id, employee.id, "2026-09")
+    finally:
+        event.remove(db.bind, "before_cursor_execute", record)
+    assert proposal["unpaid_days"] == 3
+    assert len(proposal["events"]) == 2
+    assert len(queries) == 1 and "labor_operations.effective_date >=" in queries[0]
