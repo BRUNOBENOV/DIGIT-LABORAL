@@ -142,7 +142,7 @@
         if (company && company !== "0") url.searchParams.set("company_id", company);
         if (this.select.dataset.ipsOnly === "true") url.searchParams.set("ips_only", "true");
         // Todos los buscadores operativos de funcionarios muestran únicamente activos.
-        url.searchParams.set("active_only", "true");
+        if (this.select.dataset.includeInactive !== "true") url.searchParams.set("active_only", "true");
       }
       return url;
     }
