@@ -74,7 +74,7 @@ def test_sqlite_backup_contains_storage_objects_hashes_and_manifest(monkeypatch,
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["schema"] == "system-backup-v2"
         assert manifest["database"]["type"] == "sqlite"
-        assert manifest["database"]["sha256"] == hashlib.sha256(database.read_bytes()).hexdigest()
+        assert manifest["database"]["sha256"] == hashlib.sha256(archive.read("database/digit_laboral.db")).hexdigest()
         assert manifest["application_storage"]["count"] == 3
         assert manifest["application_storage"]["unsafe_keys_skipped"] == ["documents/../outside.secret"]
         stored = next(x for x in manifest["application_storage"]["objects"] if x["key"] == "documents/1/contracts/contract.pdf")
@@ -94,3 +94,38 @@ def test_pg_dump_url_normalization_supports_provider_and_sqlalchemy_schemes():
     assert backup_database.pg_dump_database_url("postgres://user:secret@host/db") == "postgresql://user:secret@host/db"
     assert backup_database.pg_dump_database_url("postgresql://user:secret@host/db") == "postgresql://user:secret@host/db"
     assert backup_database.pg_dump_database_url("postgresql+psycopg://user:secret@host/db") == "postgresql://user:secret@host/db"
+
+
+def test_sqlite_backup_restores_committed_wal_and_detects_tampering(monkeypatch, tmp_path):
+    import pytest
+    database = tmp_path / "live.db"
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    monkeypatch.setattr(backup_database, "DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.setattr(backup_database, "DATA", tmp_path / "data")
+    monkeypatch.setattr(backup_database, "BACKUPS", backups)
+    monkeypatch.setattr("app.storage_service.storage", MemoryStorage({}))
+    live = sqlite3.connect(database)
+    try:
+        assert live.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        live.execute("PRAGMA wal_autocheckpoint=0")
+        live.execute("CREATE TABLE salaries (net INTEGER)")
+        live.execute("INSERT INTO salaries VALUES (3185000)")
+        live.commit()
+        path = backup_database.backup_sqlite()
+        backup_database._verify_zip(path)
+        restored = tmp_path / "restored.db"
+        with zipfile.ZipFile(path) as archive:
+            restored.write_bytes(archive.read("database/digit_laboral.db"))
+            manifest = archive.read("manifest.json")
+        with sqlite3.connect(restored) as connection:
+            assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert connection.execute("SELECT net FROM salaries").fetchall() == [(3185000,)]
+        tampered = tmp_path / "tampered.zip"
+        with zipfile.ZipFile(tampered, "w") as archive:
+            archive.writestr("manifest.json", manifest)
+            archive.writestr("database/digit_laboral.db", b"changed")
+        with pytest.raises(RuntimeError, match="no coincide con el manifiesto"):
+            backup_database._verify_zip(tampered)
+    finally:
+        live.close()
