@@ -12063,6 +12063,37 @@ def audit_page(
     )
 
 
+@app.get("/app/audit/integrity", response_class=HTMLResponse)
+def integrity_audit_page(request: Request, company_id: OptionalQueryId = None,
+                         period: str = "", category: str = "", severity: str = "", page: int = 1,
+                         user: User = Depends(require_roles("administrador")), db: Session = Depends(get_db)):
+    from .integrity_audit import scan_company, CATEGORIES, SEVERITIES
+    company_ids = company_ids_for_user(db, user)
+    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name),
+                             Company, request=request) if company_ids else []
+    today = current_paraguay_date()
+    period = period or today.strftime("%Y-%m")
+    if category and category not in CATEGORIES or severity and severity not in SEVERITIES:
+        raise HTTPException(422, "Filtro de auditoría inválido.")
+    company = company_allowed(db, user, company_id) if company_id is not None else None
+    report = None
+    findings = []
+    pager = None
+    if company is not None:
+        try:
+            report = scan_company(db, company.id, period, today)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        findings = [r for r in report["findings"] if (not category or r["category"] == category)
+                    and (not severity or r["severity"] == severity)]
+        pager = Pagination("/app/audit/integrity", len(findings), page, 50,
+                           {"company_id":company.id,"period":period,"category":category,"severity":severity})
+        findings = findings[pager.offset:pager.offset+pager.page_size]
+    return render(request, "integrity_audit.html", db, user, companies=companies, selected_company=company,
+                  period=period, category=category, severity=severity, categories=CATEGORIES,
+                  severities=SEVERITIES, report=report, findings=findings, pager=pager)
+
+
 @app.get("/app/audit/export.csv")
 def export_audit_csv(
     q: str = "",

@@ -8,6 +8,7 @@
     <h1>Registro de acciones</h1>
     <p>Buscá operaciones y exportá resultados sin mezclar información de otros estudios.</p>
   </div>
+  <a class="btn primary" href="/app/audit/integrity">Auditoría inteligente · revisar incidencias</a>
   <form method="get" action="/app/audit/export.csv" class="audit-export-form">
     <input type="hidden" name="q" value="{{ filters.q }}">
     <input type="hidden" name="user_email" value="{{ filters.user_email }}">
