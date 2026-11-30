@@ -1673,6 +1673,7 @@ def login_action(
     if security.totp_enabled:
         request.session.clear()
         request.session["pending_2fa_user_id"] = user.id
+        request.session["pending_2fa_version"] = security.session_version
         request.session["pending_2fa_at"] = datetime.now(UTC).isoformat()
         db.commit()
         return RedirectResponse("/login/2fa", status_code=303)
@@ -1689,8 +1690,9 @@ def login_2fa_page(request: Request, db: Session = Depends(get_db)):
     pending_id = request.session.get("pending_2fa_user_id")
     if not pending_id:
         return RedirectResponse("/login", status_code=303)
+    use_privileged_auth_context(db)
     user = db.get(User, int(pending_id))
-    if not user:
+    if not user or not user.active:
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
     return render(request, "login_2fa.html", db, pending_email=user.email, error=None)
@@ -1721,6 +1723,12 @@ def login_2fa_action(
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
     security = get_or_create_security(db, user)
+    if (not user.active or not security.totp_enabled or
+            request.session.get("pending_2fa_version") != security.session_version or
+            (user.role != "superadmin" and user.studio and
+             (not user.studio.active or user.studio.payment_status != "Activo"))):
+        request.session.clear()
+        return RedirectResponse("/login", status_code=303)
     if is_locked(security):
         write_security_event(db, request, "segundo_factor_bloqueado", False, user=user, detail="Segundo factor intentado durante bloqueo temporal")
         db.commit()
@@ -1790,6 +1798,7 @@ def forgot_password_action(
 
 @app.get("/reset-password/{token}", response_class=HTMLResponse)
 def reset_password_page(token: str, request: Request, db: Session = Depends(get_db)):
+    use_privileged_auth_context(db)
     item = validate_password_reset(db, token)
     return render(request, "reset_password.html", db, token=token, valid=bool(item), error=None)
 
@@ -1811,12 +1820,20 @@ def reset_password_action(
     strength_error = password_strength_error(password)
     if strength_error:
         return render(request, "reset_password.html", db, token=token, valid=True, error=strength_error)
-    user = db.get(User, item.user_id)
-    if not user:
-        return render(request, "reset_password.html", db, token=token, valid=False, error="Cuenta no encontrada.")
+    # Serialize password resets for the account, including different links.
+    user = db.scalar(select(User).where(User.id == item.user_id).with_for_update())
+    if not user or not user.active:
+        return render(request, "reset_password.html", db, token=token, valid=False, error="Cuenta no disponible.")
+    # A competing request may have consumed the token while acquiring the lock.
+    db.refresh(item)
+    if not validate_password_reset(db, token):
+        return render(request, "reset_password.html", db, token=token, valid=False, error="El enlace no es válido o ya venció.")
     user.password_hash = hash_password(password)
     user.must_change_password = False
-    item.used_at = datetime.now(UTC)
+    consumed_at = datetime.now(UTC)
+    for reset in db.scalars(select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))):
+        reset.used_at = consumed_at
     security = get_or_create_security(db, user)
     security.session_version += 1
     security.password_changed_at = datetime.now(UTC)
