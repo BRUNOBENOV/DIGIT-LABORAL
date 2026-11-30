@@ -399,3 +399,68 @@ def test_february_keeps_monthly_divisor_and_accepts_real_attendance():
     result = calculate(salary(month="2026-02", days_paid="30", days_worked="28", hours_worked="168"))
     assert result["gross"] == 3500000
     assert result["net"] == 3185000
+
+
+def legal_salary(**changes):
+    return salary(**dict({"salary_legal_rule": "2026-11-30"}, **changes))
+
+
+@pytest.mark.parametrize("category, monthly", [
+    ("general_day", "3500000"), ("general_night", "4000000"),
+    ("apprentice", "1826400"), ("special", "4500000"),
+])
+def test_family_allowance_uses_general_minimum_across_categories(category, monthly):
+    result = calculate(legal_salary(minimum_wage_category=category, salary=monthly,
+        minimum_wage_manual="4500000" if category == "special" else "",
+        family_children="2", family_right_verified="on"))
+    family = next(x for x in result["earnings"] if x["label"] == "Bonificación familiar")
+    assert family["amount"] == 304400
+    assert result["discounts"] == int(int(monthly) * 9 // 100)
+
+
+def test_family_general_threshold_includes_boundary_and_rejects_above():
+    for gross, expected in (("6088000", True), ("6088001", False)):
+        result = calculate(legal_salary(salary=gross, minimum_wage_category="general_night",
+            family_children="1", family_right_verified="on"))
+        assert any(x["label"] == "Bonificación familiar" for x in result["earnings"]) == expected
+
+
+def test_legacy_night_family_snapshot_keeps_original_amount():
+    result = calculate(salary(salary="4000000", minimum_wage_category="general_night",
+        family_children="1", family_right_verified="on"))
+    assert next(x["amount"] for x in result["earnings"] if x["label"] == "Bonificación familiar") == 197860
+
+
+@pytest.mark.parametrize("family_fields", [
+    {"family_children": "1", "family_right_verified": "on"},
+    {"family": "152200"},
+])
+def test_family_is_not_consumed_by_advances(family_fields):
+    with pytest.raises(CalculationError, match="asignación familiar"):
+        calculate(legal_salary(advances="3200000", discount_reason="Anticipo documentado", **family_fields))
+    result = calculate(legal_salary(advances="3185000", discount_reason="Anticipo documentado", **family_fields))
+    assert result["net"] == 152200
+
+
+def test_civil_debt_30_percent_limit_does_not_apply_to_advances():
+    fields = dict(salary_discount_kind="civil_debt", discount_reason="Convenio documentado")
+    assert calculate(legal_salary(other_discount="1050000", **fields))["net"] == 2135000
+    with pytest.raises(CalculationError, match="30%"):
+        calculate(legal_salary(other_discount="1050001", **fields))
+    assert calculate(legal_salary(advances="1200000", discount_reason="Anticipo documentado"))["net"] == 1985000
+
+
+def test_ips_base_and_nonstandard_rate_require_review_without_recalculating():
+    result = calculate(legal_salary(ips_base="3000000", ips_reason="Régimen especial documentado", ips_rate="8"))
+    assert result["discounts"] == 240000
+    assert result["employer_contribution"] == 495000
+    assert any("inferior a los haberes remunerativos" in w for w in result["warnings"])
+    assert any("tasas IPS difieren" in w for w in result["warnings"])
+
+
+def test_journal_holiday_and_extra_hours_flag_review_without_forfeiting_pay():
+    result = calculate(legal_salary(pay_basis="daily", daily_rate="150000", days_paid="2",
+        days_worked="2", holiday_hours="1", day_extra_hours="7"))
+    assert any("Feriados a jornal" in w for w in result["warnings"])
+    assert any("tres por jornada" in w for w in result["warnings"])
+    assert result["gross"] > 300000
