@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Liquidación {{ payroll.period }} | Digit Laboral{% endblock %}
 {% block content %}
+<style>
+.dl-payroll-review{border:1px solid #dbe3ef;background:#fff;border-radius:10px;padding:14px;margin:12px 0}
+.dl-payroll-review h2{font-size:1rem;margin:0 0 8px}
+.dl-payroll-review p{font-size:.8rem;margin:6px 0}
+.dl-payroll-review-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+.dl-payroll-review-controls input[type=search]{min-width:180px;flex:1;padding:9px;border:1px solid #cad6e5;border-radius:7px}
+.dl-payroll-person[hidden]{display:none!important}
+.dl-payroll-review-issue{font-size:.78rem;color:#755322;background:#fffaf0;border-left:3px solid #bf954e;padding:8px 10px;margin:6px 0}
+.dl-payroll-review-issue ul{margin:0;padding-left:17px}
+</style>
 <div class="dl"><a class="dl-textlink" href="/app/payrolls">← Volver a nóminas</a>
 <header class="dl-workbench-head" style="margin-top:24px"><p class="dl-eyebrow">NÓMINA · {{ payroll.period }}</p><h1>{{ payroll.company.legal_name }}</h1><p>{{ payroll.status }} · Creada por {{ payroll.created_by }}</p></header>
 {% if request.query_params.get('saved') %}<p class="dl-alert" role="status">Cambios guardados. Los recibos utilizan los importes actualizados.</p>{% endif %}
@@ -8,9 +18,18 @@
 {% if user.role in ['administrador','contador'] %}{% if payroll.status == 'Cerrada' %}<p class="dl-caption" role="status">Nómina cerrada. El estado y los importes quedan bloqueados; no se puede reabrir desde este formulario.</p>{% else %}<form method="post" action="/app/payrolls/{{ payroll.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="payroll-status">Estado</label><select id="payroll-status" name="status">{% for state in ['Borrador','En revisión','Cerrada'] %}<option {% if payroll.status == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select><button class="dl-button dl-outline" type="submit">Actualizar</button></form>{% endif %}{% endif %}</div>
 <p class="dl-alert" data-payroll-bulk-dirty hidden role="status">Hay cambios sin guardar. Guardá cada funcionario modificado antes de descargar los recibos.</p>
 <div class="dl-payroll-totals">{% for label,value in [('Haberes',payroll.total_gross),('IPS trabajador',payroll.total_ips_employee),('Descuentos',payroll.total_discounts),('Neto',payroll.total_net)] %}<article><small>{{ label }}</small><b>Gs. {{ value|gs }}</b></article>{% endfor %}</div>
+<section class="dl-payroll-review" aria-label="Control de revisión">
+<h2>Control previo al cierre</h2>
+<p>{{ lines|length }} funcionarios · {{ payroll_review.pending }} con datos para revisar · {{ payroll_review.conflicts|length }} discrepancias con cálculos aprobados o legajos.</p>
+{% if payroll_review.conflicts %}<p class="dl-payroll-review-issue" role="status">Revisá las discrepancias antes de cerrar. No se sustituirán liquidaciones individuales aprobadas.</p>{% endif %}
+{% if payroll.notes and user.role in ['administrador','contador','auxiliar'] %}<details><summary>Observaciones y advertencias de creación</summary><p style="white-space:pre-wrap">{{ payroll.notes }}</p></details>{% endif %}
+<div class="dl-payroll-review-controls"><input type="search" id="payroll-line-search" placeholder="Buscar por nombre, cédula o legajo" aria-label="Buscar funcionario en la nómina"><label><input type="checkbox" id="payroll-review-only"> Solo pendientes de revisión</label><span id="payroll-visible-count" role="status"></span></div>
+{% if payroll.status == 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-output-actions"><a class="dl-button dl-outline" href="/app/compliance/salary-import?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;authority=REOP&amp;source_type=payroll">Preparar REOP</a><a class="dl-button dl-outline" href="/app/compliance/salary-import?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;authority=REI&amp;source_type=payroll">Preparar REI / IPS</a></div>{% endif %}
+</section>
 <p class="dl-caption">Guardá los cambios antes de descargar. Cada recibo PDF incluye original y duplicado. Completá las jornadas trabajadas y revisá los descuentos antes de firmar.</p>
 {% for line in lines %}{% set detail = detail_by_line.get(line.id) %}
-<article class="dl-payroll-person" data-payroll-person><header><div><h2>{{ line.employee.full_name }}</h2><p>{{ line.employee.position }} · {{ line.employee.document_number }}</p></div><div><span>Neto guardado</span><b>Gs. {{ line.net|gs }}</b><a href="/app/payrolls/{{ payroll.id }}/recibos.pdf?line_id={{ line.id }}" data-payroll-download>Recibo PDF →</a></div></header>
+<article class="dl-payroll-person" data-payroll-person data-review="{{ 'yes' if payroll_review.issues.get(line.id) else 'no' }}" data-employee-search="{{ line.employee.full_name }} {{ line.employee.document_number }} {{ line.employee.employee_code or '' }}"><header><div><h2>{{ line.employee.full_name }}</h2><p>{{ line.employee.position }} · {{ line.employee.document_number }}</p><small>Legajo {{ line.employee.employee_code or '—' }} · {{ 'IPS Sí' if line.employee.ips_contributor else 'IPS No' }}</small></div><div><span>Neto guardado</span><b>Gs. {{ line.net|gs }}</b><a href="/app/payrolls/{{ payroll.id }}/recibos.pdf?line_id={{ line.id }}" data-payroll-download>Recibo PDF →</a></div></header>
+{% if payroll_review.issues.get(line.id) and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-payroll-review-issue"><ul>{% for issue in payroll_review.issues[line.id] %}<li>{{ issue }}</li>{% endfor %}</ul>{% if user.role in ['administrador','contador','auxiliar'] %}{% if payroll_review.sources.get(line.id) %}<a href="/app/reports/liquidaciones-salarios/{{ payroll_review.sources[line.id] }}">Ver cálculo individual aprobado</a> · {% endif %}<a href="/app/liquidaciones?tipo=salary&amp;company_id={{ payroll.company_id }}&amp;employee_id={{ line.employee_id }}&amp;month={{ payroll.period }}">Consultar novedades y motor salarial</a>{% endif %}</div>{% endif %}
 <details><summary>Revisar conceptos y datos del recibo</summary><form method="post" action="/app/payrolls/{{ payroll.id }}/lines/{{ line.id }}" data-payroll-edit>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <fieldset class="dl-fields" {% if payroll.status == 'Cerrada' or user.role not in ['administrador','contador','auxiliar'] %}disabled{% endif %}>
@@ -20,9 +39,23 @@
 <div class="dl-field"><label for="basis-note-{{ line.id }}">Criterio de la base IPS</label><input id="basis-note-{{ line.id }}" name="ips_basis_note" value="{{ line.ips_basis_note }}" maxlength="300"><small>Obligatorio si la base difiere de los haberes.</small></div>
 <div class="dl-field"><label for="discount-note-{{ line.id }}">Respaldo de otros descuentos</label><input id="discount-note-{{ line.id }}" name="other_discount_note" value="{{ line.other_discount_note }}" maxlength="300"></div>
 <div class="dl-field"><label for="days-{{ line.id }}">Jornadas trabajadas</label><input id="days-{{ line.id }}" name="days_worked" type="number" min="0" max="31" step="1" value="{{ detail.days_worked if detail else '' }}"><small>Dato del recibo. No modifica el salario base ya liquidado.</small></div>
+<div class="dl-field"><label for="hours-{{ line.id }}">Horas ordinarias efectivas</label><input id="hours-{{ line.id }}" name="hours_worked" type="number" min="0" max="744" step="0.01" value="{{ detail.hours_worked if detail else '' }}"><small>Dato real de asistencia, no estimado.</small></div>
+<div class="dl-field"><label for="method-{{ line.id }}">Forma de pago</label><input id="method-{{ line.id }}" name="payment_method" maxlength="60" value="{{ detail.payment_method if detail else '' }}" placeholder="Efectivo, transferencia..."></div>
+<div class="dl-field"><label for="start-{{ line.id }}">Desde</label><input id="start-{{ line.id }}" name="period_start" type="date" value="{{ detail.period_start.isoformat() if detail and detail.period_start else '' }}"></div>
+<div class="dl-field"><label for="end-{{ line.id }}">Hasta</label><input id="end-{{ line.id }}" name="period_end" type="date" value="{{ detail.period_end.isoformat() if detail and detail.period_end else '' }}"></div>
 <div class="dl-field"><label>IPS guardado</label><p>Gs. {{ line.ips_employee|gs }}</p></div>
 </fieldset>
 {% if payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-actions"><button class="dl-button">Guardar y recalcular</button><span class="dl-caption" data-payroll-dirty hidden>Cambios pendientes de guardar.</span></div>{% endif %}
 </form></details></article>
 {% else %}<p>No hay funcionarios en esta nómina.</p>{% endfor %}</div>
+<script>
+(() => {
+ const search=document.getElementById("payroll-line-search"), review=document.getElementById("payroll-review-only"), count=document.getElementById("payroll-visible-count");
+ if(!search||!review||!count)return;
+ const rows=[...document.querySelectorAll("[data-payroll-person]")];
+ const normalize=value=>value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+ function filter(){const term=normalize(search.value.trim());let visible=0;for(const row of rows){row.hidden=!(normalize(row.dataset.employeeSearch||"").includes(term)&&(!review.checked||row.dataset.review==="yes"));if(!row.hidden)visible++;}count.textContent=visible+" de "+rows.length+" funcionarios";}
+ search.addEventListener("input",filter);review.addEventListener("change",filter);filter();
+})();
+</script>
 {% endblock %}

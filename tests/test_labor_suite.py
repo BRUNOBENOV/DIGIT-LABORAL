@@ -1775,3 +1775,43 @@ def test_live_salary_calculator_rejects_invalid_actual_workdays(web_case):
     )
     assert response.status_code == 422
     assert db.scalar(select(func.count()).select_from(CalculationRecord)) == 0
+
+
+def test_payroll_review_prevents_conflicting_individual_close_and_checks_attendance(web_case):
+    client, db, _, company, employee, _ = web_case
+    from app.models import Payroll, PayrollLine, PayrollComplianceDetail, CalculationRecord
+    import json
+    from datetime import date
+    employee.admission_date = date(2020, 1, 1)
+    payroll = Payroll(company_id=company.id, period="2026-02")
+    db.add(payroll); db.flush()
+    line = PayrollLine(payroll_id=payroll.id, employee_id=employee.id, base_salary=3500000,
+        gross=3500000, ips_base=3500000, ips_rate=Decimal("9.00"),
+        ips_employee=315000, total_discounts=315000, net=3185000)
+    db.add(line); db.commit()
+    pid, lid = payroll.id, line.id
+    csrf = token(client)
+    route = f"/app/payrolls/{pid}/lines/{lid}"
+    data = dict(csrf_token=csrf, base_salary="3500000", ips_base="3500000", ips_rate="9")
+    invalid_days = client.post(route, data={**data, "days_worked":"29"}, follow_redirects=False)
+    assert invalid_days.status_code == 422, invalid_days.text[:500]
+    invalid_hours = client.post(route, data={**data, "days_worked":"2","hours_worked":"49"}, follow_redirects=False)
+    assert invalid_hours.status_code == 422, invalid_hours.text[:500]
+    assert client.post(route, data=data, follow_redirects=False).status_code == 303
+    assert db.query(PayrollComplianceDetail).filter_by(payroll_line_id=lid).first() is None
+    assert client.post(route, data={**data,"days_worked":"20","hours_worked":"160",
+        "payment_method":"Efectivo","period_start":"2026-02-01","period_end":"2026-02-28"},
+        follow_redirects=False).status_code == 303
+    detail = db.query(PayrollComplianceDetail).filter_by(payroll_line_id=lid).one()
+    assert detail.days_worked == 20 and detail.hours_worked == 160
+    assert detail.payment_method == "Efectivo"
+    db.add(CalculationRecord(company_id=company.id,employee_id=employee.id,calculation_type="suite_salary",
+        status="Aprobado", reference_period="2026-02", amount=3000000,
+        result_json=json.dumps({"gross":3300000,"discounts":300000,"net":3000000})))
+    db.commit()
+    page = client.get(f"/app/payrolls/{pid}")
+    assert page.status_code == 200 and "importes diferentes" in page.text
+    response = client.post(f"/app/payrolls/{pid}/status", data={"csrf_token":csrf,"status":"Cerrada"},follow_redirects=False)
+    assert response.status_code == 409
+    db.expire_all()
+    assert db.get(Payroll,pid).status == "Borrador"

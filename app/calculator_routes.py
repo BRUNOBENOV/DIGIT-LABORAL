@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from . import main as core
@@ -1197,8 +1197,11 @@ def payroll_result(payroll, line, detail=None):
         period=payroll.period, status=f"Nómina {payroll.status} · pendiente de constancia de pago y firma",
         earnings=earnings, deductions=deductions, gross=gross, discounts=total, net=line.net,
         net_label="Neto a percibir", partial=False, employer_cost=None, copies=2,
-        facts=[dict(label="Jornadas trabajadas", value=str(detail.days_worked))] if detail else [],
-        warnings=[] if detail else ["Completá las jornadas trabajadas antes de firmar el recibo (art. 235)."],
+        facts=([dict(label="Jornadas trabajadas", value=str(detail.days_worked)),
+                dict(label="Horas ordinarias registradas", value=str(detail.hours_worked)),
+                *([dict(label="Período de asistencia", value=f"{detail.period_start:%d/%m/%Y} al {detail.period_end:%d/%m/%Y}")] if detail.period_start and detail.period_end else [])] if detail else []),
+        warnings=(["Completá las jornadas trabajadas antes de firmar el recibo (art. 235)."] if not detail else
+                  ["Verificá las horas y la forma de pago antes de firmar."] if not detail.hours_worked or not detail.payment_method else []),
         notes=([line.ips_basis_note] if line.ips_basis_note else []) + ["Importes guardados en la nómina. La descarga conserva sus valores; no aplica las tasas actuales.",
                "Revisar respaldo de ausencias, anticipos y otros descuentos. No implica renuncia de derechos."], sources=[])
 
@@ -1209,7 +1212,7 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
     payroll = db.get(Payroll, payroll_id)
     if not payroll or payroll.company_id not in core.company_ids_for_user(db, user):
         raise HTTPException(404)
-    query = select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+    query = select(PayrollLine).where(PayrollLine.payroll_id == payroll.id).options(selectinload(PayrollLine.employee))
     if line_id is not None:
         query = query.where(PayrollLine.id == line_id)
     lines = list(db.scalars(query.order_by(PayrollLine.id)))
