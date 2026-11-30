@@ -37,3 +37,10 @@
 .dl-salary-compact .dl-quick-step-body .dl-field input:not([type="checkbox"]),.dl-salary-compact .dl-quick-step-body .dl-field select{min-height:36px}
 .dl-salary-compact .dl-quick-step-body .dl-inline-editor{margin-top:8px}
 @media(min-width:1350px){.dl-salary-compact .dl-calculator-layout{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr)}}
+
+/* Explicit title/status stack, resilient to the generic quick-step summary rules. */
+.dl-salary-compact .dl-salary-novelties>summary.dl-novelties-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0;min-height:0;line-height:1.4}
+.dl-salary-compact .dl-novelties-heading-copy{display:block;flex:1;min-width:0}
+.dl-salary-compact .dl-novelties-heading-copy>strong{display:block;font-size:.85rem;font-weight:750;color:#183a70}
+.dl-salary-compact .dl-novelties-heading-copy>small{display:block;margin-top:4px;font-size:.74rem;font-weight:400;line-height:1.45;color:#526580;white-space:normal;overflow-wrap:anywhere}
+.dl-salary-compact .dl-salary-novelties>summary.dl-novelties-heading:after{flex:none;align-self:center}
