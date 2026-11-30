@@ -56,7 +56,10 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         LaborOperation.employee_id == employee_id,
         LaborOperation.operation_type.in_(("discipline", "hours")),
         LaborOperation.effective_date <= last,
-        or_(LaborOperation.end_date.is_(None), LaborOperation.end_date >= first),
+        # Without an end date the movement lasts one day, so old undated
+        # records cannot intersect this month. Filter before loading payloads.
+        or_(LaborOperation.end_date >= first,
+            LaborOperation.end_date.is_(None) & (LaborOperation.effective_date >= first)),
         LaborOperation.status != "Anulado",
     ).order_by(LaborOperation.effective_date, LaborOperation.id)).all()
     for op in operations:
