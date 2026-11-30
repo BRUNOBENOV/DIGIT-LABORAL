@@ -73,9 +73,9 @@
         event.preventDefault();open();
       }
     });
-    const applyDensity = value => { document.body.classList.toggle("workspace-compact",value);density.checked=value; };
+    const applyDensity = value => { document.body.classList.toggle("workspace-compact",value);density.setAttribute("aria-pressed",String(value)); };
     try {applyDensity(localStorage.getItem("digit-workspace-density")==="compact");} catch (_) {applyDensity(false);}
-    density.addEventListener("change",()=>{applyDensity(density.checked);try{localStorage.setItem("digit-workspace-density",density.checked?"compact":"comfortable");}catch(_){}});
+    density.addEventListener("click",()=>{const value=density.getAttribute("aria-pressed")!=="true";applyDensity(value);try{localStorage.setItem("digit-workspace-density",value?"compact":"comfortable");}catch(_){}});
   };
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();

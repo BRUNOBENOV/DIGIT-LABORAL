@@ -30,3 +30,5 @@
   @media(prefers-reduced-motion:reduce){.app-body .workspace-quick-dialog *{scroll-behavior:auto!important;transition:none!important}}
 }
 @media print{.workspace-quick-open,.workspace-quick-dialog{display:none!important}}
+
+@media screen{.app-body .workspace-density-toggle{padding:9px 12px;border:1px solid #b7c7dc;border-radius:8px;background:white;color:#273b56;font:inherit;font-weight:650;cursor:pointer}.app-body .workspace-density-toggle[aria-pressed=true]{background:#eaf1fc;color:#173b86;border-color:#6798ee}.app-body .workspace-density-toggle:focus-visible{outline:2px solid #6798ee;outline-offset:3px}}

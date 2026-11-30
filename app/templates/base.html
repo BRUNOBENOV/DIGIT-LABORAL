@@ -187,7 +187,7 @@
     <label class="workspace-quick-search">Buscar módulo<input type="search" data-workspace-query autocomplete="off" placeholder="Ej. vacaciones, salarios, REOP…" aria-controls="workspaceQuickResults"></label>
     <p class="workspace-quick-count" data-workspace-count aria-live="polite"></p>
     <div id="workspaceQuickResults" class="workspace-quick-results"></div>
-    <div class="workspace-quick-footer"><label><input type="checkbox" data-workspace-density> Vista compacta de tablas</label><small>Preferencia de este navegador · Esc para cerrar</small></div>
+    <div class="workspace-quick-footer"><button type="button" class="workspace-density-toggle" data-workspace-density aria-pressed="false">Vista compacta de tablas</button><small>Preferencia de este navegador · Esc para cerrar</small></div>
   </dialog>
 {% else %}
   {% block public_content %}{% endblock %}
