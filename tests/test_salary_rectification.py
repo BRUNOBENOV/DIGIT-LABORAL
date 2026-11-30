@@ -255,3 +255,48 @@ def test_rectification_restores_original_month_from_stale_saved_form_snapshot(we
     assert revisions[1].status == "Borrador"
 
 
+def test_salary_api_cannot_reopen_approved_or_rectified_snapshot(web_case):
+    client, db, _, company, employee, *_ = web_case
+    assert _save_salary(client, company, employee).status_code == 303
+    item = _saved(db, employee)[0]
+    item.status = "Aprobado"
+    db.commit()
+    headers = {"x-csrf-token": token(client, f"/app/liquidaciones/{item.id}")}
+    for status in ("Borrador", "Revisar"):
+        assert client.patch(f"/api/calculations/{item.id}", json={"status": status}, headers=headers).status_code == 409
+    db.expire_all()
+    assert db.get(CalculationRecord, item.id).status == "Aprobado"
+    item.status = "Rectificado"
+    db.commit()
+    assert client.patch(f"/api/calculations/{item.id}", json={"status": "Aprobado"}, headers=headers).status_code == 409
+    assert client.put(f"/api/calculations/{item.id}", json={"kind": "salary"}, headers=headers).status_code == 409
+    db.expire_all()
+    assert db.get(CalculationRecord, item.id).status == "Rectificado"
+
+
+def test_salary_api_approval_preserves_cross_period_rectification(web_case):
+    client, db, _, company, employee, *_ = web_case
+    assert _save_salary(client, company, employee).status_code == 303
+    original = _saved(db, employee)[0]
+    original.status = "Aprobado"
+    old_amount, old_inputs, old_results = original.amount, original.input_json, original.result_json
+    db.commit()
+    csrf = token(client, f"/app/liquidaciones?tipo=salary&company_id={company.id}&employee_id={employee.id}")
+    response = client.post("/app/liquidaciones/guardar", data=salary(
+        company_id=str(company.id), employee_id=str(employee.id), csrf_token=csrf,
+        month="2026-11", salary="3600000", days_paid="30", days_worked="22",
+        hours_worked="176", period_start="2026-11-01", period_end="2026-11-30",
+        rectifies_record_id=str(original.id),
+        rectification_reason="Rectificación documentada del mes liquidado",
+    ), follow_redirects=False)
+    assert response.status_code == 303, response.text[:400]
+    corrected = _saved(db, employee)[1]
+    headers = {"x-csrf-token": token(client, f"/app/liquidaciones/{corrected.id}")}
+    assert client.put(f"/api/calculations/{corrected.id}", json={"kind": "salary"}, headers=headers).status_code == 409
+    response = client.patch(f"/api/calculations/{corrected.id}", json={"status": "Aprobado"}, headers=headers)
+    assert response.status_code == 200, response.text[:400]
+    db.expire_all()
+    assert db.get(CalculationRecord, corrected.id).status == "Aprobado"
+    original = db.get(CalculationRecord, original.id)
+    assert original.status == "Rectificado"
+    assert (original.amount, original.input_json, original.result_json) == (old_amount, old_inputs, old_results)

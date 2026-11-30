@@ -355,6 +355,8 @@ def calculate(data, *, judicial_evidence_verified=False):
             except ValueError:
                 raise CalculationError("Seleccioná el mes liquidado.", "month")
             result["period"] = period
+            period_date = date.fromisoformat(period + "-01")
+            calendar_days = monthrange(period_date.year, period_date.month)[1]
             if data.get("period_start") or data.get("period_end"):
                 try:
                     actual_start = date.fromisoformat(str(data.get("period_start") or ""))
@@ -363,12 +365,22 @@ def calculate(data, *, judicial_evidence_verified=False):
                         raise ValueError
                 except ValueError:
                     raise CalculationError("Completá ambas fechas reales dentro del mes liquidado, en orden de inicio y fin.", "period_start")
+                calendar_days = (actual_end - actual_start).days + 1
+            # Un mensualizado conserva divisor 30 incluso en febrero. Las
+            # jornadas reales y el jornal no pueden exceder el calendario.
+            if pay_basis == "daily" and days > calendar_days:
+                raise CalculationError("Los jornales remunerados exceden los días calendario del período liquidado.", "days_paid")
+            worked_days = None
             if str(data.get("days_worked", "")).strip():
-                fact("Jornadas trabajadas", number(data, "days_worked", maximum="31"))
+                worked_days = number(data, "days_worked", "jornadas efectivamente trabajadas", maximum=str(calendar_days))
+                fact("Jornadas trabajadas", worked_days)
             else:
                 result["warnings"].append("Completá las jornadas trabajadas antes de firmar el recibo (art. 235).")
             if str(data.get("hours_worked", "")).strip():
-                fact("Horas ordinarias trabajadas", number(data, "hours_worked", maximum="744", decimals=2))
+                # Límite físico, no jornada legal: no se puede afirmar una
+                # duración de trabajo ordinario superior al tiempo observado.
+                max_hours = calendar_days * 24 if worked_days is None else int(worked_days) * 24
+                fact("Horas ordinarias trabajadas", number(data, "hours_worked", "horas ordinarias trabajadas", maximum=str(max_hours), decimals=2))
         if kind == "salary":
             period_categories = str(data.get("minimum_wage_category") or "general_day")
             overtime_components = (
