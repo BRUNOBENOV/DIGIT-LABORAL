@@ -19,8 +19,13 @@ def quick_steps(kind):
             ("Aportes y descuentos", "IPS, otros haberes y retenciones", [groups["Otros haberes"], groups["Aportes y descuentos"]]),
         ]
     else:
+        salary_group = groups["Salario del período"]
+        complementary = {"payment_date", "pieces_or_tasks"}
+        base = dict(salary_group, fields=[f for f in salary_group["fields"] if f["name"] not in complementary])
+        extra = dict(salary_group, title="Datos complementarios del recibo", advanced=True,
+                     fields=[f for f in salary_group["fields"] if f["name"] in complementary])
         sections = [
-            ("Datos base", "Período, salario y días", [groups["Salario del período"]]),
+            ("Datos base", "Período, salario y asistencia", [base, extra]),
             ("Horas y recargos", "Nocturnas, extras y feriados", [groups["Horas nocturnas, extras y feriados"], groups["Bases horarias y ajustes excepcionales"]]),
             ("Otros haberes", "Comisiones, bonificaciones y asignación familiar", [groups[t] for t in ("Haberes adicionales", "Clasificación de otros haberes para REOP", "Asignación familiar", "Mínimo legal especial", "Conceptos separados")]),
             ("Aportes y descuentos", "Base IPS y retenciones", [groups["Aportes y descuentos"]]),
