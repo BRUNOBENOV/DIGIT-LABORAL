@@ -101,7 +101,7 @@
     <div class="table-wrap"><table class="vac-table" data-ui-no-enhance>
       <thead><tr><th>Año / adquisición</th><th>Plazo de goce</th><th>Mínimo legal (días hábiles)</th><th>Concedidos registrados</th><th>Usados completados</th><th>Programados</th><th>Saldo registrado*</th><th>Control</th></tr></thead>
       <tbody>{% for period in annual_control.periods %}
-        <tr><td><strong>{{ period.year }}</strong><br>{{ period.acquired|fecha }}</td><td>{{ period.deadline|fecha }}</td>
+        <tr><td><strong>{{ period.year }}</strong><br>{{ period.acquired|fecha if period.acquired else 'Sin adquirir' }}</td><td>{{ period.deadline|fecha if period.deadline else '—' }}</td>
           <td>{{ period.legal_days }}</td><td>{{ period.granted }}</td><td>{{ period.used }}</td><td>{{ period.scheduled }}</td><td>{{ period.recorded_balance }}</td>
           <td>{% if period.warnings %}{% for warning in period.warnings %}<small style="display:block">{{ warning }}</small>{% endfor %}{% else %}Sin alertas en los registros actuales{% endif %}</td></tr>
       {% else %}<tr><td colspan="8">Todavía no hay aniversarios adquiridos ni movimientos actuales.</td></tr>{% endfor %}</tbody>
