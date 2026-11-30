@@ -147,3 +147,8 @@
  .vac-filter-buttons .btn{flex:1 1 0;min-width:0}
 }
 @media print{.vac-filters,.vac-header-actions,.vac-source-tabs,.vac-pagination,.vac-detail-links{display:none!important}}
+
+/* Shared presentation: the status reflects the movement, not its source. */
+.vac-status-registrada{background:#e8f0fc;color:#274d82;border-color:#d2e1f5}
+.vac-period-cell>small{display:block;font-size:.68rem;color:var(--text-secondary,#64748b);margin-bottom:3px}
+.vac-period-cell strong{white-space:nowrap}

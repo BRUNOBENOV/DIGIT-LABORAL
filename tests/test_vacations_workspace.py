@@ -169,3 +169,36 @@ def test_other_table_filters_remain_intact_and_vacation_filters_not_duplicated()
     assert 'panel.hasAttribute("data-server-search")' in experience_js
     assert 'table:not([data-ui-no-enhance])' in ui_js
     assert 'name="q"' in html
+
+
+def test_vacation_periods_unify_exact_duplicate_with_original_support(web_case):
+    client, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2020, 7, 19)
+    source = {"source":"LSVAC","source_row":1,"company_code":"1","employee_code":"200",
+              "legacy_key":"matching-vac","source_hash":"a"*64,
+              "period_from":"2025-07-19","period_to":"2026-07-19",
+              "vacation_start":"2026-10-26","vacation_end":"2026-11-07",
+              "days":12,"vacation_amount":"1404923.08"}
+    event = EmployeeEvent(employee_id=employee.id,event_type=EVENT_TYPE,title="Vacaciones",
+        detail=MARKER+json.dumps(source),effective_date=date(2026,10,26),created_by="test")
+    item=Vacation(employee_id=employee.id,period_year=2026,entitled_days=12,used_days=12,
+        status="Completada",start_date=date(2026,10,26),end_date=date(2026,11,7))
+    db.add_all([event,item]);db.commit()
+    scope={"company_id":company.id,"employee_id":employee.id}
+    result=vacation_history_page(db,{company.id},**scope)
+    assert result["total"]==1
+    row=result["rows"][0]
+    assert row["period_from"]==date(2025,7,19)
+    assert row["period_to"]==date(2026,7,19)
+    assert row["support_url"]==f"/app/vacations/history/{event.id}"
+    assert vacation_history_page(db,{company.id},q=employee.full_name,**scope)["total"]==1
+    page=client.get("/app/vacations",params=scope)
+    assert page.status_code==200
+    markup=BeautifulSoup(page.text,"html.parser").select_one("#vacations-records")
+    assert "19/07/2025" in markup.text and "19/07/2026" in markup.text
+    assert "26/10/2026" in markup.text and "07/11/2026" in markup.text
+    assert "Ver respaldo" in markup.text
+    assert db.get(EmployeeEvent,event.id) is not None
+    # Do not collapse if days differ.
+    item.used_days=11;db.commit()
+    assert vacation_history_page(db,{company.id},**scope)["total"]==2

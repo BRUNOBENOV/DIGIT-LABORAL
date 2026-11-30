@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Vacaciones #{{ event.id }} | DIGIT-LABORAL{% endblock %}
-{% block page_name %}Historial de vacaciones{% endblock %}
+{% block page_name %}Detalle de vacaciones{% endblock %}
 {% block content %}
 <style>
 .legacy-record{max-width:1070px;margin:0 auto}
@@ -18,7 +18,7 @@
 </style>
 <div class="legacy-record">
   <header class="legacy-record-header">
-    <small style="letter-spacing:.11em">DIGIT-LABORAL · HISTORIAL DE VACACIONES</small>
+    <small style="letter-spacing:.11em">DIGIT-LABORAL · REGISTRO DE VACACIONES</small>
     <h1>Registro de vacaciones #{{ event.id }}</h1>
     <p>Movimiento conservado en el historial de DIGIT-LABORAL y vinculado al expediente del funcionario.</p>
   </header>
@@ -63,13 +63,13 @@
       <div><dt>Fila original del archivo</dt><dd>{{ source.source_row if source.source_row is not none else 'Sin dato' }}</dd></div>
     </dl>
   </section>
-  <section class="panel" style="padding:18px;margin-top:13px">
-    <div class="panel-head"><div><span>TRAZABILIDAD</span><h2>Integridad del registro</h2></div></div>
+  <details class="panel" style="padding:18px;margin-top:13px">
+    <summary><b>Respaldo e integridad del registro</b></summary>
     <dl class="legacy-record-facts">
       <div><dt>Identificador de respaldo</dt><dd style="font-size:.76rem">{{ source.legacy_key }}</dd></div>
       <div><dt>Huella SHA-256</dt><dd style="font-size:.68rem">{{ source.source_hash }}</dd></div>
       <div><dt>Importado por</dt><dd>{{ event.created_by or 'Sistema' }}</dd></div>
     </dl>
-  </section>
+  </details>
 </div>
 {% endblock %}

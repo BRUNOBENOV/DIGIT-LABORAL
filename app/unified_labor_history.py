@@ -443,9 +443,6 @@ def vacation_history_page(
         live = live.where(Vacation.employee_id == employee_id)
         archive = archive.where(EmployeeEvent.employee_id == employee_id)
 
-    matches = matching_vacation_evidence(db, live, archive) if source == "all" and status in {"all","Completada"} and not q.strip() else {}
-    if matches:
-        archive = archive.where(EmployeeEvent.id.not_in(matches.values()))
     term = q.strip().lower()
     if term:
         # Buscar por nombre, CI, legajo y año/período histórico en toda la base,
@@ -465,6 +462,9 @@ def vacation_history_page(
             person, func.lower(EmployeeEvent.detail).contains(term, autoescape=True)
         ))
 
+    matches = matching_vacation_evidence(db, live, archive) if source == "all" and status in {"all","Completada"} else {}
+    if matches:
+        archive = archive.where(EmployeeEvent.id.not_in(matches.values()))
     if source == "current":
         archive = archive.where(False)
     elif source == "imported":
