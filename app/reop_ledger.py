@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 MONTH = re.compile(r"20\d{2}-(?:0[1-9]|1[0-2])")
 PATRONAL = re.compile(r"[0-9]{1,20}")
-LABELS = {"multiple": "Revisar duplicados", "different": "Importe diferente", "awaiting": "Enviada o en importación · verificar listado", "missing": "Falta cargar",
+LABELS = {"multiple": "Revisar duplicados", "different": "Importe diferente", "awaiting": "Importada, falta verificar en el listado o importación en curso", "missing": "Falta cargar",
           "extra": "Solo en REOP", "unchecked": "Sin verificar", "same": "Ya coincide"}
 STAGES = {"prepare": "Falta preparar", "ready": "Lista para importar",
           "imported": "Importada, falta verificar", "confirmed": "Confirmada en REOP"}
