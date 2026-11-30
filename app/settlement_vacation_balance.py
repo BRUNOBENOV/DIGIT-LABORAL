@@ -1,0 +1,119 @@
+"""Conservative, versioned proposal of acquired vacation balances for an exit."""
+from collections import defaultdict
+from datetime import date
+import hashlib
+import json
+from sqlalchemy import select
+
+from .labor_calculator import anniversary, completed_years, CalculationError
+from .labor_rules import vacation_entitlement_days
+from .models import Vacation, EmployeeEvent, FinalSettlement
+from .legacy_vacation_import import EVENT_TYPE, event_legacy_data
+from .vacation_integration import INACTIVE, is_integrated
+from .unified_labor_history import vacation_period_dates
+
+
+def proposal(db, employee, end, reason):
+    if end < employee.admission_date:
+        raise ValueError("Fecha de egreso anterior al ingreso.")
+    records=list(db.scalars(select(Vacation).where(Vacation.employee_id==employee.id).order_by(Vacation.id)))
+    events=list(db.scalars(select(EmployeeEvent).where(EmployeeEvent.employee_id==employee.id,
+        EmployeeEvent.event_type==EVENT_TYPE).order_by(EmployeeEvent.id)))
+    paid=list(db.scalars(select(FinalSettlement.id).where(FinalSettlement.employee_id==employee.id,
+        FinalSettlement.company_id==employee.company_id,FinalSettlement.status=="Pagada")))
+    errors=[]
+    if paid:
+        errors.append("Hay una liquidación final pagada en el legajo; revisar posibles compensaciones anteriores.")
+    groups=defaultdict(list)
+    active=[r for r in records if r.status not in INACTIVE]
+    for r in active:
+        groups[r.period_year].append(r)
+    for event in events:
+        data=event_legacy_data(event) or {}
+        marker=f"[vacation-source:{event.id}]"
+        matches=[r for r in active if r.status=="Completada" and r.start_date and r.end_date
+            and data.get("vacation_start")==r.start_date.isoformat() and data.get("vacation_end")==r.end_date.isoformat()
+            and data.get("days")==r.used_days and r.used_days>0
+            and tuple(data.get(k) for k in ("period_from","period_to"))==tuple(
+                x.isoformat() if x else None for x in vacation_period_dates(employee,r.period_year))]
+        if len(matches)!=1:
+            errors.append(f"Respaldo #{event.id} sin movimiento operativo equivalente único.")
+    seen=[]
+    rows=[]
+    for n in range(1,completed_years(employee.admission_date,end)+1):
+        acquired=anniversary(employee.admission_date,n)
+        deadline=anniversary(employee.admission_date,years=n,months=6)
+        minimum=int(vacation_entitlement_days(employee.admission_date,acquired).value)
+        group=groups.pop(acquired.year,[])
+        grants=[r for r in group if not is_integrated(r)]
+        used=0
+        # A single explicit grant, or completed imported goce covering the full minimum.
+        entitlement=max(minimum,grants[0].entitled_days) if len(grants)==1 else minimum
+        if len(grants)>1 or (grants and grants[0].entitled_days<minimum):
+            errors.append(f"{acquired.year}: concesiones múltiples o inferiores al mínimo; conciliar.")
+        for r in group:
+            if r.status!="Completada":
+                errors.append(f"{acquired.year}: movimiento no completado; verificar saldo y goce.")
+                continue
+            if not 0<=r.used_days<=r.entitled_days:
+                errors.append(f"{acquired.year}: días registrados incoherentes.")
+                continue
+            if r.used_days:
+                if (not r.start_date or not r.end_date or r.start_date<acquired or
+                    r.start_date>r.end_date or r.end_date>end or r.used_days>(r.end_date-r.start_date).days+1):
+                    errors.append(f"{acquired.year}: fechas de goce incompatibles.")
+                    continue
+                if any(r.start_date<=b and r.end_date>=a for a,b in seen):
+                    errors.append(f"{acquired.year}: fechas superpuestas.")
+                seen.append((r.start_date,r.end_date))
+                if not r.paid_amount or not r.payment_date or r.payment_date>end:
+                    errors.append(f"{acquired.year}: remuneración vacacional sin respaldo de pago suficiente.")
+                used+=r.used_days
+        if not grants and used<minimum:
+            errors.append(f"{acquired.year}: no hay concesión anual explícita ni goce completo documentado.")
+        if used>entitlement:
+            errors.append(f"{acquired.year}: días usados superiores a la concesión.")
+        balance=max(0,entitlement-used)
+        # The statutory double scenario is supported only for explicit dismissal;
+        # other contested causes remain manual.
+        double=balance if reason=="dismissal" and end>deadline else 0
+        if balance and end>deadline and reason in {"justified","worker_justified","other"}:
+            errors.append(f"{acquired.year}: revisar procedencia de compensación doble por causal.")
+        rows.append(dict(year=acquired.year,acquired=acquired.isoformat(),deadline=deadline.isoformat(),
+            entitlement=entitlement,used=used,simple=balance-double,double=double))
+    if groups:
+        errors.append("Hay movimientos asignados a años sin aniversario adquirido al egreso.")
+    simple=sum(r["simple"] for r in rows);double=sum(r["double"] for r in rows)
+    if max(simple,double)>365:
+        errors.append("Saldo superior al límite del formulario; revisar individualmente.")
+    payload=[employee.id,employee.company_id,employee.admission_date.isoformat(),end.isoformat(),reason,
+        rows,errors,paid,[(r.id,r.period_year,r.status,r.entitled_days,r.used_days,r.start_date,r.end_date,
+        r.paid_amount,r.payment_date,r.notes) for r in records],[(e.id,e.detail) for e in events]]
+    return dict(rows=rows,errors=errors,simple=simple,double=double,available=not errors,
+        fingerprint=hashlib.sha256(json.dumps(payload,default=str,sort_keys=True).encode()).hexdigest())
+
+
+def verify_selection(db,employee,data,*,apply=False):
+    if data.get("kind")!="settlement" or data.get("vacation_balance_confirmed")!="on":
+        return None
+    if not employee:
+        raise CalculationError("Seleccioná un funcionario para aplicar el saldo.", "pending_days")
+    try:
+        end=date.fromisoformat(data.get("end_date",""))
+        if data.get("start_date")!=employee.admission_date.isoformat():
+            raise ValueError("La fecha de ingreso no coincide con el vínculo.")
+        result=proposal(db,employee,end,data.get("reason"))
+    except (ValueError,TypeError) as exc:
+        raise CalculationError(str(exc),"pending_days") from exc
+    if not result["available"] or result["fingerprint"]!=data.get("vacation_balance_fingerprint"):
+        raise CalculationError("El saldo vacacional cambió o no está conciliado. Actualizá la propuesta o revisá manualmente.","pending_days")
+    evidence="Períodos con saldo doble: "+", ".join(str(r["year"]) for r in result["rows"] if r["double"])+"; goce y vencimientos revisados."
+    if apply:
+        data["pending_days"]=str(result["simple"])
+        data["double_days"]=str(result["double"])
+        data["vacation_double_confirmed"]="on" if result["double"] else ""
+        data["vacation_double_evidence"]=evidence if result["double"] else ""
+    elif (data.get("pending_days")!=str(result["simple"]) or data.get("double_days")!=str(result["double"])
+          or (result["double"] and (data.get("vacation_double_confirmed")!="on" or data.get("vacation_double_evidence")!=evidence))):
+        raise CalculationError("Los días guardados difieren del saldo confirmado.","pending_days")
+    return result

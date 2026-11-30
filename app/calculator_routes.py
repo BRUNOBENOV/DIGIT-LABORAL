@@ -186,7 +186,15 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
         from .historical_notice_context import notice_history_summary
         historic_vacations = historical_vacation_summary(db, private["employee"].id)
         historic_notices = notice_history_summary(db, private["employee"].id)
-    ctx.update(historical_vacation_overview=historic_vacations,
+    vacation_proposal=None
+    if kind=="settlement" and db is not None and private.get("employee"):
+        from .settlement_vacation_balance import proposal
+        try:
+            vacation_proposal=proposal(db,private["employee"],date.fromisoformat(ctx["values"]["end_date"]),ctx["values"].get("reason"))
+        except (ValueError,TypeError):
+            pass
+    ctx.update(vacation_proposal=vacation_proposal,
+               historical_vacation_overview=historic_vacations,
                historical_notice_overview=historic_notices)
     # Same traceability stream as the calculation module, including old and
     # current records; no historical source is promoted to an approved calculation.
@@ -311,7 +319,15 @@ def calculate_scoped(data, db, scoped):
     proposal = verify_average_selection(db, scoped.get("employee"), data)
     annual = verify_annual_selection(db, scoped.get("employee"), data)
     judicial = verify_judicial_document(db, scoped.get("employee"), data)
+    from .settlement_vacation_balance import verify_selection
+    vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None), proposal), annual), judicial)
+    if vacation:
+        result["vacation_provenance"]={k:vacation[k] for k in ("rows","simple","double","fingerprint")}
+        result["facts"].append({"label":"Vacaciones causadas conciliadas","value":f"{vacation['simple']} simples · {vacation['double']} dobles"})
+    if data.get("kind")=="settlement":
+        from .settlement_dos_comparison import compare
+        result["dos_comparison"]=compare(db,scoped.get("employee"),data,result)
     if novelties and novelties["events"]:
         result["facts"].append({"label": "Novedades del período", "value": str(len(novelties["events"]))})
         result["facts"].append({"label": "Ausencias sin goce verificadas", "value": str(novelties["unpaid_days"])})

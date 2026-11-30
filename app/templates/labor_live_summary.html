@@ -1,5 +1,5 @@
 <section class="dl-live-summary" aria-labelledby="live-summary-title" data-live-summary data-preview-url="{{ '/app/liquidaciones/calcular' if private else '/herramientas/calcular' }}" data-has-result="{{ 'true' if result else 'false' }}">
-  <div class="dl-summary-heading"><h2 id="live-summary-title">Resumen en vivo</h2><span class="dl-summary-badge" data-summary-badge>{{ 'Parcial' if live_summary and live_summary.partial else 'Calculado' if result else 'Pendiente' }}</span></div>
+  <div class="dl-summary-heading"><h2 id="live-summary-title">{{ 'Liquidación · resumen de conceptos' if kind=='settlement' else 'Resumen en vivo' }}</h2><span class="dl-summary-badge" data-summary-badge>{{ 'Parcial' if live_summary and live_summary.partial else 'Calculado' if result else 'Pendiente' }}</span></div>
   <div class="dl-summary-total {{ 'is-partial' if live_summary and live_summary.partial else '' }}" data-summary-total>
     <span data-summary-label>{{ live_summary.label if live_summary else 'Total a cobrar' }}</span>
     <output data-summary-value="net">{{ 'Gs. ' ~ (live_summary.net|gs) if live_summary else '—' }}</output>
