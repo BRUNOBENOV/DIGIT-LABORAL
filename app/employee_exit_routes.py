@@ -291,6 +291,13 @@ async def register_exit(
         status_code=303,
     )
 
+def _prepared_rehire_rows(db, employee):
+    from .employment_period_service import periods_for_employee, period_salary_on
+    return [{"id": p.id, "admission": p.admission_date, "position": p.position,
+             "salary": period_salary_on(db, p, p.admission_date)}
+            for p in periods_for_employee(db, employee.id) if p.status == "Preparado"]
+
+
 @router.get("/app/employees/{employee_id}/rehire")
 def rehire_form(employee_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador", "contador")),
@@ -300,7 +307,7 @@ def rehire_form(employee_id: int, request: Request,
     if employee.status != "Desvinculado" or employee.company.status == "Archivada":
         raise HTTPException(409, "Solo se puede revisar el reingreso de un legajo desvinculado en una empresa activa.")
     return core.render(request, "employee_rehire.html", db, user, employee=employee,
-        proposal=None, error="", new_admission="", initial_salary="")
+        proposal=None, error="", new_admission="", initial_salary="", prepared_periods=_prepared_rehire_rows(db, employee))
 
 
 @router.post("/app/employees/{employee_id}/rehire/preview")
@@ -344,10 +351,57 @@ def rehire_preview(employee_id: int, request: Request,
     except ValueError as exc:
         error = str(exc)
     response = core.render(request, "employee_rehire.html", db, user, employee=employee,
-        proposal=proposal, error=error, new_admission=new_admission, initial_salary=initial_salary)
+        proposal=proposal, error=error, new_admission=new_admission, initial_salary=initial_salary, prepared_periods=_prepared_rehire_rows(db, employee))
     if error:
         response.status_code = 422
     return response
+
+
+@router.post("/app/employees/{employee_id}/rehire/prepare")
+def persist_rehire_proposal(employee_id: int, new_admission: date = Form(...),
+    initial_salary: int = Form(...), position: str = Form(...),
+    expected_admission: date = Form(...), expected_termination: date = Form(...),
+    acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .employment_period_service import prepare_rehire
+    if acknowledgment != "prepare":
+        raise HTTPException(422, "Confirmá que se guardará solamente una propuesta, sin alta definitiva.")
+    try:
+        period = prepare_rehire(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            new_admission=new_admission, initial_salary=initial_salary, position=position,
+            today=current_paraguay_date(), actor=user.email,
+            expected_admission=expected_admission, expected_termination=expected_termination)
+        core.write_audit(db, user, "preparar_reingreso", "funcionario", str(employee_id),
+            f"Período #{period.id}; ingreso propuesto {new_admission}; salario Gs. {initial_salary}. Sin activación.")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/rehire?prepared=1", status_code=303)
+
+
+@router.post("/app/employees/{employee_id}/rehire/{period_id}/cancel")
+def cancel_rehire_proposal(employee_id: int, period_id: int,
+    acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .employment_period_service import cancel_prepared_rehire
+    if acknowledgment != "cancel":
+        raise HTTPException(422, "Confirmá la cancelación de la propuesta.")
+    try:
+        cancel_prepared_rehire(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user), period_id=period_id)
+        core.write_audit(db, user, "cancelar_propuesta_reingreso", "funcionario", str(employee_id),
+            f"Propuesta #{period_id} cancelada; vínculo cerrado conservado.")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/rehire?cancelled=1", status_code=303)
 
 
 @router.post("/app/employees/{employee_id}/reactivate")
