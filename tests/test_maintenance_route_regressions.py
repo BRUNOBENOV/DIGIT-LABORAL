@@ -75,6 +75,7 @@ def test_archived_codes_are_reserved_not_available(web_case):
 def test_duplicate_document_api_rejects_without_changing_existing_legajo(web_case):
     client, db, _, company, employee, _ = web_case
     employee.contract_type = "Contrato histórico QA"
+    employee.position = "Auxiliar QA"
     db.commit()
     csrf = token(client)
     headers = {"X-CSRF-Token": csrf, "Accept": "application/json"}
