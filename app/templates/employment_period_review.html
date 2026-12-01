@@ -4,7 +4,7 @@
 {% block content %}
 <a class="back-link dark" href="/app/employees/{{ review.employee.id }}#employment-periods">← Volver al expediente</a>
 <section class="panel">
-  <div class="panel-head"><div><span>CONTROL POR VÍNCULO · SOLO CONSULTA</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
+  <div class="panel-head"><div><span>CONTROL POR VÍNCULO · CONCILIACIÓN</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
   <p class="alert">Esta conciliación no activa reingresos, no liquida importes ni comunica altas a organismos externos. La antigüedad requiere reconocimiento explícito.</p>
   {% for p in review.periods %}
   <article class="panel">
@@ -16,6 +16,18 @@
       <div><dt>Referencia anual vacacional (no saldo)</dt><dd>{{ p.vacation_reference if p.vacation_reference is not none else 'Sin determinar' }}</dd></div>
       <div><dt>Liquidación final vinculada</dt><dd>{% if p.settlement_id %}<a href="/app/final-settlements/{{ p.settlement_id }}">#{{ p.settlement_id }} · {{ p.settlement_status }}</a>{% if p.settlement_status in ['Aprobada','Pagada'] %} · Gs. {{ p.settlement_amount|gs }}{% endif %}{% else %}Sin liquidación identificada{% endif %}</dd></div>
     </dl>
+    {% if p.seniority_from %}
+      <p>Fecha reconocida: {{ p.seniority_from|fecha }}{% if p.status == 'Preparado' %} · Aún sin efectos operativos{% endif %}</p>
+    {% elif user.role in ['administrador','contador'] %}
+      <details><summary>Registrar antigüedad reconocida</summary>
+      <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/period-review/{{ p.id }}/seniority">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Fecha reconocida<input name="seniority_from" type="date" max="{{ p.admission.isoformat() }}" required></label>
+        <label>Fundamento documental<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+        <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo la fecha según el respaldo. No implica alta ni recálculo.</label>
+        <button class="btn outline" type="submit">Registrar reconocimiento</button>
+      </form></details>
+    {% endif %}
     {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
   </article>
   {% else %}<p>No hay vínculos persistentes registrados. La ficha histórica permanece intacta.</p>{% endfor %}
