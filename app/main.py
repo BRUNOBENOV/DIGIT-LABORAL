@@ -1120,6 +1120,10 @@ def _employee_for_edit(db: Session, user: User, employee_id: int) -> Employee:
 def _apply_employee_edit(db: Session, employee: Employee, values: dict, user: User) -> None:
     old_code = employee.employee_code
     old_admission = employee.admission_date
+    if values["admission_date"] != old_admission:
+        from .employment_period_service import periods_for_employee
+        if periods_for_employee(db, employee.id):
+            raise HTTPException(409, "El legajo tiene períodos laborales registrados. No se puede alterar el ingreso desde Editar ficha.")
     _apply_employee_payload(db, employee, values, user)
     detail = f"Legajo {old_code} → {employee.employee_code}; {employee.full_name}"
     if old_admission != employee.admission_date:
