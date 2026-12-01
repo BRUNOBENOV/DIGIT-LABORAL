@@ -144,6 +144,26 @@
     <div><dt>Egreso de la ficha</dt><dd>{{ employee.termination_date|fecha if employee.termination_date else 'Sin fecha registrada' }}</dd></div>
     <div><dt>Estado registrado</dt><dd>{{ employee.status }}</dd></div>
   </dl>
+  {% if saved_periods %}
+  <h3>Períodos registrados</h3>
+  <div class="compact-list">
+    {% for period in saved_periods %}
+    <div><div>
+      <b>Vínculo #{{ period.id }} · {{ period.status }}</b>
+      <small>{{ period.admission_date|fecha }} — {{ period.termination_date|fecha if period.termination_date else 'Sin egreso registrado' }} · {{ period.position }}</small>
+      {% if period.status == 'Preparado' %}<small>Propuesta sin alta ni efectos en nómina.</small>{% endif %}
+      <small>Antigüedad reconocida: {{ period.seniority_from|fecha if period.seniority_from else 'Pendiente de revisión' }}</small>
+      {% if period.employee_exit_id %}<small>Egreso formal #{{ period.employee_exit_id }}</small>{% endif %}
+      <details><summary>Salarios de este vínculo</summary>
+        {% for change in period_salaries.get(period.id, []) %}
+          <p>{{ change.effective_from|fecha }} · Gs. {{ change.amount|gs }} · {{ change.source }}</p>
+        {% else %}<p>Sin historial salarial fechado; no se presume un importe.</p>{% endfor %}
+      </details>
+    </div></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <h3>Antecedentes importados (referencia)</h3>
   {% if historical_periods %}
   <div class="compact-list">
     {% for period in historical_periods %}
