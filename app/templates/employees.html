@@ -291,12 +291,10 @@
   let loadedEmployeeId = null;
   let requestSequence = 0;
   let lookupTimer = null;
-  let lookupState = "";
   let checkedKey = "";
   function setFeedback(message, state) {
     feedback.textContent = message;
     feedback.dataset.state = state || "";
-    lookupState = state || "";
   }
   function syncOptions(select, companyId) {
     if (!select) return;
@@ -389,7 +387,7 @@
   async function lookupCode() {
     const code = codeInput.value.trim();
     const companyId = companySelect.value;
-    if (checkedKey === companyId + ":" + code && lookupState === "success") return;
+    if (checkedKey === companyId + ":" + code && checkedKey) return;
     const seq = ++requestSequence;
     checkedKey = "";
     if (loadedCode && code !== loadedCode) setCreateMode(true);
@@ -435,6 +433,10 @@
   });
   codeInput.addEventListener("blur", lookupCode);
   companySelect.addEventListener("change", function () {
+    window.clearTimeout(lookupTimer);
+    ++requestSequence;
+    checkedKey = "";
+    setFeedback("", "");
     if (loadedEmployeeId) setCreateMode(true);
     syncCompanyOptions();
     if (codeInput.value.trim()) lookupCode();
@@ -452,7 +454,7 @@
       setFeedback("Completá el nombre, la cédula y el cargo.", "error");
       return;
     }
-    if (!companySelect.value || checkedKey !== companySelect.value + ":" + codeInput.value.trim() || lookupState !== "success") {
+    if (!companySelect.value || checkedKey !== companySelect.value + ":" + codeInput.value.trim()) {
       setFeedback("Confirmá el Código Legajo y esperá la consulta antes de guardar.", "error");
       return;
     }
@@ -476,8 +478,6 @@
       window.location.href = "/app/employees/" + result.id;
     } catch(error) {
       setFeedback(error.message || "No se confirmó el guardado.", "error");
-      // Keep the validated code usable after correcting another field.
-      lookupState = "success";
       submit.disabled = false;
       submit.textContent = label;
     }
@@ -513,6 +513,10 @@
     button.addEventListener("click", async function () {
       const target = document.getElementById("employeeModal");
       if (!target) return;
+      window.clearTimeout(lookupTimer);
+      ++requestSequence;
+      checkedKey = "";
+      setFeedback("", "");
       setCreateMode(true);
       try {
         if (window.DigitEntitySelect) await window.DigitEntitySelect.setValue(companySelect, button.dataset.employeeCompany);
