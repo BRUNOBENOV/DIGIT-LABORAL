@@ -291,6 +291,65 @@ async def register_exit(
         status_code=303,
     )
 
+@router.get("/app/employees/{employee_id}/rehire")
+def rehire_form(employee_id: int, request: Request,
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    employee = _allowed_employee(db, user, employee_id)
+    if employee.status != "Desvinculado" or employee.company.status == "Archivada":
+        raise HTTPException(409, "Solo se puede revisar el reingreso de un legajo desvinculado en una empresa activa.")
+    return core.render(request, "employee_rehire.html", db, user, employee=employee,
+        proposal=None, error="", new_admission="", initial_salary="")
+
+
+@router.post("/app/employees/{employee_id}/rehire/preview")
+def rehire_preview(employee_id: int, request: Request,
+    new_admission: str = Form(""), initial_salary: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .employee_rehire import propose_rehire
+    from .models import SalaryHistory
+    employee = _allowed_employee(db, user, employee_id)
+    record = latest_exit(db, employee.id)
+    settlement = db.scalar(select(FinalSettlement).where(
+        FinalSettlement.employee_exit_id == record.id,
+        FinalSettlement.employee_id == employee.id,
+        FinalSettlement.company_id == employee.company_id,
+    )) if record else None
+    proposal = None
+    error = ""
+    try:
+        if record and record.company_id != employee.company_id:
+            raise ValueError("El egreso no corresponde a la empresa del legajo.")
+        try:
+            admission = date.fromisoformat(new_admission)
+            amount = int(initial_salary)
+        except ValueError:
+            raise ValueError("Ingresá una fecha válida y un salario entero en guaraníes.") from None
+        later_salary = bool(employee.termination_date and db.scalar(select(SalaryHistory.id).where(
+            SalaryHistory.employee_id == employee.id,
+            SalaryHistory.effective_from > employee.termination_date,
+        ).limit(1)))
+        proposal = propose_rehire(
+            employee_status=employee.status, company_status=employee.company.status,
+            former_admission=employee.admission_date, former_termination=employee.termination_date,
+            new_admission=admission, initial_salary=amount,
+            prior_salary=salary_at(db, employee, employee.termination_date) if employee.termination_date else 0,
+            today=current_paraguay_date(), exit_status=record.status if record else None,
+            exit_date=record.effective_date if record else None, exit_reason=record.reason if record else None,
+            settlement_status=settlement.status if settlement else None, later_salary_exists=later_salary,
+        )
+    except ValueError as exc:
+        error = str(exc)
+    response = core.render(request, "employee_rehire.html", db, user, employee=employee,
+        proposal=proposal, error=error, new_admission=new_admission, initial_salary=initial_salary)
+    if error:
+        response.status_code = 422
+    return response
+
+
 @router.post("/app/employees/{employee_id}/reactivate")
 def reactivate_employee(
     employee_id: int,

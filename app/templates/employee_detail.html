@@ -124,6 +124,9 @@
       {% elif can_reactivate %}
         {% include 'components/employee_reactivate_form.html' %}
       {% endif %}
+      {% if employee.status == 'Desvinculado' and employee.company.status != 'Archivada' %}
+        <a class="btn outline full" href="/app/employees/{{ employee.id }}/rehire" style="margin-top:12px">Prevalidar nuevo reingreso</a>
+      {% endif %}
       {% if employee.status == 'Archivado' %}
         <form method="post" action="/app/employees/{{ employee.id }}/restore" style="margin-top:12px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn outline full" type="submit">Restaurar legajo</button></form>
       {% else %}

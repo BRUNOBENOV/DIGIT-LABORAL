@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Prevalidar reingreso | Digit Laboral{% endblock %}
+{% block page_name %}Prevalidación de reingreso{% endblock %}
+{% block content %}
+<a class="back-link dark" href="/app/employees/{{ employee.id }}">← Volver al expediente</a>
+<section class="panel">
+  <div class="panel-head"><div><span>NUEVA RELACIÓN LABORAL</span><h2>{{ employee.full_name }}</h2><p>{{ employee.company.legal_name }} · Legajo {{ employee.employee_code }}</p></div></div>
+  <p>Esta vista previa no modifica el legajo, no registra el alta ni altera la liquidación anterior.</p>
+  {% if error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/app/employees/{{ employee.id }}/rehire/preview" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Nuevo ingreso<input name="new_admission" type="date" value="{{ new_admission }}" required></label>
+    <label>Salario inicial (Gs.)<input name="initial_salary" type="number" min="1" max="2147483647" step="1" value="{{ initial_salary }}" required></label>
+    <div class="form-actions span-2"><button class="btn primary" type="submit">Prevalidar reingreso</button></div>
+  </form>
+</section>
+{% if proposal %}
+<section class="panel">
+  <div class="panel-head"><div><span>COMPARACIÓN SIN GUARDAR</span><h2>Vínculos laborales</h2></div></div>
+  <dl class="info-list">
+    <div><dt>Ingreso anterior</dt><dd>{{ proposal.former_admission|fecha }}</dd></div>
+    <div><dt>Egreso anterior</dt><dd>{{ proposal.former_termination|fecha }}</dd></div>
+    <div><dt>Salario anterior al egreso (referencia)</dt><dd>Gs. {{ proposal.prior_salary|gs }}</dd></div>
+    <div><dt>Nuevo ingreso propuesto</dt><dd>{{ proposal.new_admission|fecha }}</dd></div>
+    <div><dt>Nuevo salario inicial propuesto</dt><dd>Gs. {{ proposal.initial_salary|gs }}</dd></div>
+    <div><dt>Días entre ambos vínculos (sin contar ingreso y egreso)</dt><dd>{{ proposal.gap_days }}</dd></div>
+  </dl>
+  {% for warning in proposal.warnings %}<p role="note">{{ warning }}</p>{% endfor %}
+  <p><b>Prevalidación solamente.</b> El alta definitiva aún no está habilitada.</p>
+</section>
+{% endif %}
+{% endblock %}
