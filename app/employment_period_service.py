@@ -106,3 +106,55 @@ def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
         source="Salario inicial propuesto", created_by=actor))
     db.flush()
     return new_period
+
+
+def calculation_period_context(db: Session, *, employee_id: int, allowed_company_ids,
+                               period_id: int, reference_date: date):
+    """Resolve explicit inputs for a future calculation adapter, fail closed.
+
+    A prepared rehire cannot participate in a calculation. Legal seniority is
+    distinct from admission and is never inferred by this adapter. Consumers
+    must still scope leave and payroll evidence to the resolved period.
+    """
+    employee = db.scalar(select(Employee).where(
+        Employee.id == employee_id, Employee.company_id.in_(allowed_company_ids),
+    ))
+    if employee is None:
+        raise ValueError("Funcionario no encontrado.")
+    periods = periods_for_employee(db, employee.id)
+    period = period_on(periods, reference_date)
+    if period is None or period.id != period_id:
+        raise ValueError("La fecha no pertenece al período laboral seleccionado y vigente o cerrado.")
+    if period.employee_exit_id:
+        exit_record = db.get(EmployeeExit, period.employee_exit_id)
+        if (not exit_record or exit_record.employee_id != employee.id
+                or exit_record.company_id != employee.company_id
+                or exit_record.status != "Efectivo"
+                or exit_record.effective_date != period.termination_date):
+            raise ValueError("El egreso no coincide con el período seleccionado.")
+    salary = period_salary_on(db, period, reference_date)
+    return {
+        "employee_id": employee.id, "company_id": employee.company_id,
+        "employment_period_id": period.id, "admission_date": period.admission_date,
+        "termination_date": period.termination_date, "seniority_from": period.seniority_from,
+        "employee_exit_id": period.employee_exit_id, "salary": salary,
+        "salary_verified": salary is not None,
+        "seniority_verified": period.seniority_from is not None,
+    }
+
+
+def payroll_period_intersections(periods, start: date, end: date):
+    """Return actual employment intervals; never prorate or include proposals."""
+    if end < start:
+        raise ValueError("Rango mensual inválido.")
+    result = []
+    for period in sorted(periods, key=lambda p: (p.admission_date, p.id)):
+        if period.status not in {"Vigente", "Cerrado"}:
+            continue
+        first, last = max(start, period.admission_date), min(end, period.termination_date or end)
+        if first > last:
+            continue
+        if result and first <= result[-1]["end"]:
+            raise ValueError("Períodos superpuestos en la nómina; requiere revisión.")
+        result.append({"employment_period_id": period.id, "start": first, "end": last})
+    return result
