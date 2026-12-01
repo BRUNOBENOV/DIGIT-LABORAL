@@ -4013,6 +4013,15 @@ def employee_detail_page(
     vacations = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id).order_by(Vacation.period_year.desc())))
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.employee_id == employee.id).order_by(PayrollLine.id.desc()).limit(24)))
     deadlines = list(db.scalars(select(LaborDeadline).where(LaborDeadline.employee_id == employee.id).order_by(LaborDeadline.due_date)))
+    from .employment_period_service import periods_for_employee
+    from .models import EmploymentPeriodSalary
+    saved_periods = periods_for_employee(db, employee.id)
+    period_salaries = {}
+    if saved_periods:
+        for change in db.scalars(select(EmploymentPeriodSalary).where(
+            EmploymentPeriodSalary.employment_period_id.in_([p.id for p in saved_periods])
+        ).order_by(EmploymentPeriodSalary.effective_from.desc(), EmploymentPeriodSalary.id.desc())):
+            period_salaries.setdefault(change.employment_period_id, []).append(change)
     historical_event_details = {
         event.id: (
             historical_vacation_detail(event) if event.event_type == LEGACY_VACATION_EVENT_TYPE
@@ -4037,6 +4046,7 @@ def employee_detail_page(
         ),
         historical_event_details=historical_event_details,
         historical_periods=historical_employment_periods(events),
+        saved_periods=saved_periods, period_salaries=period_salaries,
     )
 
 
