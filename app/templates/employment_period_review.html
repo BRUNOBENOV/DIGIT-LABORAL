@@ -40,6 +40,15 @@
       <small>No se han generado, aprobado ni enviado altas a los organismos.</small>
     </section>
     {% endif %}
+    {% if p.entry_review %}
+      <details><summary>Datos patronales y contractuales de entrada</summary>
+      <p>Datos actuales de la ficha y del vínculo; revisar antes de comunicar. Esta vista no genera altas oficiales.</p>
+      {% for issue in p.entry_review.issues %}<p class="alert">{{ issue }}</p>{% endfor %}
+      {% for item in p.entry_review.items %}
+        <p>{{ item.authority }} · Patronal: {{ item.payload.patronal or 'Pendiente' }} · Fecha: {{ item.payload.admission_date }} · Salario inicial: {{ ('Gs. ' ~ (item.payload.initial_salary|gs)) if item.payload.initial_salary is not none else 'Pendiente' }} · {{ item.payload.contract_type }} · {{ item.payload.payment_frequency }}</p>
+      {% endfor %}
+      </details>
+    {% endif %}
     {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
   </article>
   {% else %}<p>No hay vínculos persistentes registrados. La ficha histórica permanece intacta.</p>{% endfor %}

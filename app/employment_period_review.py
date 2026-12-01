@@ -122,8 +122,12 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         if p.status == "Preparado":
             readiness = rehire_readiness(db, employee=employee, periods=periods,
                 proposed=p, salaries=salaries, vacations=vacations, today=today)
+        entry_review = None
+        if p.status in {"Preparado", "Vigente"}:
+            from .rehire_communications import entry_preview
+            entry_review = entry_preview(db, employee, p)
         summaries.append(dict(id=p.id, status=p.status, admission=p.admission_date, termination=p.termination_date,
-            seniority_from=p.seniority_from, readiness=readiness,
+            seniority_from=p.seniority_from, readiness=readiness, entry_review=entry_review,
             service_years=service_years, tenure=tenure, vacation_reference=vacation_reference,
             settlement_id=settlement.id if settlement else None,
             settlement_status=settlement.status if settlement else None,
