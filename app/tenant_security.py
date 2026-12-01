@@ -57,6 +57,8 @@ COMPANY_POLICIES = {
 }
 
 EMPLOYEE_POLICIES = {
+    "employment_periods": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
+    "employment_period_salaries": "employment_period_id IN (SELECT p.id FROM employment_periods p JOIN employees e ON e.id=p.employee_id JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
     "vacations": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
     "aguinaldos": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
     "employee_events": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
