@@ -218,3 +218,58 @@ def test_rehire_readiness_reports_conflicts_without_creating_communications(web_
     assert worker.status == "Desvinculado" and new.status == "Preparado"
     assert settlement.approved_amount == 900000 and record.amount == 1000000
     assert "Control previo al reingreso" in client.get(f"/app/employees/{worker.id}/period-review").text
+
+
+def test_second_exit_closes_only_current_link_and_preserves_first_settlement(web_case):
+    import json
+    from sqlalchemy import select
+    from app.employment_period_service import periods_for_employee
+    from app.employee_exit_routes import latest_exit, latest_settlement
+    from app.models import EmployeeExit, FinalSettlement, GeneratedCertificate, ComplianceEvent
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, _, old_settlement = closed_worker(web_case)
+    worker.ips_contributor = True
+    db.commit()
+    new = proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    first_exit = db.get(EmployeeExit, old.employee_exit_id)
+    # Construct an effective second link for testing only. Activation is not
+    # exposed to users until all consumers are adapted.
+    new.status = "Vigente"
+    new.seniority_from = new.admission_date
+    worker.admission_date = new.admission_date
+    worker.termination_date = None
+    worker.status = "Activo"
+    worker.base_salary = 4000000
+    worker.position = new.position
+    db.commit()
+    assert latest_exit(db, worker.id) is None
+    assert latest_settlement(db, worker.id) is None
+    path = f"/app/employees/{worker.id}"
+    csrf = token(client, path)
+    data = dict(csrf_token=csrf, effective_date="2026-04-30", reason="resignation", initiated_by="Trabajador")
+    response = client.post(path+"/exit", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    db.expire_all()
+    second = latest_exit(db, worker.id)
+    second_settlement = latest_settlement(db, worker.id)
+    assert second.id != first_exit.id and second.status == "Efectivo"
+    assert new.employee_exit_id == second.id and new.status == "Cerrado"
+    assert new.termination_date == date(2026,4,30)
+    assert old.termination_date == date(2025,12,31) and old.employee_exit_id == first_exit.id
+    assert worker.status == "Desvinculado"
+    assert second_settlement.id != old_settlement.id and second_settlement.status == "Pendiente de Cálculo"
+    assert old_settlement.approved_amount == 900000 and old_settlement.status == "Aprobada"
+    cert = db.get(GeneratedCertificate, second.constancia_certificate_id)
+    assert cert.admission_date_snapshot == date(2026,2,1) and cert.salary_snapshot == 4000000
+    events = list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.employee_id==worker.id,
+        ComplianceEvent.source_key.like(f"employee:{worker.id}:exit-workflow:{second.id}:%"))))
+    assert {x.authority for x in events} == {"REOP","REI"}
+    assert all(json.loads(x.payload_json)["employment_period_id"] == new.id for x in events)
+    assert client.post(path+"/exit", data=data, follow_redirects=False).status_code == 409
+    third = proposal(db, company, worker, new_admission=date(2026,5,15))
+    db.commit()
+    assert third.status == "Preparado" and len(periods_for_employee(db,worker.id)) == 3
