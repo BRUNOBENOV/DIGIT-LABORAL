@@ -486,7 +486,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     location = (exc.headers or {}).get("Location")
     if location and 300 <= exc.status_code < 400:
         return RedirectResponse(location, status_code=exc.status_code)
-    if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal")) or (
+    if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal", "/api/employees/", "/api/companies/")) or request.url.path in {"/api/employees", "/api/companies"} or (
         request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"} and "application/json" in request.headers.get("accept", "")
     ):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
@@ -2539,8 +2539,10 @@ def api_company_by_code(
         Company.company_code == company_code,
         Company.id.in_(company_ids_for_user(db, user)),
     ))
-    if not company or company.status == "Archivada":
-        raise HTTPException(404, "No se encontró una empresa activa con ese código en tu espacio de trabajo.")
+    if not company:
+        raise HTTPException(404, "No se encontró una empresa con ese código en tu espacio de trabajo.")
+    if company.status == "Archivada":
+        raise HTTPException(409, "Código reservado por una empresa archivada. Consultá el listado de archivadas antes de registrar otra empresa.")
     return _company_api_record(db, company)
 
 
@@ -2992,14 +2994,15 @@ def api_employee_by_code(
         raise HTTPException(422, "Seleccioná la empresa para consultar el Código Legajo.")
     company = company_allowed(db, user, company_id)
     if company.status == "Archivada":
-        raise HTTPException(404, "La empresa seleccionada está archivada.")
+        raise HTTPException(409, "La empresa seleccionada está archivada. Seleccioná una empresa activa.")
     employee = db.scalar(select(Employee).where(
         Employee.company_id == company.id,
         Employee.employee_code == employee_code,
-        Employee.status != "Archivado",
     ))
     if not employee:
         raise HTTPException(404, "No se encontró un funcionario con ese código en la empresa seleccionada.")
+    if employee.status == "Archivado":
+        raise HTTPException(409, "Código reservado por un legajo archivado. Consultá los archivados y restaurá el expediente si corresponde.")
     return _employee_api_record(db, employee) | {
         "current_salary": salary_at(db, employee, current_paraguay_date()),
     }

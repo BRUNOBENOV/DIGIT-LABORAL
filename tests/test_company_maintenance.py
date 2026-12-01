@@ -175,7 +175,7 @@ def test_api_company_crud_creates_updates_and_archives_with_csrf():
             archived = client.delete(f"/api/companies/{company_id}", headers=headers)
             assert archived.status_code == 200, archived.text
             assert archived.json()["status"] == "Archivada"
-            assert client.get(f"/api/companies/by-code/{code}").status_code == 404
+            assert client.get(f"/api/companies/by-code/{code}").status_code == 409
             all_companies = client.get("/api/companies?include_archived=true")
             assert all_companies.status_code == 200
             assert any(item["id"] == company_id and item["status"] == "Archivada" for item in all_companies.json()["items"])

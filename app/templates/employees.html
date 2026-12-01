@@ -280,7 +280,7 @@
   const defaultAction = "/app/employees";
   const fieldNames = [
     "full_name","document_number","birth_date","nationality","marital_status","phone","email","address",
-    "branch_id","section_id","position","position_category","contract_type","payment_frequency",
+    "branch_id","section_id","position","position_category","admission_date","contract_type","payment_frequency",
     "base_salary","salary_type","work_schedule","shift","weekly_hours","daily_hours","ips_number","ips_contributor","notes"
   ];
   const defaults = {
@@ -291,6 +291,7 @@
   let loadedEmployeeId = null;
   let requestSequence = 0;
   let lookupTimer = null;
+  let checkedKey = "";
   function setFeedback(message, state) {
     feedback.textContent = message;
     feedback.dataset.state = state || "";
@@ -337,7 +338,8 @@
       syncCompanyOptions();
     }
   }
-  async function setEditMode(employee) {
+  async function setEditMode(employee, sequence) {
+    if (sequence !== requestSequence) return;
     loadedCode = String(employee.employee_code);
     loadedEmployeeId = employee.id;
     form.action = "/app/employees/" + employee.id + "/edit";
@@ -348,6 +350,7 @@
     if (archiveButton) archiveButton.hidden = false;
     if (window.DigitEntitySelect) await window.DigitEntitySelect.setValue(companySelect, employee.company_id);
     else companySelect.value = String(employee.company_id);
+    if (sequence !== requestSequence) return;
     companySelect.disabled = true;
     codeInput.value = String(employee.employee_code);
     codeInput.readOnly = true;
@@ -362,6 +365,12 @@
       } else if (name === "ips_contributor") {
         el.value = value ? "true" : "false";
       } else {
+        if (el.tagName === "SELECT" && value !== "" && !Array.from(el.options).some(option => option.value === String(value))) {
+          const option = new Option(String((name === "branch_id" ? employee.branch_name : name === "section_id" ? employee.section_name : value) || value) + " (valor histórico)", String(value));
+          option.dataset.historical = "true";
+          if (name === "branch_id" || name === "section_id") option.dataset.company = String(employee.company_id);
+          el.add(option);
+        }
         el.value = String(value);
       }
     });
@@ -378,11 +387,13 @@
   async function lookupCode() {
     const code = codeInput.value.trim();
     const companyId = companySelect.value;
+    if (checkedKey === companyId + ":" + code && checkedKey) return;
     const seq = ++requestSequence;
+    checkedKey = "";
     if (loadedCode && code !== loadedCode) setCreateMode(true);
     if (!code) { setFeedback("", ""); return; }
     if (!companyId) { setFeedback("Seleccioná una empresa antes de consultar el legajo.", "error"); return; }
-    if (!/^[0-9]+$/.test(code) || Number(code) <= 0) {
+    if (!/^[0-9]+$/.test(code) || Number(code) <= 0 || Number(code) > 2147483647) {
       setFeedback("Ingresá un Código Legajo numérico positivo.", "error");
       return;
     }
@@ -393,6 +404,7 @@
       });
       if (seq !== requestSequence) return;
       if (response.status === 404) {
+        checkedKey = companyId + ":" + code;
         setFeedback("Código disponible para registrar un nuevo funcionario.", "success");
         return;
       }
@@ -401,13 +413,18 @@
         throw new Error(body.detail || "No se pudo consultar el legajo.");
       }
       const employee = await response.json();
-      await setEditMode(employee);
+      if (seq !== requestSequence) return;
+      await setEditMode(employee, seq);
+      if (seq === requestSequence) checkedKey = companySelect.value + ":" + codeInput.value.trim();
     } catch (error) {
       if (seq === requestSequence) setFeedback(error.message || "No se pudo consultar el legajo.", "error");
     }
   }
   codeInput.addEventListener("input", function () {
     window.clearTimeout(lookupTimer);
+    ++requestSequence;
+    checkedKey = "";
+    setFeedback("", "");
     if (loadedEmployeeId) {
       setCreateMode(true);
       codeInput.value = "";
@@ -416,11 +433,16 @@
   });
   codeInput.addEventListener("blur", lookupCode);
   companySelect.addEventListener("change", function () {
+    window.clearTimeout(lookupTimer);
+    ++requestSequence;
+    checkedKey = "";
+    setFeedback("", "");
     if (loadedEmployeeId) setCreateMode(true);
     syncCompanyOptions();
     if (codeInput.value.trim()) lookupCode();
   });
-  form.addEventListener("submit", function (event) {
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
     if (!codeInput.value.trim() || !/^[0-9]+$/.test(codeInput.value.trim()) || Number(codeInput.value) <= 0) {
       event.preventDefault();
       setFeedback("El Código Legajo es obligatorio y debe ser numérico.", "error");
@@ -432,9 +454,32 @@
       setFeedback("Completá el nombre, la cédula y el cargo.", "error");
       return;
     }
-    if (loadedEmployeeId && form.action.indexOf("/edit") === -1) {
-      event.preventDefault();
-      setFeedback("El código ya corresponde a un legajo. Esperá a que termine la consulta o abrí el expediente existente.", "error");
+    if (!companySelect.value || checkedKey !== companySelect.value + ":" + codeInput.value.trim()) {
+      setFeedback("Confirmá el Código Legajo y esperá la consulta antes de guardar.", "error");
+      return;
+    }
+    if (!form.checkValidity()) { form.reportValidity(); return; }
+    const csrf = field("csrf_token").value;
+    const payload = Object.fromEntries(new FormData(form).entries());
+    delete payload.csrf_token;
+    payload.company_id = Number(companySelect.value);
+    const editing = Boolean(loadedEmployeeId);
+    const label = submit.textContent;
+    submit.disabled = true;
+    submit.textContent = "Guardando…";
+    try {
+      const response = await fetch(editing ? "/api/employees/" + loadedEmployeeId : "/api/employees", {
+        method: editing ? "PUT" : "POST", credentials:"same-origin",
+        headers:{"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
+        body:JSON.stringify(payload)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Revisá los datos del formulario.");
+      window.location.href = "/app/employees/" + result.id;
+    } catch(error) {
+      setFeedback(error.message || "No se confirmó el guardado.", "error");
+      submit.disabled = false;
+      submit.textContent = label;
     }
   });
   if (archiveButton) {
@@ -468,6 +513,10 @@
     button.addEventListener("click", async function () {
       const target = document.getElementById("employeeModal");
       if (!target) return;
+      window.clearTimeout(lookupTimer);
+      ++requestSequence;
+      checkedKey = "";
+      setFeedback("", "");
       setCreateMode(true);
       try {
         if (window.DigitEntitySelect) await window.DigitEntitySelect.setValue(companySelect, button.dataset.employeeCompany);
@@ -479,7 +528,12 @@
     });
   });
   document.getElementById("newEmployeeButton")?.addEventListener("click", function () {
+    window.clearTimeout(lookupTimer);
+    ++requestSequence;
+    checkedKey = "";
     setCreateMode(true);
+    codeInput.value = "";
+    form.querySelectorAll("option[data-historical]").forEach(option => option.remove());
     setFeedback("", "");
     syncCompanyOptions();
   });

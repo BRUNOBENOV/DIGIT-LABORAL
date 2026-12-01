@@ -50,3 +50,40 @@ def test_active_employee_form_preserves_legajo_section_and_profile(web_case):
     assert profile.position_category == "Administrativo" and profile.work_schedule == "Horario QA"
     assert db.scalar(select(SalaryHistory).where(SalaryHistory.employee_id == employee.id)).new_salary == 3500000
     assert "Funcionario QA completo" in client.get("/app/employees?q=8.765.432").text
+
+
+def test_archived_codes_are_reserved_not_available(web_case):
+    client, db, _, company, employee, _ = web_case
+    employee.employee_code = 8321
+    employee.status = "Archivado"
+    db.commit()
+    result = client.get(f"/api/employees/by-code/8321?company_id={company.id}")
+    assert result.status_code == 409
+    assert "archivado" in result.json()["detail"]
+    assert client.get(f"/api/employees/by-code/8322?company_id={company.id}").status_code == 404
+    company.company_code = 8323
+    company.status = "Archivada"
+    db.commit()
+    result = client.get("/api/companies/by-code/8323")
+    assert result.status_code == 409
+    assert "archivada" in result.json()["detail"]
+    result = client.get(f"/api/employees/by-code/8322?company_id={company.id}")
+    assert result.status_code == 409
+    assert "archivada" in result.json()["detail"]
+
+
+def test_duplicate_document_api_rejects_without_changing_existing_legajo(web_case):
+    client, db, _, company, employee, _ = web_case
+    employee.contract_type = "Contrato histórico QA"
+    employee.position = "Auxiliar QA"
+    db.commit()
+    csrf = token(client)
+    headers = {"X-CSRF-Token": csrf, "Accept": "application/json"}
+    result = client.post("/api/employees", headers=headers, json={
+        "company_id":company.id, "employee_code":8324, "full_name":"QA duplicado",
+        "document_number":employee.document_number, "position":"Auxiliar",
+        "admission_date":"2026-01-02", "base_salary":3500000})
+    assert result.status_code == 409
+    result = client.put(f"/api/employees/{employee.id}", headers=headers, json={"phone":"0981000000"})
+    assert result.status_code == 200, result.text
+    assert result.json()["contract_type"] == "Contrato histórico QA"
