@@ -158,3 +158,61 @@ def payroll_period_intersections(periods, start: date, end: date):
             raise ValueError("Períodos superpuestos en la nómina; requiere revisión.")
         result.append({"employment_period_id": period.id, "start": first, "end": last})
     return result
+
+
+def require_legacy_period_scope(db: Session, employee: Employee, start: date, end: date,
+                                *, exact=False, exit_id=None, periods=None):
+    """Gate legacy engines that cannot yet distinguish multiple effective links.
+
+    No model rows means normal legacy behavior. Prepared rows never authorize
+    calculation or payroll; a single matching closed/current period may continue
+    using existing evidence, while any divergence requires an explicit adapter.
+    """
+    if periods is None:
+        periods = periods_for_employee(db, employee.id)
+    if not periods:
+        return None
+    intersections = payroll_period_intersections(periods, start, end)
+    if len(intersections) != 1:
+        raise ValueError("La fecha no corresponde a un único vínculo laboral efectivo.")
+    selected = next(p for p in periods if p.id == intersections[0]["employment_period_id"])
+    effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
+    if len(effective) != 1 or selected.admission_date != employee.admission_date or selected.termination_date != employee.termination_date:
+        raise ValueError("El legajo tiene períodos laborales que requieren conciliación antes de calcular.")
+    if selected.seniority_from is not None and selected.seniority_from != selected.admission_date:
+        raise ValueError("La antigüedad reconocida difiere del ingreso; requiere cálculo por vínculo.")
+    if exact and (start != selected.admission_date or (selected.termination_date is not None and end != selected.termination_date)):
+        raise ValueError("Las fechas no coinciden con el período laboral seleccionado.")
+    if exit_id is not None and selected.employee_exit_id != exit_id:
+        raise ValueError("El egreso no corresponde al período laboral seleccionado.")
+    if selected.employee_exit_id is not None:
+        exit_record = db.get(EmployeeExit, selected.employee_exit_id)
+        if (not exit_record or exit_record.employee_id != employee.id
+                or exit_record.company_id != employee.company_id
+                or exit_record.status != "Efectivo"
+                or exit_record.effective_date != selected.termination_date):
+            raise ValueError("El cierre del vínculo no coincide con el procedimiento de egreso.")
+    return selected
+
+
+def validate_professional_period(db: Session, employee: Employee, data):
+    """Validate existing professional salary and settlement paths, including saved inputs."""
+    if data.get("kind") not in {"salary", "settlement", "vacation", "notice"}:
+        return None
+    periods = periods_for_employee(db, employee.id)
+    if not periods:
+        return None
+    from calendar import monthrange
+    kind = data.get("kind")
+    if kind == "salary":
+        start = date.fromisoformat(str(data.get("month") or "") + "-01")
+        end = start.replace(day=monthrange(start.year, start.month)[1])
+        return require_legacy_period_scope(db, employee, start, end, periods=periods)
+    if kind == "settlement":
+        start = date.fromisoformat(str(data.get("start_date") or ""))
+        end = date.fromisoformat(str(data.get("end_date") or ""))
+        exit_id = int(data["employee_exit_id"]) if data.get("employee_exit_id") else None
+        return require_legacy_period_scope(db, employee, start, end, exact=True, exit_id=exit_id, periods=periods)
+    # Vacation/preaviso calculators still require verified period-specific
+    # evidence. Do not silently apply their person-level data to a new link.
+    raise ValueError("Este cálculo requiere revisión por período laboral; no se trasladan saldos ni antigüedad automáticamente.")
