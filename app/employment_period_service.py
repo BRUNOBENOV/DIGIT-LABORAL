@@ -78,10 +78,24 @@ def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
     else:
         if any(p.termination_date >= employee.admission_date for p in periods):
             raise ValueError("El período anterior se superpone con otro registro.")
-        db.add(EmploymentPeriod(employee_id=employee.id, employee_exit_id=exits[0].id,
+        # Preserve only actual dated salary evidence from this interval.
+        # Same-day changes use the legacy ledger's deterministic latest entry.
+        old_period = EmploymentPeriod(employee_id=employee.id, employee_exit_id=exits[0].id,
             admission_date=employee.admission_date, termination_date=old_end,
             seniority_from=None, status="Cerrado", position=employee.position or "",
-            source="Ficha y egreso formal", created_by=actor))
+            source="Ficha y egreso formal", created_by=actor)
+        db.add(old_period)
+        db.flush()
+        history = list(db.scalars(select(SalaryHistory).where(
+            SalaryHistory.employee_id == employee.id,
+            SalaryHistory.effective_from >= employee.admission_date,
+            SalaryHistory.effective_from <= old_end,
+        ).order_by(SalaryHistory.effective_from, SalaryHistory.created_at, SalaryHistory.id)))
+        by_day = {entry.effective_from: entry for entry in history}
+        for day, entry in by_day.items():
+            db.add(EmploymentPeriodSalary(employment_period_id=old_period.id,
+                effective_from=day, amount=entry.new_salary,
+                source=f"Historial salarial #{entry.id}", created_by=actor))
     new_period = EmploymentPeriod(employee_id=employee.id, admission_date=new_admission,
         seniority_from=None, status="Preparado", position=position,
         source="Propuesta reingreso", created_by=actor)
