@@ -319,6 +319,30 @@ def employment_period_review(employee_id: int, request: Request, month: str = ""
         review=review, selected_month=selected_month)
 
 
+@router.post("/app/employees/{employee_id}/period-review/vacations/{vacation_id}/confirm")
+def confirm_period_vacation(employee_id: int, vacation_id: int,
+    period_id: int = Form(...), reason: str = Form(...),
+    acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .employment_period_review import confirm_vacation_link
+    from sqlalchemy.exc import IntegrityError
+    if acknowledgment != "confirm":
+        raise HTTPException(422, "Confirmá la atribución documental del movimiento.")
+    try:
+        link = confirm_vacation_link(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            vacation_id=vacation_id, period_id=period_id, reason=reason, actor=user.email)
+        core.write_audit(db, user, "atribuir_vacaciones_periodo", "funcionario", str(employee_id),
+            f"Atribución #{link.id}; movimiento #{vacation_id}; vínculo #{period_id}. Sin modificar saldo ni pago.")
+        db.commit()
+    except (ValueError, IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "La atribución ya existe o los registros cambiaron.") from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review#vacation-attribution", status_code=303)
+
+
 @router.get("/app/employees/{employee_id}/rehire")
 def rehire_form(employee_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador", "contador")),
