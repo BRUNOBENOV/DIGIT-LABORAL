@@ -28,7 +28,16 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
 
     def verify():
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0028_reop_salary_months"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0029_employment_periods"
+            assert connection.scalar(text("""
+                SELECT count(*) FROM information_schema.tables
+                WHERE table_schema='public' AND table_name IN ('employment_periods','employment_period_salaries')
+            """)) == 2
+            assert connection.scalar(text("""
+                SELECT count(*) FROM pg_constraint
+                WHERE conname IN ('uq_employment_period_start','uq_period_salary_date',
+                    'ck_employment_period_dates','ck_period_salary_amount')
+            """)) == 4
             assert connection.scalar(text("""
                 SELECT is_nullable FROM information_schema.columns
                 WHERE table_schema='public' AND table_name='aguinaldos' AND column_name='total_remunerations'
@@ -40,6 +49,8 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
     startup()  # Fresh metadata + stamp must also install seeds and policies.
     verify()
     with engine.begin() as connection:
+        connection.execute(text("DROP TABLE employment_period_salaries"))
+        connection.execute(text("DROP TABLE employment_periods"))
         connection.execute(text("DROP TABLE notice_rule_bands"))
         connection.execute(text("DROP TABLE notice_rule_sets"))
         connection.execute(text("ALTER TABLE aguinaldos ALTER COLUMN total_remunerations SET NOT NULL"))
