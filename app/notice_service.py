@@ -53,6 +53,11 @@ def reference_date_from(data) -> date:
 def notice_proposal(db: Session, employee: Employee | None, reference: date) -> dict:
     if employee is None or not isinstance(employee.admission_date, date):
         raise NoticeError("Seleccioná un funcionario con fecha de ingreso registrada y aplicá la selección.")
+    from .employment_period_service import require_legacy_period_scope
+    try:
+        require_legacy_period_scope(db, employee, reference, reference)
+    except ValueError as exc:
+        raise NoticeError(str(exc)) from exc
     if reference < employee.admission_date:
         raise NoticeError("La fecha de referencia es anterior al ingreso del funcionario.")
     if employee.termination_date and reference > employee.termination_date:
