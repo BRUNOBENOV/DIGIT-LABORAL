@@ -93,13 +93,15 @@ def test_aguinaldo_ui_keeps_amount_separate_from_days_and_remuneration_reference
     assert "data-suggested-year" in content
 
 
-def test_aguinaldo_page_links_an_individual_salary_receipt_without_closed_payroll():
+def test_aguinaldo_page_links_an_individual_salary_receipt_without_closed_payroll(monkeypatch):
     """Integración: un recibo en Informes debe constar en Aguinaldo aunque no exista nómina cerrada."""
     import json
     import uuid
     from datetime import date
     from app.models import Company, CalculationRecord
 
+    # Fix the reference month; the production coverage evolves with the calendar.
+    monkeypatch.setattr("app.main.current_paraguay_date", lambda: date(2026, 11, 30))
     suffix = uuid.uuid4().hex[:10]
     with TestClient(app) as client:
         _login(client)
