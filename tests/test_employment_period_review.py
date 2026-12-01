@@ -273,3 +273,45 @@ def test_second_exit_closes_only_current_link_and_preserves_first_settlement(web
     third = proposal(db, company, worker, new_admission=date(2026,5,15))
     db.commit()
     assert third.status == "Preparado" and len(periods_for_employee(db,worker.id)) == 3
+
+
+def test_notice_uses_recognized_seniority_of_current_link_and_replays_snapshot(web_case):
+    import json
+    from app.employment_period_service import periods_for_employee
+    from app.models import CalculationRecord
+    from app.notice_rule_schema import install_notice_rules
+    from app.notice_service import notice_proposal, prepare_notice, verify_notice_snapshot, NoticeError
+    from types import SimpleNamespace
+    db, company, worker, _, settlement = closed_worker(web_case)
+    with db.bind.begin() as connection:
+        install_notice_rules(connection)
+    proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    new.status = "Vigente"
+    new.seniority_from = date(2018, 1, 1)
+    worker.admission_date = new.admission_date
+    worker.termination_date = None
+    worker.status = "Activo"
+    db.commit()
+    reference = date(2026, 10, 1)
+    result = notice_proposal(db, worker, reference)
+    assert result["employment_period_id"] == new.id
+    assert result["admission_date"] == "2026-02-01"
+    assert result["seniority_from"] == "2018-01-01"
+    assert result["days"] == 60
+    with pytest.raises(NoticeError, match="conciliación"):
+        notice_proposal(db, worker, date(2025, 12, 1))
+    with pytest.raises(NoticeError):
+        notice_proposal(db, worker, date(2026, 1, 1))
+    inputs, outputs = prepare_notice(db, worker, SimpleNamespace(role="contador"), {
+        "reference_date": reference.isoformat(), "salary": "4000000",
+        "notice_automation_version": "1", "notice_fingerprint": result["fingerprint"]})
+    item = CalculationRecord(company_id=company.id, employee_id=worker.id,
+        calculation_type="notice", reference_period="2026-10", status="Aprobado",
+        amount=outputs["total"], input_json=json.dumps(inputs), result_json=json.dumps(outputs))
+    verify_notice_snapshot(db, item, inputs, outputs)
+    # Approved replay must remain independent of later dossier state.
+    worker.status = "Desvinculado"
+    verify_notice_snapshot(db, item, inputs, outputs)
+    assert settlement.approved_amount == 900000
