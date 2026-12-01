@@ -67,6 +67,9 @@ def test_archived_codes_are_reserved_not_available(web_case):
     result = client.get("/api/companies/by-code/8323")
     assert result.status_code == 409
     assert "archivada" in result.json()["detail"]
+    result = client.get(f"/api/employees/by-code/8322?company_id={company.id}")
+    assert result.status_code == 409
+    assert "archivada" in result.json()["detail"]
 
 
 def test_duplicate_document_api_rejects_without_changing_existing_legajo(web_case):
