@@ -145,3 +145,38 @@ def test_seniority_recognition_and_settlement_vacation_evidence(web_case):
     assert new.status == "Preparado" and worker.status == "Desvinculado"
     assert worker.admission_date == date(2018, 1, 1)
     assert settlement.approved_amount == 900000
+
+
+def test_new_payroll_uses_effective_period_ledger_and_scopes_draft_communications(web_case):
+    import json
+    from sqlalchemy import select
+    from app.employment_period_service import periods_for_employee
+    from app.models import Payroll, PayrollLine, ComplianceEvent, EmploymentPeriodSalary
+    from app.salary_history import scoped_payroll_salary
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, _, settlement = closed_worker(web_case)
+    db.add(SalaryHistory(employee_id=worker.id, previous_salary=0, new_salary=3500000,
+        effective_from=date(2018, 1, 1)))
+    db.commit()
+    proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    db.add(EmploymentPeriodSalary(employment_period_id=old.id, effective_from=date(2025, 12, 15),
+        amount=3800000, source="Respaldo verificado", created_by="qa@example.invalid"))
+    db.commit()
+    salary, warnings = scoped_payroll_salary(db, worker, old, date(2025,12,1), date(2025,12,31))
+    assert salary == 3500000 and any("cambio salarial" in w for w in warnings)
+    with pytest.raises(ValueError):
+        scoped_payroll_salary(db, worker, new, date(2026,2,1), date(2026,2,28))
+    csrf = token(client, "/app/payrolls")
+    response = client.post("/app/payrolls", data=dict(csrf_token=csrf,
+        company_id=str(company.id), period="2025-12"), follow_redirects=False)
+    assert response.status_code == 303, response.text
+    payroll = db.scalar(select(Payroll).where(Payroll.company_id==company.id, Payroll.period=="2025-12"))
+    line = db.scalar(select(PayrollLine).where(PayrollLine.payroll_id==payroll.id, PayrollLine.employee_id==worker.id))
+    assert line.base_salary == 3500000
+    events = list(db.scalars(select(ComplianceEvent).where(ComplianceEvent.employee_id==worker.id,
+        ComplianceEvent.source_key.like(f"payroll:{payroll.id}:%"))))
+    assert events and all(json.loads(e.payload_json)["employment_period_id"] == old.id for e in events)
+    assert settlement.approved_amount == 900000 and new.status == "Preparado"
