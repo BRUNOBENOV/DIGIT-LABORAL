@@ -1,0 +1,122 @@
+"""Read-only reconciliation for explicit employment periods.
+
+Prepared periods are simulated only when explicitly requested. No legacy
+financial record is modified or attributed without evidence. A monthly payroll
+line still has one employee key; split segments are not monetary allocations.
+"""
+from calendar import monthrange
+from datetime import date, timedelta
+
+from sqlalchemy import select
+
+from .employment_period_service import periods_for_employee
+from .labor_calculator import anniversary
+from .labor_rules import completed_years, vacation_entitlement_days
+from .notice_scale import service_tenure
+from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriodSalary,
+                     FinalSettlement, Payroll, PayrollLine, Vacation)
+
+
+def monthly_segments(periods, salaries, year, month, *, include_prepared=False):
+    start = date(year, month, 1)
+    end = date(year, month, monthrange(year, month)[1])
+    rows = []
+    for period in sorted(periods, key=lambda p: (p.admission_date, p.id)):
+        if period.status not in {"Vigente", "Cerrado"} and not (include_prepared and period.status == "Preparado"):
+            continue
+        first, last = max(start, period.admission_date), min(end, period.termination_date or end)
+        if first > last:
+            continue
+        if rows and first <= rows[-1]["end"]:
+            raise ValueError("Vínculos superpuestos; no se puede distribuir el mes.")
+        ledger = sorted(salaries.get(period.id, []), key=lambda x: (x.effective_from, x.id))
+        ledger = [x for x in ledger if period.admission_date <= x.effective_from <= last]
+        boundaries = sorted({first, *(x.effective_from for x in ledger if first < x.effective_from <= last)})
+        for index, begin in enumerate(boundaries):
+            stop = boundaries[index + 1] - timedelta(days=1) if index + 1 < len(boundaries) else last
+            change = next((x for x in reversed(ledger) if x.effective_from <= begin), None)
+            rows.append(dict(period_id=period.id, status=period.status, start=begin, end=stop,
+                             days=(stop-begin).days+1, salary=change.amount if change else None))
+    return rows
+
+
+def vacation_candidates(periods, vacation):
+    """An anniversary and dated leave can narrow candidates, not prove payment."""
+    result = []
+    for p in periods:
+        if p.status not in {"Cerrado", "Vigente"}:
+            continue
+        year_offset = vacation.period_year - p.admission_date.year
+        if year_offset < 1 or year_offset > 200:
+            continue
+        acquired = anniversary(p.admission_date, year_offset)
+        if p.termination_date and acquired > p.termination_date:
+            continue
+        if vacation.start_date and (vacation.start_date < acquired or
+            (p.termination_date and vacation.start_date > p.termination_date)):
+            continue
+        if vacation.end_date and (vacation.end_date < acquired or
+            (p.termination_date and vacation.end_date > p.termination_date)):
+            continue
+        result.append(p.id)
+    return result
+
+
+def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
+    employee = db.scalar(select(Employee).where(
+        Employee.id == employee_id, Employee.company_id.in_(allowed_company_ids)))
+    if not employee:
+        raise ValueError("Funcionario no encontrado.")
+    periods = periods_for_employee(db, employee.id)
+    ids = [p.id for p in periods]
+    salaries = {}
+    if ids:
+        for row in db.scalars(select(EmploymentPeriodSalary).where(
+            EmploymentPeriodSalary.employment_period_id.in_(ids))):
+            salaries.setdefault(row.employment_period_id, []).append(row)
+    actual = monthly_segments(periods, salaries, year, month)
+    projected = monthly_segments(periods, salaries, year, month, include_prepared=True)
+    payroll = db.execute(select(PayrollLine, Payroll).join(Payroll, Payroll.id == PayrollLine.payroll_id)
+        .where(PayrollLine.employee_id == employee.id, Payroll.company_id == employee.company_id,
+               Payroll.period == f"{year:04d}-{month:02d}")).first()
+    vacation_rows = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)
+        .order_by(Vacation.period_year.desc(), Vacation.id)))
+    vacations = [dict(id=v.id, year=v.period_year, status=v.status, candidates=vacation_candidates(periods, v))
+                 for v in vacation_rows]
+    exits = {x.id: x for x in db.scalars(select(EmployeeExit).where(
+        EmployeeExit.employee_id == employee.id, EmployeeExit.company_id == employee.company_id))}
+    settlements = {x.employee_exit_id: x for x in db.scalars(select(FinalSettlement).where(
+        FinalSettlement.employee_id == employee.id, FinalSettlement.company_id == employee.company_id))}
+    communications = {x.source_key: x for x in db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.employee_id == employee.id, ComplianceEvent.company_id == employee.company_id))}
+    summaries = []
+    for p in periods:
+        reference = min(today, p.termination_date or today)
+        tenure = service_tenure(p.seniority_from, reference) if (
+            p.status != "Preparado" and p.seniority_from and p.admission_date <= reference) else None
+        # Physical relationship duration is independent of recognized seniority.
+        service_years = completed_years(p.admission_date, reference) if p.status != "Preparado" else None
+        vacation_reference = vacation_entitlement_days(p.seniority_from, reference).value if tenure else None
+        linked_exit = exits.get(p.employee_exit_id)
+        if linked_exit and (linked_exit.status != "Efectivo" or linked_exit.effective_date != p.termination_date):
+            linked_exit = None
+        settlement = settlements.get(linked_exit.id) if linked_exit else None
+        notices = []
+        for authority in ("REOP", "REI"):
+            # IPS applicability is current, not historical evidence. Show both
+            # authorities for reconciliation without deciding historical duties.
+            entry_key = f"employee:{employee.id}:period:{p.id}:entry:{authority.lower()}"
+            exit_key = f"employee:{employee.id}:exit-workflow:{linked_exit.id}:{authority.lower()}" if linked_exit else None
+            notices.append(dict(authority=authority, entry_key=entry_key,
+                entry_status=communications[entry_key].status if entry_key in communications else None,
+                exit_status=communications[exit_key].status if exit_key in communications else None))
+        summaries.append(dict(id=p.id, status=p.status, admission=p.admission_date, termination=p.termination_date,
+            service_years=service_years, tenure=tenure, vacation_reference=vacation_reference,
+            settlement_id=settlement.id if settlement else None,
+            settlement_status=settlement.status if settlement else None,
+            settlement_amount=settlement.approved_amount if settlement else None,
+            notices=notices))
+    return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
+                payroll_id=payroll[1].id if payroll else None,
+                payroll_gross=payroll[0].gross if payroll else None,
+                payroll_status=payroll[1].status if payroll else None)
