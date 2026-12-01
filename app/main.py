@@ -8617,7 +8617,7 @@ def create_payroll(
     ))
     # Compare persisted effective periods against the legacy payroll selection.
     # Never produce a partial payroll or a zero line for an unintegrated rehire.
-    from .employment_period_service import require_legacy_period_scope, payroll_period_intersections
+    from .employment_period_service import payroll_scope, payroll_period_intersections
     from .models import EmploymentPeriod
     from collections import defaultdict
     period_groups = defaultdict(list)
@@ -8631,7 +8631,7 @@ def create_payroll(
     from .salary_history import scoped_payroll_salary
     try:
         for employee in employees:
-            link = require_legacy_period_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+            link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
             if link is not None:
                 selected_periods[employee.id] = link.id
                 scoped_salaries[employee.id] = scoped_payroll_salary(db, employee, link, period_start, period_end)
