@@ -146,6 +146,7 @@
   </dl>
   {% if saved_periods %}
   <h3>Períodos registrados</h3>
+  {% if user.role in ["administrador", "contador", "auxiliar"] %}<p><a class="btn outline" href="/app/employees/{{ employee.id }}/period-review">Conciliar períodos laborales</a></p>{% endif %}
   <div class="compact-list">
     {% for period in saved_periods %}
     <div><div>
