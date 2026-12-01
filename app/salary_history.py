@@ -82,6 +82,12 @@ def record_salary_change(
     today: date, reason: str, user_email: str,
 ) -> SalaryHistory | None:
     """Append a dated change while the caller holds the employee's row lock."""
+    # A closed-period ledger is immutable through ordinary salary maintenance.
+    # Future period-specific corrections must have their own audit workflow.
+    from .employment_period_service import periods_for_employee
+    if periods_for_employee(db, employee.id):
+        from fastapi import HTTPException
+        raise HTTPException(409, "El legajo tiene períodos laborales registrados. Revisá el salario por vínculo; no se modifica desde el historial general.")
     history = employee_salary_history(db, employee.id)
     existing = _effective_change(history, effective_from)
     if existing and existing.effective_from == effective_from and existing.new_salary == amount:

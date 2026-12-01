@@ -1120,6 +1120,10 @@ def _employee_for_edit(db: Session, user: User, employee_id: int) -> Employee:
 def _apply_employee_edit(db: Session, employee: Employee, values: dict, user: User) -> None:
     old_code = employee.employee_code
     old_admission = employee.admission_date
+    if values["admission_date"] != old_admission:
+        from .employment_period_service import periods_for_employee
+        if periods_for_employee(db, employee.id):
+            raise HTTPException(409, "El legajo tiene períodos laborales registrados. No se puede alterar el ingreso desde Editar ficha.")
     _apply_employee_payload(db, employee, values, user)
     detail = f"Legajo {old_code} → {employee.employee_code}; {employee.full_name}"
     if old_admission != employee.admission_date:
@@ -4013,6 +4017,15 @@ def employee_detail_page(
     vacations = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id).order_by(Vacation.period_year.desc())))
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.employee_id == employee.id).order_by(PayrollLine.id.desc()).limit(24)))
     deadlines = list(db.scalars(select(LaborDeadline).where(LaborDeadline.employee_id == employee.id).order_by(LaborDeadline.due_date)))
+    from .employment_period_service import periods_for_employee
+    from .models import EmploymentPeriodSalary
+    saved_periods = periods_for_employee(db, employee.id)
+    period_salaries = {}
+    if saved_periods:
+        for change in db.scalars(select(EmploymentPeriodSalary).where(
+            EmploymentPeriodSalary.employment_period_id.in_([p.id for p in saved_periods])
+        ).order_by(EmploymentPeriodSalary.effective_from.desc(), EmploymentPeriodSalary.id.desc())):
+            period_salaries.setdefault(change.employment_period_id, []).append(change)
     historical_event_details = {
         event.id: (
             historical_vacation_detail(event) if event.event_type == LEGACY_VACATION_EVENT_TYPE
@@ -4037,6 +4050,7 @@ def employee_detail_page(
         ),
         historical_event_details=historical_event_details,
         historical_periods=historical_employment_periods(events),
+        saved_periods=saved_periods, period_salaries=period_salaries,
     )
 
 
@@ -6089,6 +6103,17 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             raise ValueError("Entradas y resultados deben ser objetos")
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(409, "El cálculo guardado no contiene entradas y resultados válidos. Volvé a calcularlo.") from exc
+
+    # Only professional snapshots carry the kind and dates required by this
+    # validator. Historical schemas retain their original exact-replay checks.
+    if item.source == "Centro laboral" and saved_inputs.get("kind") in {"salary", "settlement", "vacation", "notice"} and item.employee_id and item.status not in {"Aprobado", "Validado"}:
+        from .employment_period_service import validate_professional_period
+        worker = db.get(Employee, item.employee_id)
+        if worker and worker.company_id == item.company_id:
+            try:
+                validate_professional_period(db, worker, saved_inputs)
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(409, str(exc)) from exc
 
     if item.calculation_type == "notice" and "notice_automation_version" in saved_inputs:
         from .notice_service import NoticeError, verify_notice_snapshot
@@ -8590,6 +8615,26 @@ def create_payroll(
             or_(Employee.status == "Activo", Employee.termination_date <= period_end),
         ).order_by(Employee.full_name)
     ))
+    # Compare persisted effective periods against the legacy payroll selection.
+    # Never produce a partial payroll or a zero line for an unintegrated rehire.
+    from .employment_period_service import require_legacy_period_scope, payroll_period_intersections
+    from .models import EmploymentPeriod
+    from collections import defaultdict
+    period_groups = defaultdict(list)
+    for record in db.scalars(select(EmploymentPeriod).join(Employee, Employee.id == EmploymentPeriod.employee_id).where(
+        Employee.company_id == company_id
+    )):
+        period_groups[record.employee_id].append(record)
+    selected_ids = {employee.id for employee in employees}
+    try:
+        for employee in employees:
+            require_legacy_period_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+        for employee_id, periods in period_groups.items():
+            if employee_id not in selected_ids and payroll_period_intersections(periods, period_start, period_end):
+                raise ValueError("Existe un vínculo efectivo fuera de la selección de nómina. Revisá los períodos laborales.")
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
     ips_rate = Decimal(str(get_parameter(db, "ips_employee_rate_general", 9)))
     if not ips_rate.is_finite() or not Decimal("0") <= ips_rate <= Decimal("100") or ips_rate != ips_rate.quantize(Decimal("0.01")):
         raise HTTPException(422, "El parámetro de aporte IPS obrero es inválido.")

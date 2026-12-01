@@ -14,6 +14,20 @@
     <div class="form-actions span-2"><button class="btn primary" type="submit">Prevalidar reingreso</button></div>
   </form>
 </section>
+{% if prepared_periods %}
+<section class="panel">
+  <div class="panel-head"><div><span>PROPUESTAS GUARDADAS · SIN ALTA</span><h2>Reingresos preparados</h2></div></div>
+  {% for row in prepared_periods %}
+    <p>Ingreso propuesto {{ row.admission|fecha }} · {{ row.position }} · Gs. {{ row.salary|gs }}</p>
+    <form method="post" action="/app/employees/{{ employee.id }}/rehire/{{ row.id }}/cancel">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acknowledgment" value="cancel">
+      <button class="btn outline" type="submit" onclick="return confirm('¿Cancelar solamente esta propuesta?')">Cancelar propuesta</button>
+    </form>
+  {% endfor %}
+  <p>Estas propuestas no incorporan al funcionario a la nómina ni generan comunicaciones oficiales.</p>
+</section>
+{% endif %}
 {% if proposal %}
 <section class="panel">
   <div class="panel-head"><div><span>COMPARACIÓN SIN GUARDAR</span><h2>Vínculos laborales</h2></div></div>
@@ -26,7 +40,19 @@
     <div><dt>Días entre ambos vínculos (sin contar ingreso y egreso)</dt><dd>{{ proposal.gap_days }}</dd></div>
   </dl>
   {% for warning in proposal.warnings %}<p role="note">{{ warning }}</p>{% endfor %}
-  <p><b>Prevalidación solamente.</b> El alta definitiva aún no está habilitada.</p>
+  {% if not prepared_periods %}
+  <form method="post" action="/app/employees/{{ employee.id }}/rehire/prepare" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="new_admission" value="{{ proposal.new_admission.isoformat() }}">
+    <input type="hidden" name="initial_salary" value="{{ proposal.initial_salary }}">
+    <input type="hidden" name="expected_admission" value="{{ proposal.former_admission.isoformat() }}">
+    <input type="hidden" name="expected_termination" value="{{ proposal.former_termination.isoformat() }}">
+    <label>Cargo del nuevo vínculo<input name="position" value="{{ employee.position }}" maxlength="140" required></label>
+    <label class="span-2"><input type="checkbox" name="acknowledgment" value="prepare" required> Confirmo que deseo guardar una propuesta sin activar el legajo.</label>
+    <div class="form-actions span-2"><button class="btn primary" type="submit">Guardar propuesta de reingreso</button></div>
+  </form>
+  {% endif %}
+  <p><b>El alta definitiva aún no está habilitada.</b> Guardar la propuesta exige un egreso formal coherente.</p>
 </section>
 {% endif %}
 {% endblock %}

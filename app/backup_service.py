@@ -19,6 +19,8 @@ from .models import (
     Document,
     Employee,
     EmployeeEvent,
+    EmploymentPeriod,
+    EmploymentPeriodSalary,
     IntegrationBatch,
     IntegrationBatchItem,
     LaborDeadline,
@@ -112,7 +114,17 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
     deadlines = list(db.scalars(select(LaborDeadline).where(LaborDeadline.company_id.in_(company_ids)))) if company_ids else []
     audit = list(db.scalars(select(AuditLog).where(AuditLog.studio_id == studio.id).order_by(AuditLog.id)))
 
+    periods = list(db.scalars(select(EmploymentPeriod).where(
+        EmploymentPeriod.employee_id.in_(employee_ids)
+    ).order_by(EmploymentPeriod.employee_id, EmploymentPeriod.admission_date))) if employee_ids else []
+    period_ids = [item.id for item in periods]
+    period_salaries = list(db.scalars(select(EmploymentPeriodSalary).where(
+        EmploymentPeriodSalary.employment_period_id.in_(period_ids)
+    ).order_by(EmploymentPeriodSalary.employment_period_id, EmploymentPeriodSalary.effective_from))) if period_ids else []
+
     counts = {
+        "employment_periods": len(periods),
+        "employment_period_salaries": len(period_salaries),
         "companies": len(companies),
         "employees": len(employees),
         "users": len(users),
@@ -137,6 +149,12 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
         _write_csv(archive, "datos/flujo_solicitudes.csv", ["solicitud_id", "responsable_usuario_id", "fecha_limite", "notas_internas"], ((x.request_id, x.assigned_user_id, x.due_date, x.internal_notes) for x in workflows))
         _write_csv(archive, "datos/comentarios_solicitudes.csv", ["solicitud_id", "autor", "visibilidad", "comentario", "fecha"], ((x.request_id, x.author_name, x.visibility, x.body, x.created_at) for x in comments))
         _write_csv(archive, "datos/eventos_funcionarios.csv", ["funcionario_id", "tipo", "titulo", "detalle", "fecha_efectiva", "monto", "creado_por"], ((x.employee_id, x.event_type, x.title, x.detail, x.effective_date, x.amount, x.created_by) for x in events))
+        _write_csv(archive, "datos/periodos_laborales.csv",
+            ["id", "funcionario_id", "egreso_id", "ingreso", "egreso", "antiguedad_desde", "estado", "cargo", "origen", "creado_por", "creado"],
+            ((x.id, x.employee_id, x.employee_exit_id, x.admission_date, x.termination_date, x.seniority_from, x.status, x.position, x.source, x.created_by, x.created_at) for x in periods))
+        _write_csv(archive, "datos/salarios_por_periodo.csv",
+            ["id", "periodo_id", "vigente_desde", "monto", "origen", "creado_por", "creado"],
+            ((x.id, x.employment_period_id, x.effective_from, x.amount, x.source, x.created_by, x.created_at) for x in period_salaries))
         _write_csv(archive, "datos/historial_salarial.csv", ["funcionario_id", "salario_anterior", "salario_nuevo", "vigente_desde", "motivo", "creado_por"], ((x.employee_id, x.previous_salary, x.new_salary, x.effective_from, x.reason, x.created_by) for x in salaries))
         _write_csv(archive, "datos/certificados_oficiales.csv", ["id", "empresa_id", "funcionario_id", "institucion", "tipo", "estado", "fecha_solicitud", "fecha_emision", "fecha_vencimiento", "numero_oficial", "resultado", "documento_id", "notas", "creado_por", "actualizado_por", "creado", "actualizado"], ((x.id, x.company_id, x.employee_id, x.institution, x.certificate_type, x.status, x.request_date, x.issue_date, x.expiry_date, x.official_number, x.result_status, x.document_id, x.notes, x.created_by, x.updated_by, x.created_at, x.updated_at) for x in official_certificates))
         _write_csv(archive, "datos/comunicaciones_cumplimiento.csv", ["id", "empresa_id", "funcionario_id", "sucursal_id", "lote_id", "autoridad", "tipo", "fecha", "fecha_limite", "estado", "clave_origen", "payload_json", "referencia_externa", "comprobante", "notas", "creado_por", "aprobado_por", "presentado", "creado"], ((x.id, x.company_id, x.employee_id, x.branch_id, x.batch_id, x.authority, x.event_type, x.event_date, x.due_date, x.status, x.source_key, x.payload_json, x.external_reference, x.receipt_storage_key, x.notes, x.created_by, x.approved_by, x.submitted_at, x.created_at) for x in compliance_events))

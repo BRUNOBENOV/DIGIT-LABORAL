@@ -101,6 +101,7 @@
     <header class="vac-records-header"><div><span class="vac-kicker">CONTROL POR ANIVERSARIO</span>
       <h2>{{ annual_control.employee.full_name }} · derechos anuales</h2>
       <p>Referencia al {{ annual_control.as_of|fecha }}. Año del período: año en que se adquiere el aniversario.</p></div></header>
+    {% if annual_control.period_error %}<p class="alert danger" role="alert">{{ annual_control.period_error }} No se presenta un saldo anual hasta conciliar los vínculos.</p>{% endif %}
     {% if annual_control.historical_count %}<p class="alert">Hay {{ annual_control.historical_count }} respaldos disponibles. Verificá saldos antes de trasladarlos a liquidación final.</p>{% endif %}
     <div class="table-wrap"><table class="vac-table" data-ui-no-enhance>
       <thead><tr><th>Año / adquisición</th><th>Plazo de goce</th><th>Mínimo legal (días hábiles)</th><th>Concedidos registrados</th><th>Usados completados</th><th>Programados</th><th>Saldo registrado*</th><th>Control</th></tr></thead>
