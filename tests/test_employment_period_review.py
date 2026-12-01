@@ -56,3 +56,47 @@ def test_period_review_keeps_existing_settlement_and_vacation_records(web_case):
     assert "Simulación incluyendo propuestas" in response.text
     assert "4.000.000" in response.text
     assert client.get(f"/app/employees/{other.id}/period-review").status_code == 409
+
+
+def test_confirm_vacation_link_is_audited_without_mutating_historical_record(web_case, tmp_path):
+    import csv
+    import io
+    import zipfile
+    from sqlalchemy import select
+    from app.backup_service import build_studio_export
+    from app.employment_period_service import periods_for_employee
+    from app.employment_period_review import confirm_vacation_link
+    from app.models import EmploymentVacationLink, Studio
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, other, settlement = closed_worker(web_case)
+    v = Vacation(employee_id=worker.id, period_year=2024, entitled_days=12, used_days=6,
+        start_date=date(2024, 2, 1), end_date=date(2024, 2, 6), status="Completada")
+    db.add(v)
+    db.commit()
+    new = proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    kwargs = dict(employee_id=worker.id, allowed_company_ids=[company.id],
+        vacation_id=v.id, period_id=old.id, reason="Recibo original verificado", actor="qa@example.invalid")
+    with pytest.raises(ValueError):
+        confirm_vacation_link(db, **(kwargs | {"period_id":new.id}))
+    with pytest.raises(ValueError):
+        confirm_vacation_link(db, **(kwargs | {"employee_id":other.id}))
+    with pytest.raises(ValueError):
+        confirm_vacation_link(db, **(kwargs | {"reason":"sin"}))
+    path = f"/app/employees/{worker.id}/period-review"
+    csrf = token(client, path)
+    form = dict(csrf_token=csrf, period_id=str(old.id), reason=kwargs["reason"], acknowledgment="confirm")
+    response = client.post(f"{path}/vacations/{v.id}/confirm", data=form, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    db.expire_all()
+    link = db.scalar(select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id==v.id))
+    assert link.employment_period_id == old.id
+    assert v.used_days == 6 and v.entitled_days == 12 and v.paid_amount is None
+    assert settlement.approved_amount == 900000
+    assert "Vínculo confirmado" in client.get(path).text
+    assert client.post(f"{path}/vacations/{v.id}/confirm", data=form, follow_redirects=False).status_code == 409
+    with zipfile.ZipFile(io.BytesIO(build_studio_export(db, db.get(Studio, company.studio_id), tmp_path))) as archive:
+        rows = list(csv.DictReader(io.StringIO(archive.read("datos/atribuciones_vacaciones.csv").decode("utf-8-sig"))))
+        assert len(rows) == 1 and int(rows[0]["vacacion_id"]) == v.id
