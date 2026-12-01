@@ -28,6 +28,18 @@
         <button class="btn outline" type="submit">Registrar reconocimiento</button>
       </form></details>
     {% endif %}
+    {% if p.readiness %}
+    <section class="panel">
+      <h4>Control previo al reingreso</h4>
+      {% if p.readiness.documentary_ready %}<p>Controles documentales de esta etapa superados. El alta definitiva sigue deshabilitada.</p>
+      {% else %}<p>Hay incidencias que requieren conciliación.</p>{% endif %}
+      {% for message in p.readiness.blockers %}<p class="alert" role="note">{{ message }}</p>{% endfor %}
+      {% for message in p.readiness.warnings %}<p>{{ message }}</p>{% endfor %}
+      <h4>Comunicaciones de alta previstas (simulación)</h4>
+      {% for draft in p.readiness.drafts %}<p>{{ draft.authority }} · Entrada {{ draft.date|fecha }} · {{ draft.existing_status or 'Sin comunicación generada' }}</p>{% endfor %}
+      <small>No se han generado, aprobado ni enviado altas a los organismos.</small>
+    </section>
+    {% endif %}
     {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
   </article>
   {% else %}<p>No hay vínculos persistentes registrados. La ficha histórica permanece intacta.</p>{% endfor %}
