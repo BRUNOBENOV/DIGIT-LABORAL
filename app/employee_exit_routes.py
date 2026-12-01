@@ -382,6 +382,39 @@ def employment_period_review(employee_id: int, request: Request, month: str = ""
         review=review, selected_month=selected_month)
 
 
+@router.post("/app/employees/{employee_id}/period-review/payroll/{line_id}/reconcile")
+async def reconcile_period_payroll(employee_id: int, line_id: int, request: Request,
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .payroll_period_reconciliation import confirm_allocation
+    from sqlalchemy.exc import IntegrityError
+    if len(await request.body()) > 32000:
+        raise HTTPException(413, "Formulario demasiado grande.")
+    form = await request.form(max_fields=100, max_files=0)
+    if form.get("acknowledgment") != "confirm":
+        raise HTTPException(422, "Confirmá la distribución documental.")
+    try:
+        ids = form.getlist("period_id")
+        fields = {name: form.getlist(name) for name in ("gross", "ips_employee", "total_discounts", "net")}
+        if not ids or any(len(values) != len(ids) for values in fields.values()):
+            raise ValueError("Distribución incompleta.")
+        rows = [dict(employment_period_id=int(value),
+                     **{name: int(values[i]) for name, values in fields.items()})
+                for i, value in enumerate(ids)]
+        item = confirm_allocation(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            payroll_line_id=line_id, allocations=rows, reason=str(form.get("reason") or ""), actor=user.email)
+        month = json.loads(item.snapshot_json)["month"]
+        core.write_audit(db, user, "conciliar_nomina_vinculos", "funcionario", str(employee_id),
+            f"Conciliación #{item.id}; línea #{line_id}; mes {month}. Sin modificar importes.")
+        db.commit()
+    except (ValueError, IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "La conciliación ya existe o los datos cambiaron.") from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review?month={month}#payroll-reconciliation", status_code=303)
+
+
 @router.post("/app/employees/{employee_id}/period-review/{period_id}/seniority")
 def confirm_period_seniority(employee_id: int, period_id: int,
     seniority_from: date = Form(...), reason: str = Form(...),

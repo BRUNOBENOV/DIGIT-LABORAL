@@ -129,7 +129,10 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
             settlement_status=settlement.status if settlement else None,
             settlement_amount=settlement.approved_amount if settlement else None,
             notices=notices))
+    from .payroll_period_reconciliation import reconciliation_state
+    allocation = reconciliation_state(db, employee, payroll[0], payroll[1]) if payroll else None
     return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
+                allocation=allocation,
                 payroll_id=payroll[1].id if payroll else None,
                 payroll_gross=payroll[0].gross if payroll else None,
                 payroll_status=payroll[1].status if payroll else None)
