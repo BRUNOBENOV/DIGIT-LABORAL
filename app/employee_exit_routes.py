@@ -298,6 +298,27 @@ def _prepared_rehire_rows(db, employee):
             for p in periods_for_employee(db, employee.id) if p.status == "Preparado"]
 
 
+@router.get("/app/employees/{employee_id}/period-review")
+def employment_period_review(employee_id: int, request: Request, month: str = "",
+    user: User = Depends(core.require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(core.get_db),
+):
+    from .employment_period_review import review_periods
+    today = current_paraguay_date()
+    selected_month = month or today.strftime("%Y-%m")
+    try:
+        first = date.fromisoformat(selected_month + "-01")
+        if not 1900 <= first.year <= 2100:
+            raise ValueError("Mes fuera de rango.")
+        review = review_periods(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            year=first.year, month=first.month, today=today)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return core.render(request, "employment_period_review.html", db, user,
+        review=review, selected_month=selected_month)
+
+
 @router.get("/app/employees/{employee_id}/rehire")
 def rehire_form(employee_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador", "contador")),
