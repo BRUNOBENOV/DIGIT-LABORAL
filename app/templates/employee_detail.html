@@ -51,6 +51,7 @@
 </style>
 <nav class="maintenance-subnav maintenance-detail-nav" aria-label="Subsecciones del expediente del funcionario">
   <a class="is-active" href="#employee-overview" aria-current="location">Resumen</a>
+  <a href="#employment-periods">Períodos laborales</a>
   <a href="#timeline">Historial <span>{{ events|length }}</span></a>
   <a href="/app/documents?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Documentos <span>{{ documents|length + certificates|length }}</span></a>
   {% if user.role in ['administrador','contador','auxiliar'] %}
@@ -123,6 +124,9 @@
       {% elif can_reactivate %}
         {% include 'components/employee_reactivate_form.html' %}
       {% endif %}
+      {% if employee.status == 'Desvinculado' and employee.company.status != 'Archivada' %}
+        <a class="btn outline full" href="/app/employees/{{ employee.id }}/rehire" style="margin-top:12px">Prevalidar nuevo reingreso</a>
+      {% endif %}
       {% if employee.status == 'Archivado' %}
         <form method="post" action="/app/employees/{{ employee.id }}/restore" style="margin-top:12px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn outline full" type="submit">Restaurar legajo</button></form>
       {% else %}
@@ -130,6 +134,31 @@
       {% endif %}
     {% endif %}
   </article>
+</section>
+
+<section class="panel" id="employment-periods">
+  <div class="panel-head"><div><span>HISTORIAL POR VÍNCULO LABORAL</span><h2>Períodos laborales</h2></div></div>
+  <p>La ficha vigente y los antecedentes importados se muestran por separado. No se suman períodos ni se modifican fechas, saldos o liquidaciones.</p>
+  <dl class="info-list">
+    <div><dt>Ingreso de la ficha</dt><dd>{{ employee.admission_date|fecha }}</dd></div>
+    <div><dt>Egreso de la ficha</dt><dd>{{ employee.termination_date|fecha if employee.termination_date else 'Sin fecha registrada' }}</dd></div>
+    <div><dt>Estado registrado</dt><dd>{{ employee.status }}</dd></div>
+  </dl>
+  {% if historical_periods %}
+  <div class="compact-list">
+    {% for period in historical_periods %}
+    <div><div>
+      <b>{{ period.admission|fecha if period.admission else 'Ingreso sin confirmar' }} — {{ period.termination|fecha if period.termination else 'Egreso sin confirmar' }}</b>
+      <small>{{ 'Fila de origen ' ~ period.source_row if period.source_row else 'Origen incompleto' }} · {{ 'Gs. ' ~ (period.reported_salary|gs) ~ ' (salario informado en origen)' if period.reported_salary is not none else 'Salario de origen no informado' }}</small>
+      {% if period.issue %}<small role="note">Revisar: {{ period.issue }}</small>{% endif %}
+      {% if period.source %}<details><summary>Referencia de origen</summary><p>{{ period.source }}</p></details>{% endif %}
+    </div></div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="empty-state">No se encontraron antecedentes de ingreso o egreso importados.</p>{% endif %}
+  {% if employee.status == 'Desvinculado' %}
+  <p>Un reingreso real no equivale a una corrección administrativa. No modifiques la fecha de ingreso histórica para simular una nueva relación laboral.</p>
+  {% endif %}
 </section>
 
 <section class="panel" id="timeline">
