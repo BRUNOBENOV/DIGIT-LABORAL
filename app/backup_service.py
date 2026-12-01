@@ -21,6 +21,7 @@ from .models import (
     EmployeeEvent,
     EmploymentPeriod,
     EmploymentPeriodSalary,
+    EmploymentVacationLink,
     IntegrationBatch,
     IntegrationBatchItem,
     LaborDeadline,
@@ -122,7 +123,11 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
         EmploymentPeriodSalary.employment_period_id.in_(period_ids)
     ).order_by(EmploymentPeriodSalary.employment_period_id, EmploymentPeriodSalary.effective_from))) if period_ids else []
 
+    vacation_links = list(db.scalars(select(EmploymentVacationLink).where(
+        EmploymentVacationLink.employment_period_id.in_(period_ids)
+    ).order_by(EmploymentVacationLink.id))) if period_ids else []
     counts = {
+        "employment_vacation_links": len(vacation_links),
         "employment_periods": len(periods),
         "employment_period_salaries": len(period_salaries),
         "companies": len(companies),
@@ -152,6 +157,9 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
         _write_csv(archive, "datos/periodos_laborales.csv",
             ["id", "funcionario_id", "egreso_id", "ingreso", "egreso", "antiguedad_desde", "estado", "cargo", "origen", "creado_por", "creado"],
             ((x.id, x.employee_id, x.employee_exit_id, x.admission_date, x.termination_date, x.seniority_from, x.status, x.position, x.source, x.created_by, x.created_at) for x in periods))
+        _write_csv(archive, "datos/atribuciones_vacaciones.csv",
+            ["id", "periodo_id", "vacacion_id", "motivo", "creado_por", "creado"],
+            ((x.id, x.employment_period_id, x.vacation_id, x.reason, x.created_by, x.created_at) for x in vacation_links))
         _write_csv(archive, "datos/salarios_por_periodo.csv",
             ["id", "periodo_id", "vigente_desde", "monto", "origen", "creado_por", "creado"],
             ((x.id, x.employment_period_id, x.effective_from, x.amount, x.source, x.created_by, x.created_at) for x in period_salaries))
