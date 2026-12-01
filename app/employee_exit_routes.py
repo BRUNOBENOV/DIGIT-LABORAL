@@ -42,7 +42,32 @@ EXIT_REASONS = {
 REVIEW_STATES = ("Pendiente de Cálculo", "En Revisión", "Aprobada", "Pagada")
 ARCHIVE_MARKER = "ARCHIVE_STATE_V1:"
 
+def _dossier_period(db: Session, employee: Employee):
+    """Find the effective/closed period represented by the mutable dossier."""
+    from .employment_period_service import periods_for_employee
+    periods = periods_for_employee(db, employee.id)
+    if not periods:
+        return None
+    matches = [p for p in periods if p.status in {"Vigente", "Cerrado"}
+               and p.admission_date == employee.admission_date]
+    if len(matches) != 1:
+        raise HTTPException(409, "La ficha no identifica un único vínculo laboral efectivo.")
+    return matches[0]
+
+
 def latest_exit(db: Session, employee_id: int) -> EmployeeExit | None:
+    employee = db.get(Employee, employee_id)
+    period = _dossier_period(db, employee) if employee else None
+    if period is not None:
+        record = db.get(EmployeeExit, period.employee_exit_id) if period.employee_exit_id else None
+        if record is None:
+            if period.status == "Cerrado" or period.employee_exit_id:
+                raise HTTPException(409, "Falta el egreso asociado al vínculo laboral.")
+            return None
+        if (record.employee_id != employee_id or record.company_id != employee.company_id
+                or record.effective_date < period.admission_date or record.status == "Cancelado"):
+            raise HTTPException(409, "El egreso asociado no corresponde al vínculo laboral.")
+        return record
     return db.scalar(
         select(EmployeeExit).where(
             EmployeeExit.employee_id == employee_id,
@@ -51,6 +76,16 @@ def latest_exit(db: Session, employee_id: int) -> EmployeeExit | None:
     )
 
 def latest_settlement(db: Session, employee_id: int) -> FinalSettlement | None:
+    employee = db.get(Employee, employee_id)
+    period = _dossier_period(db, employee) if employee else None
+    if period is not None:
+        record = latest_exit(db, employee_id)
+        if record is None:
+            return None
+        return db.scalar(select(FinalSettlement).where(
+            FinalSettlement.employee_exit_id == record.id,
+            FinalSettlement.employee_id == employee_id,
+            FinalSettlement.company_id == employee.company_id))
     return db.scalar(
         select(FinalSettlement).where(FinalSettlement.employee_id == employee_id)
         .order_by(FinalSettlement.id.desc()).limit(1)
@@ -124,7 +159,15 @@ def _issue_work_certificate(db: Session, employee: Employee, exit_record: Employ
     """Generate an unsigned, downloadable draft with dated employment details."""
     today = current_paraguay_date()
     company = db.get(Company, employee.company_id)
-    recorded_salary = salary_at(db, employee, exit_record.effective_date)
+    from .models import EmploymentPeriod
+    from .employment_period_service import period_salary_on
+    link = db.scalar(select(EmploymentPeriod).where(
+        EmploymentPeriod.employee_id == employee.id, EmploymentPeriod.employee_exit_id == exit_record.id))
+    recorded_salary = period_salary_on(db, link, exit_record.effective_date) if link else salary_at(db, employee, exit_record.effective_date)
+    if recorded_salary is None or (link and recorded_salary <= 0):
+        raise HTTPException(409, "El vínculo no tiene salario fechado para la constancia de egreso.")
+    admission = link.admission_date if link else employee.admission_date
+    position = link.position if link else employee.position
     meta = {
         "notes": "Borrador generado al registrar egreso; requiere revisión y firma del empleador.",
         "effective_date": exit_record.effective_date.isoformat(),
@@ -137,7 +180,7 @@ def _issue_work_certificate(db: Session, employee: Employee, exit_record: Employ
         company_address=company.address, company_phone=company.phone,
         company_email=company.email, legal_representative=company.legal_representative,
         employee_name=employee.full_name, employee_document=employee.document_number,
-        position=employee.position, admission_date=employee.admission_date,
+        position=position, admission_date=admission,
         salary=recorded_salary, issue_date=today, city=company.city or "Ciudad del Este",
         metadata=meta,
     )
@@ -148,8 +191,8 @@ def _issue_work_certificate(db: Session, employee: Employee, exit_record: Employ
         company_name_snapshot=company.legal_name,
         employee_name_snapshot=employee.full_name,
         employee_document_snapshot=employee.document_number,
-        position_snapshot=employee.position,
-        admission_date_snapshot=employee.admission_date,
+        position_snapshot=position,
+        admission_date_snapshot=admission,
         salary_snapshot=recorded_salary, observations=encode_metadata(**meta),
         body=body, status="Borrador", created_by="Sistema · egreso",
     )
@@ -161,6 +204,17 @@ def _issue_work_certificate(db: Session, employee: Employee, exit_record: Employ
 def _make_exit_effective(db: Session, exit_record: EmployeeExit, employee: Employee, actor: User | None = None) -> bool:
     if exit_record.status != "Programado" or exit_record.effective_date > current_paraguay_date():
         return False
+    link = _dossier_period(db, employee)
+    period_payload = {}
+    if link is not None:
+        if link.status != "Vigente" or link.employee_exit_id != exit_record.id or exit_record.effective_date < link.admission_date:
+            raise HTTPException(409, "El egreso programado no corresponde al vínculo vigente.")
+        from .employment_period_service import period_salary_on
+        if not period_salary_on(db, link, exit_record.effective_date):
+            raise HTTPException(409, "Falta salario fechado para el egreso del vínculo.")
+        link.status = "Cerrado"
+        link.termination_date = exit_record.effective_date
+        period_payload = {"employment_period_id": link.id}
     exit_record.status = "Efectivo"
     exit_record.effective_at = datetime.now(UTC)
     if employee.status != "Archivado":
@@ -178,7 +232,7 @@ def _make_exit_effective(db: Session, exit_record: EmployeeExit, employee: Emplo
     core.ensure_compliance_event(
         db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id,
         authority="REOP", event_type="Salida", event_date=exit_record.effective_date,
-        due_date=None, payload={"employee_exit_id": exit_record.id, "source": "procedimiento_de_egreso"},
+        due_date=None, payload={"employee_exit_id": exit_record.id, "source": "procedimiento_de_egreso", **period_payload},
         created_by=actor.email if actor else "Sistema",
         source_key=f"employee:{employee.id}:exit-workflow:{exit_record.id}:reop",
     )
@@ -186,7 +240,7 @@ def _make_exit_effective(db: Session, exit_record: EmployeeExit, employee: Emplo
         core.ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id,
             authority="REI", event_type="Salida", event_date=exit_record.effective_date,
-            due_date=None, payload={"employee_exit_id": exit_record.id, "source": "procedimiento_de_egreso"},
+            due_date=None, payload={"employee_exit_id": exit_record.id, "source": "procedimiento_de_egreso", **period_payload},
             created_by=actor.email if actor else "Sistema",
             source_key=f"employee:{employee.id}:exit-workflow:{exit_record.id}:rei",
         )
@@ -243,8 +297,15 @@ async def register_exit(
     today = current_paraguay_date()
     if employee.status != "Activo":
         raise HTTPException(409, "Solo se puede iniciar un egreso desde un legajo activo.")
+    link = _dossier_period(db, employee)
+    if link is not None and link.status != "Vigente":
+        raise HTTPException(409, "El legajo no tiene un vínculo vigente para registrar egreso.")
     if latest_exit(db, employee.id):
-        raise HTTPException(409, "Ya existe un procedimiento de egreso para este legajo.")
+        raise HTTPException(409, "Ya existe un procedimiento de egreso para este vínculo.")
+    if link is not None:
+        from .employment_period_service import period_salary_on
+        if not period_salary_on(db, link, effective_date):
+            raise HTTPException(409, "El vínculo no tiene salario fechado a la fecha de egreso.")
     if reason not in EXIT_REASONS or initiated_by not in {"Empleador", "Trabajador"}:
         raise HTTPException(422, "La causal o el iniciador del egreso no son válidos.")
     if effective_date < employee.admission_date:
@@ -264,6 +325,8 @@ async def register_exit(
     )
     db.add(exit_record)
     db.flush()
+    if link is not None:
+        link.employee_exit_id = exit_record.id
     db.add(FinalSettlement(
         company_id=employee.company_id, employee_id=employee.id,
         employee_exit_id=exit_record.id, status="Pendiente de Cálculo",
