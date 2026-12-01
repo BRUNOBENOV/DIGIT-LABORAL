@@ -13,7 +13,7 @@ from .employment_period_service import periods_for_employee
 from .labor_calculator import anniversary
 from .labor_rules import completed_years, vacation_entitlement_days
 from .notice_scale import service_tenure
-from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriodSalary,
+from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriodSalary, EmploymentVacationLink,
                      FinalSettlement, Payroll, PayrollLine, Vacation)
 
 
@@ -81,8 +81,16 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
                Payroll.period == f"{year:04d}-{month:02d}")).first()
     vacation_rows = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)
         .order_by(Vacation.period_year.desc(), Vacation.id)))
-    vacations = [dict(id=v.id, year=v.period_year, status=v.status, candidates=vacation_candidates(periods, v))
-                 for v in vacation_rows]
+    links = {x.vacation_id: x for x in db.scalars(select(EmploymentVacationLink).where(
+        EmploymentVacationLink.employment_period_id.in_(ids)))} if ids else {}
+    vacations = []
+    for v in vacation_rows:
+        candidates = vacation_candidates(periods, v)
+        link = links.get(v.id)
+        vacations.append(dict(id=v.id, year=v.period_year, status=v.status,
+            candidates=candidates, linked_period=link.employment_period_id if link else None,
+            link_valid=bool(link and link.employment_period_id in candidates),
+            link_reason=link.reason if link else None))
     exits = {x.id: x for x in db.scalars(select(EmployeeExit).where(
         EmployeeExit.employee_id == employee.id, EmployeeExit.company_id == employee.company_id))}
     settlements = {x.employee_exit_id: x for x in db.scalars(select(FinalSettlement).where(
@@ -120,3 +128,35 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
                 payroll_id=payroll[1].id if payroll else None,
                 payroll_gross=payroll[0].gross if payroll else None,
                 payroll_status=payroll[1].status if payroll else None)
+
+
+def confirm_vacation_link(db, *, employee_id, allowed_company_ids, vacation_id, period_id, reason, actor):
+    """Persist attribution only when the dates identify exactly one candidate.
+
+    Caller commits and audits. No inferred entitlement or payment is recorded.
+    Repeated confirmation is rejected rather than replacing prior evidence.
+    """
+    employee = db.scalar(select(Employee).where(Employee.id == employee_id,
+        Employee.company_id.in_(allowed_company_ids)).with_for_update())
+    if employee is None:
+        raise ValueError("Funcionario no encontrado.")
+    reason = reason.strip()
+    if not 12 <= len(reason) <= 500:
+        raise ValueError("Documentá el respaldo de la atribución (12 a 500 caracteres).")
+    vacation = db.scalar(select(Vacation).where(Vacation.id == vacation_id,
+        Vacation.employee_id == employee.id).with_for_update())
+    if vacation is None:
+        raise ValueError("Movimiento vacacional no encontrado.")
+    if vacation.status in {"Anulada", "Rechazada", "Cancelada"}:
+        raise ValueError("El movimiento no está operativo.")
+    periods = periods_for_employee(db, employee.id)
+    if vacation_candidates(periods, vacation) != [period_id]:
+        raise ValueError("Las fechas no identifican de forma inequívoca el vínculo seleccionado.")
+    if db.scalar(select(EmploymentVacationLink.id).where(
+        EmploymentVacationLink.vacation_id == vacation.id)) is not None:
+        raise ValueError("El movimiento ya tiene una atribución; no se reemplaza.")
+    link = EmploymentVacationLink(employment_period_id=period_id, vacation_id=vacation.id,
+        reason=reason, created_by=actor)
+    db.add(link)
+    db.flush()
+    return link
