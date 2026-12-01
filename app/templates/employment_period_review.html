@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Conciliación de vínculos | Digit Laboral{% endblock %}
+{% block page_name %}Conciliación de vínculos{% endblock %}
+{% block content %}
+<a class="back-link dark" href="/app/employees/{{ review.employee.id }}#employment-periods">← Volver al expediente</a>
+<section class="panel">
+  <div class="panel-head"><div><span>CONTROL POR VÍNCULO · SOLO CONSULTA</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
+  <p class="alert">Esta conciliación no activa reingresos, no liquida importes ni comunica altas a organismos externos. La antigüedad requiere reconocimiento explícito.</p>
+  {% for p in review.periods %}
+  <article class="panel">
+    <h3>Vínculo #{{ p.id }} · {{ p.status }}</h3>
+    <p>{{ p.admission|fecha }} — {{ p.termination|fecha if p.termination else 'Sin egreso' }}</p>
+    <dl class="info-list">
+      <div><dt>Años cumplidos dentro del vínculo</dt><dd>{{ p.service_years if p.service_years is not none else 'No efectivo' }}</dd></div>
+      <div><dt>Antigüedad reconocida</dt><dd>{% if p.tenure %}{{ p.tenure.years }} años, {{ p.tenure.months }} meses, {{ p.tenure.days }} días{% else %}Pendiente de revisión{% endif %}</dd></div>
+      <div><dt>Referencia anual vacacional (no saldo)</dt><dd>{{ p.vacation_reference if p.vacation_reference is not none else 'Sin determinar' }}</dd></div>
+      <div><dt>Liquidación final vinculada</dt><dd>{% if p.settlement_id %}<a href="/app/final-settlements/{{ p.settlement_id }}">#{{ p.settlement_id }} · {{ p.settlement_status }}</a>{% if p.settlement_status in ['Aprobada','Pagada'] %} · Gs. {{ p.settlement_amount|gs }}{% endif %}{% else %}Sin liquidación identificada{% endif %}</dd></div>
+    </dl>
+    {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
+  </article>
+  {% else %}<p>No hay vínculos persistentes registrados. La ficha histórica permanece intacta.</p>{% endfor %}
+</section>
+<section class="panel">
+  <div class="panel-head"><div><span>NÓMINA · TRAMOS DE VIGENCIA</span><h2>Conciliación mensual</h2></div></div>
+  <form method="get" class="form-grid"><label>Mes<input name="month" type="month" value="{{ selected_month }}" required></label><button class="btn primary" type="submit">Consultar</button></form>
+  {% if review.payroll_id %}<p>Nómina registrada: <a href="/app/payrolls/{{ review.payroll_id }}">#{{ review.payroll_id }}</a> · {{ review.payroll_status }} · Bruto guardado Gs. {{ review.payroll_gross|gs }} (sin recalcular).</p>{% endif %}
+  <h3>Tramos efectivos</h3>
+  <div class="compact-list">{% for s in review.actual %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.start|fecha }} a {{ s.end|fecha }}</b><small>{{ s.days }} días calendario · Salario de referencia: {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Sin evidencia fechada' }}</small></div></div>{% else %}<p>Sin tramos efectivos registrados.</p>{% endfor %}</div>
+  <h3>Simulación incluyendo propuestas</h3>
+  <div class="compact-list">{% for s in review.projected %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.status }}</b><small>{{ s.start|fecha }} a {{ s.end|fecha }} · {{ s.days }} días calendario · {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Salario sin verificar' }}</small></div></div>{% else %}<p>Sin tramos proyectados.</p>{% endfor %}</div>
+  <p>Los días calendario no equivalen a días remunerados. No se prorratea ni se generan líneas de nómina automáticamente.</p>
+</section>
+<section class="panel">
+  <div class="panel-head"><div><span>VACACIONES · RESPALDOS EXISTENTES</span><h2>Posible correspondencia por aniversario y goce</h2></div></div>
+  <div class="compact-list">{% for v in review.vacations %}<div><div><b>Movimiento #{{ v.id }} · {{ v.year }} · {{ v.status }}</b><small>{% if v.candidates|length == 1 %}Candidato: vínculo #{{ v.candidates[0] }} (requiere conciliación){% elif v.candidates %}Varios candidatos: {{ v.candidates|join(', ') }}{% else %}Sin correspondencia verificable{% endif %}</small></div></div>{% else %}<p>Sin movimientos vacacionales registrados.</p>{% endfor %}</div>
+  <p>No se trasladan saldos, se presumen pagos ni se modifican los movimientos históricos.</p>
+</section>
+{% endblock %}
