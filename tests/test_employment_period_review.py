@@ -315,3 +315,50 @@ def test_notice_uses_recognized_seniority_of_current_link_and_replays_snapshot(w
     worker.status = "Desvinculado"
     verify_notice_snapshot(db, item, inputs, outputs)
     assert settlement.approved_amount == 900000
+
+
+def test_payroll_after_rehire_uses_current_link_only_and_blocks_mixed_month(web_case):
+    import json
+    from sqlalchemy import select
+    from app.employment_period_service import periods_for_employee, payroll_scope
+    from app.models import Payroll, PayrollLine, ComplianceEvent
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, _, settlement = closed_worker(web_case)
+    # Move the historical exit into the rehire month, retaining the
+    # original formal exit and approved settlement.
+    from app.models import EmployeeExit
+    exit_record = db.get(EmployeeExit, settlement.employee_exit_id)
+    exit_record.effective_date = date(2026,1,10)
+    worker.termination_date = exit_record.effective_date
+    worker.ips_contributor = True
+    db.commit()
+    proposal(db, company, worker, new_admission=date(2026,1,20))
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    new.status = "Vigente"
+    new.seniority_from = new.admission_date
+    worker.admission_date = new.admission_date
+    worker.termination_date = None
+    worker.status = "Activo"
+    worker.base_salary = 4500000  # Mutable dossier must not override the ledger.
+    db.commit()
+    with pytest.raises(ValueError, match="tramos"):
+        payroll_scope(db, worker, date(2026,1,1), date(2026,1,31))
+    with pytest.raises(ValueError, match="histórica"):
+        payroll_scope(db, worker, date(2025,12,1), date(2025,12,31))
+    assert payroll_scope(db, worker, date(2026,2,1), date(2026,2,28)).id == new.id
+    csrf = token(client, "/app/payrolls")
+    data = dict(csrf_token=csrf, company_id=str(company.id), period="2026-01")
+    assert client.post("/app/payrolls", data=data, follow_redirects=False).status_code == 409
+    assert db.scalar(select(Payroll.id).where(Payroll.company_id==company.id, Payroll.period=="2026-01")) is None
+    data["period"] = "2026-02"
+    response = client.post("/app/payrolls", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    payroll = db.scalar(select(Payroll).where(Payroll.company_id==company.id, Payroll.period=="2026-02"))
+    line = db.scalar(select(PayrollLine).where(PayrollLine.payroll_id==payroll.id, PayrollLine.employee_id==worker.id))
+    assert line.base_salary == 4000000
+    events = list(db.scalars(select(ComplianceEvent).where(ComplianceEvent.employee_id==worker.id,
+        ComplianceEvent.source_key.like(f"payroll:{payroll.id}:%"))))
+    assert events and all(json.loads(e.payload_json)["employment_period_id"] == new.id for e in events)
+    assert settlement.approved_amount == 900000 and old.status == "Cerrado"
