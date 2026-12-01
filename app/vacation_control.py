@@ -63,6 +63,12 @@ def annual_control(admission, as_of, records):
 
 def employee_control(db, employee, today):
     as_of = min(today, employee.termination_date) if employee.termination_date else today
+    from .employment_period_service import require_legacy_period_scope
+    try:
+        require_legacy_period_scope(db, employee, as_of, as_of)
+    except ValueError as exc:
+        return dict(employee=employee, as_of=as_of, periods=[], historical_count=0,
+                    period_error=str(exc))
     records = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)))
     history_count = db.scalar(select(func.count(EmployeeEvent.id)).where(
         EmployeeEvent.employee_id == employee.id, EmployeeEvent.event_type == EVENT_TYPE)) or 0
