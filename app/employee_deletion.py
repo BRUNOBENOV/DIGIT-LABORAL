@@ -10,6 +10,7 @@ from .models import ComplianceEvent, Employee, IntegrationBatchItem
 
 PROFILE_TABLES = {"employee_compliance_profiles", "employee_events", "salary_history"}
 LABELS = {
+    "employment_periods": "Períodos laborales y sus salarios vinculados",
     "employee_compliance_profiles": "Datos personales y de cumplimiento", "employee_events": "Anotaciones del legajo",
     "salary_history": "Historial salarial de la ficha", "payroll_lines": "Registros en nóminas",
     "calculation_records": "Cálculos y liquidaciones", "generated_certificates": "Certificados generados",
