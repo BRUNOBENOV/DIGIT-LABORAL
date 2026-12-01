@@ -1067,6 +1067,50 @@ class IntegrationBatchItem(Base):
     compliance_event: Mapped[ComplianceEvent] = relationship(foreign_keys=[compliance_event_id])
 
 
+class EmploymentPeriod(Base):
+    """A period-specific record; never implicitly overrides the legacy legajo."""
+
+    __tablename__ = "employment_periods"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "admission_date", name="uq_employment_period_start"),
+        UniqueConstraint("employee_exit_id", name="uq_employment_period_exit"),
+        CheckConstraint("status IN ('Preparado', 'Vigente', 'Cerrado')", name="ck_employment_period_status"),
+        CheckConstraint("termination_date IS NULL OR termination_date >= admission_date", name="ck_employment_period_dates"),
+        CheckConstraint("(status = 'Cerrado' AND termination_date IS NOT NULL) OR (status <> 'Cerrado' AND termination_date IS NULL)", name="ck_employment_period_closed"),
+        CheckConstraint("seniority_from IS NULL OR seniority_from <= admission_date", name="ck_employment_period_seniority"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    employee_exit_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employee_exits.id"), nullable=True)
+    admission_date: Mapped[date] = mapped_column(Date)
+    termination_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    seniority_from: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="Preparado")
+    position: Mapped[str] = mapped_column(String(140))
+    source: Mapped[str] = mapped_column(String(40))
+    created_by: Mapped[str] = mapped_column(String(180))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
+class EmploymentPeriodSalary(Base):
+    """Dated salary history scoped to one employment period, not the person."""
+
+    __tablename__ = "employment_period_salaries"
+    __table_args__ = (
+        UniqueConstraint("employment_period_id", "effective_from", name="uq_period_salary_date"),
+        CheckConstraint("amount >= 0", name="ck_period_salary_amount"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employment_period_id: Mapped[int] = mapped_column(ForeignKey("employment_periods.id"), index=True)
+    effective_from: Mapped[date] = mapped_column(Date)
+    amount: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(40))
+    created_by: Mapped[str] = mapped_column(String(180))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
 class EmployeeExit(Base):
     """Auditable end-of-employment event, independent from its financial settlement."""
 
