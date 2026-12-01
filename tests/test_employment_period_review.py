@@ -100,3 +100,48 @@ def test_confirm_vacation_link_is_audited_without_mutating_historical_record(web
     with zipfile.ZipFile(io.BytesIO(build_studio_export(db, db.get(Studio, company.studio_id), tmp_path))) as archive:
         rows = list(csv.DictReader(io.StringIO(archive.read("datos/atribuciones_vacaciones.csv").decode("utf-8-sig"))))
         assert len(rows) == 1 and int(rows[0]["vacacion_id"]) == v.id
+
+
+def test_seniority_recognition_and_settlement_vacation_evidence(web_case):
+    from app.employment_period_service import periods_for_employee
+    from app.employment_period_review import recognize_seniority, confirm_vacation_link
+    from app.settlement_vacation_balance import proposal as vacation_proposal
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, other, settlement = closed_worker(web_case)
+    v = Vacation(employee_id=worker.id, period_year=2024, entitled_days=12, used_days=6,
+        start_date=date(2024, 2, 1), end_date=date(2024, 2, 6), status="Completada")
+    db.add(v)
+    db.commit()
+    proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    previous = vacation_proposal(db, worker, date(2025, 12, 31), "resignation")
+    assert not previous["available"]
+    assert any("antigüedad" in error for error in previous["errors"])
+    assert any("atribución" in error for error in previous["errors"])
+    kwargs = dict(employee_id=worker.id, allowed_company_ids=[company.id],
+        period_id=old.id, seniority_from=old.admission_date, reason="Contrato original revisado")
+    with pytest.raises(ValueError):
+        recognize_seniority(db, **(kwargs | {"employee_id":other.id}))
+    with pytest.raises(ValueError):
+        recognize_seniority(db, **(kwargs | {"seniority_from":date(2020, 1, 1)}))
+    path = f"/app/employees/{worker.id}/period-review"
+    csrf = token(client, path)
+    data = dict(csrf_token=csrf, seniority_from="2018-01-01", reason=kwargs["reason"], acknowledgment="confirm")
+    response = client.post(f"{path}/{old.id}/seniority", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    db.expire_all()
+    assert old.seniority_from == date(2018, 1, 1)
+    assert client.post(f"{path}/{old.id}/seniority", data=data, follow_redirects=False).status_code == 409
+    confirm_vacation_link(db, employee_id=worker.id, allowed_company_ids=[company.id],
+        vacation_id=v.id, period_id=old.id, reason="Recibo original revisado", actor="qa@example.invalid")
+    recognize_seniority(db, **(kwargs | {"period_id":new.id}))
+    db.commit()
+    result = vacation_proposal(db, worker, date(2025, 12, 31), "resignation")
+    assert not any("atribución" in error or "antigüedad" in error for error in result["errors"])
+    assert result["fingerprint"] != previous["fingerprint"]
+    assert not result["available"]  # Missing grants and payment are still blockers.
+    assert new.status == "Preparado" and worker.status == "Desvinculado"
+    assert worker.admission_date == date(2018, 1, 1)
+    assert settlement.approved_amount == 900000
