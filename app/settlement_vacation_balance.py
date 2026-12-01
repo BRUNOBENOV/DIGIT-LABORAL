@@ -14,6 +14,8 @@ from .unified_labor_history import vacation_period_dates
 
 
 def proposal(db, employee, end, reason):
+    from .employment_period_service import require_legacy_period_scope
+    require_legacy_period_scope(db, employee, employee.admission_date, end, exact=True)
     if end < employee.admission_date:
         raise ValueError("Fecha de egreso anterior al ingreso.")
     records=list(db.scalars(select(Vacation).where(Vacation.employee_id==employee.id).order_by(Vacation.id)))
