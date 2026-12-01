@@ -13,7 +13,7 @@ from .employment_period_service import periods_for_employee
 from .labor_calculator import anniversary
 from .labor_rules import completed_years, vacation_entitlement_days
 from .notice_scale import service_tenure
-from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriodSalary, EmploymentVacationLink,
+from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriod, EmploymentPeriodSalary, EmploymentVacationLink,
                      FinalSettlement, Payroll, PayrollLine, Vacation)
 
 
@@ -119,6 +119,7 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
                 entry_status=communications[entry_key].status if entry_key in communications else None,
                 exit_status=communications[exit_key].status if exit_key in communications else None))
         summaries.append(dict(id=p.id, status=p.status, admission=p.admission_date, termination=p.termination_date,
+            seniority_from=p.seniority_from,
             service_years=service_years, tenure=tenure, vacation_reference=vacation_reference,
             settlement_id=settlement.id if settlement else None,
             settlement_status=settlement.status if settlement else None,
@@ -160,3 +161,33 @@ def confirm_vacation_link(db, *, employee_id, allowed_company_ids, vacation_id, 
     db.add(link)
     db.flush()
     return link
+
+
+def recognize_seniority(db, *, employee_id, allowed_company_ids, period_id, seniority_from, reason):
+    """One explicit determination, never an implicit restart or accumulation.
+
+    A proposal may record a recognition before activation. Its status and the
+    original employee dates remain unchanged. Corrections need a distinct
+    audited workflow; do not overwrite an existing determination.
+    """
+    employee = db.scalar(select(Employee).where(Employee.id == employee_id,
+        Employee.company_id.in_(allowed_company_ids)).with_for_update().execution_options(populate_existing=True))
+    if employee is None:
+        raise ValueError("Funcionario no encontrado.")
+    reason = reason.strip()
+    if not 12 <= len(reason) <= 500:
+        raise ValueError("Documentá el fundamento de antigüedad (12 a 500 caracteres).")
+    period = db.scalar(select(EmploymentPeriod).where(
+        EmploymentPeriod.id == period_id, EmploymentPeriod.employee_id == employee.id
+    ).with_for_update().execution_options(populate_existing=True))
+    if period is None:
+        raise ValueError("Vínculo laboral no encontrado.")
+    if period.seniority_from is not None:
+        raise ValueError("La antigüedad ya fue determinada; no se sustituye desde esta pantalla.")
+    if not isinstance(seniority_from, date) or seniority_from > period.admission_date:
+        raise ValueError("La fecha reconocida no puede ser posterior al ingreso del vínculo.")
+    if seniority_from.year < 1900 or (employee.birth_date and seniority_from <= employee.birth_date):
+        raise ValueError("La fecha de antigüedad no es válida.")
+    period.seniority_from = seniority_from
+    db.flush()
+    return period
