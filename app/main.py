@@ -775,7 +775,7 @@ def _check_company_uniqueness(db: Session, studio_id: int, values: dict, exclude
 
     new_ruc_digits = _ruc_digits(values["ruc"])
     if new_ruc_digits:
-        existing_companies = db.scalars(select(Company).where(Company.studio_id == studio_id))
+        existing_companies = db.execute(select(Company.id, Company.ruc).where(Company.studio_id == studio_id))
         for current in existing_companies:
             if exclude_id is not None and current.id == exclude_id:
                 continue
@@ -936,8 +936,8 @@ def _validate_employee_payload(
         base_salary = int(str(base_salary_raw).strip())
     except (TypeError, ValueError):
         raise HTTPException(422, "El salario convenido debe ser un número entero en guaraníes.")
-    if base_salary < 0:
-        raise HTTPException(422, "El salario convenido no puede ser negativo.")
+    if not 0 <= base_salary <= 2_147_483_647:
+        raise HTTPException(422, "El salario convenido debe estar entre 0 y 2.147.483.647 guaraníes.")
     if existing and base_salary != int(existing.base_salary or 0):
         raise HTTPException(409, "Usá Cambiar salario desde el legajo o una solicitud salarial aprobada.")
 
@@ -1007,6 +1007,8 @@ def _validate_employee_payload(
         r"[\s.-]+", "",
         str(payload.get("ips_number", profile.ips_number if profile else "") or "")
     )
+    if len(ips_number) > 80:
+        raise HTTPException(422, "El número IPS del funcionario supera el máximo admitido.")
     if ips_number and not ips_number.isdigit():
         raise HTTPException(422, "El número IPS del funcionario debe contener solamente dígitos.")
 
@@ -1064,7 +1066,7 @@ def _check_employee_uniqueness(
         Employee.company_id == values["company_id"],
         Employee.employee_code == values["employee_code"],
     )
-    document_query = select(Employee).where(Employee.company_id == values["company_id"])
+    document_query = select(Employee.document_number).where(Employee.company_id == values["company_id"])
     if exclude_id is not None:
         code_query = code_query.where(Employee.id != exclude_id)
         document_query = document_query.where(Employee.id != exclude_id)
@@ -1072,7 +1074,7 @@ def _check_employee_uniqueness(
         raise HTTPException(409, "Ese Código Legajo ya existe dentro de la empresa.")
     normalized_document = values["document_number"]
     for current in db.scalars(document_query):
-        if normalize_document_number(current.document_number) == normalized_document:
+        if normalize_document_number(current) == normalized_document:
             raise HTTPException(409, "Ya existe un funcionario con esa cédula dentro de la empresa.")
 
 
@@ -2027,14 +2029,20 @@ def companies_page(
     if hide_archived:
         query = query.where(Company.status != "Archivada")
     if q.strip():
-        term = f"%{q.strip()}%"
+        search = q.strip()[:180]
+        term = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        digits = _ruc_digits(search)
+        numeric_search = bool(digits and re.fullmatch(r"[0-9.\s-]+", search))
         query = query.where(or_(
-            Company.legal_name.ilike(term),
-            Company.ruc.ilike(term),
-            Company.legacy_ruc.ilike(term),
-            Company.legacy_code.ilike(term),
-            Company.trade_name.ilike(term),
-            func.cast(Company.company_code, String).ilike(term),
+            Company.legal_name.ilike(term, escape="!"),
+            Company.ruc.ilike(term, escape="!"),
+            Company.legacy_ruc.ilike(term, escape="!"),
+            Company.legacy_code.ilike(term, escape="!"),
+            Company.trade_name.ilike(term, escape="!"),
+            Company.ips_employer_number.ilike(term, escape="!"),
+            Company.mtess_employer_number.ilike(term, escape="!"),
+            func.cast(Company.company_code, String).ilike(term, escape="!"),
+            func.replace(func.replace(func.replace(Company.ruc, "-", ""), ".", ""), " ", "").contains(digits, autoescape=True) if numeric_search else False,
         ))
     if city.strip():
         query = query.where(Company.city == city.strip())
@@ -2042,7 +2050,7 @@ def companies_page(
         query = query.where(Company.id.in_(
             select(CompanyComplianceProfile.company_id).where(CompanyComplianceProfile.department == department.strip())
         ))
-    if company_quick not in {"all", "active", "archived", "no-logo"}:
+    if company_quick not in {"all", "active", "archived", "no-logo", "no-patronal"}:
         company_quick = "all"
     if company_quick == "active":
         query = query.where(Company.status == "Activa")
@@ -2050,6 +2058,9 @@ def companies_page(
         query = query.where(Company.status == "Archivada")
     elif company_quick == "no-logo":
         query = query.where(~Company.branding.has(CompanyBranding.logo_bytes != b""))
+    elif company_quick == "no-patronal":
+        query = query.where(or_(func.coalesce(func.trim(Company.ips_employer_number), "") == "",
+                                func.coalesce(func.trim(Company.mtess_employer_number), "") == ""))
     employee_count = select(func.count(Employee.id)).where(Employee.company_id == Company.id).correlate(Company).scalar_subquery()
     sort_columns = {"name": func.lower(Company.legal_name), "code": Company.company_code, "employees": employee_count}
     if company_sort not in sort_columns:
@@ -2158,7 +2169,7 @@ def add_company(
         )
     duplicate_ruc = any(
         _ruc_digits(current.ruc) == _ruc_digits(normalized_ruc)
-        for current in db.scalars(select(Company).where(Company.studio_id == user.studio_id))
+        for current in db.execute(select(Company.ruc).where(Company.studio_id == user.studio_id))
     )
     if duplicate_ruc:
         return RedirectResponse("/app/companies?duplicate=1&open=companyModal", status_code=303)
@@ -3522,7 +3533,7 @@ def employees_page(
         query = query.where(Employee.status == status_filter)
     if section_id:
         query = query.where(Employee.section_id == section_id)
-    if employee_quick not in {"all", "active", "ips", "no-section"}:
+    if employee_quick not in {"all", "active", "ips", "no-section", "no-ips", "exited"}:
         employee_quick = "all"
     if employee_quick == "active":
         query = query.where(Employee.status == "Activo")
@@ -3530,13 +3541,22 @@ def employees_page(
         query = query.where(Employee.ips_contributor.is_(True))
     elif employee_quick == "no-section":
         query = query.where(Employee.section_id.is_(None))
+    elif employee_quick == "no-ips":
+        query = query.where(Employee.ips_contributor.is_(False))
+    elif employee_quick == "exited":
+        query = query.where(Employee.status == "Desvinculado")
     if q.strip():
-        term = f"%{q.strip()}%"
+        search = q.strip()[:180]
+        term = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        normalized = normalize_document_number(search)
+        normalized_term = "%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         query = query.where(or_(
-            Employee.full_name.ilike(term),
-            Employee.document_number.ilike(term),
-            Employee.position.ilike(term),
-            func.cast(Employee.employee_code, String).ilike(term),
+            Employee.full_name.ilike(term, escape="!"),
+            Employee.document_number.ilike(term, escape="!"),
+            Employee.position.ilike(term, escape="!"),
+            Company.legal_name.ilike(term, escape="!"),
+            func.cast(Employee.employee_code, String).ilike(term, escape="!"),
+            func.replace(func.replace(Employee.document_number, ".", ""), " ", "").ilike(normalized_term, escape="!") if normalized else False,
         ))
     from .employee_exit_routes import sync_due_employee_exits
     if sync_due_employee_exits(db):
@@ -3580,9 +3600,7 @@ def employees_page(
         }
         if page_documents:
             from sqlalchemy import distinct
-            normalized_sql = func.replace(
-                func.replace(func.replace(Employee.document_number, ".", ""), "-", ""), " ", ""
-            )
+            normalized_sql = func.replace(func.replace(Employee.document_number, ".", ""), " ", "")
             linked = db.execute(
                 select(normalized_sql, func.count(distinct(Employee.company_id)))
                 .where(Employee.company_id.in_(company_ids), normalized_sql.in_(page_documents))
@@ -4242,14 +4260,14 @@ def add_employee(
         raise HTTPException(400, "El cargo es obligatorio.")
     if len(position_value) > 140:
         raise HTTPException(400, "El cargo no puede superar los 140 caracteres.")
-    if base_salary < 0:
-        raise HTTPException(400, "El salario base no puede ser negativo.")
+    if not 0 <= base_salary <= 2_147_483_647:
+        raise HTTPException(400, "El salario base debe estar entre 0 y 2.147.483.647 guaraníes.")
     try:
         employee_code_value = int(str(employee_code).strip()) if str(employee_code).strip() else _next_employee_code(db, company.id)
     except (TypeError, ValueError):
         raise HTTPException(400, "El Código Legajo debe ser numérico.")
-    if employee_code_value <= 0:
-        raise HTTPException(400, "El Código Legajo debe ser positivo.")
+    if not 1 <= employee_code_value <= 2_147_483_647:
+        raise HTTPException(400, "El Código Legajo debe ser positivo y estar dentro del límite admitido.")
     code_exists = db.scalar(select(Employee.id).where(
         Employee.company_id == company.id, Employee.employee_code == employee_code_value
     ))
@@ -4279,6 +4297,8 @@ def add_employee(
     if not 1 <= daily_hours <= 24:
         raise HTTPException(400, "Las horas diarias deben estar entre 1 y 24.")
     ips_number_value = re.sub(r"[\s.-]+", "", ips_number.strip())
+    if len(ips_number_value) > 80:
+        raise HTTPException(400, "El número IPS del funcionario supera el máximo admitido.")
     if ips_number_value and not ips_number_value.isdigit():
         raise HTTPException(400, "El número IPS del funcionario debe contener solamente dígitos.")
     if any(

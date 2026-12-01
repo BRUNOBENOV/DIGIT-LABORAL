@@ -121,6 +121,14 @@ async def create_company_v24(
     return await _invoke(
         _original_create_company,
         legal_name=legal_name,
+        company_code=str(form.get("company_code") or ""),
+        owner_name=str(form.get("owner_name") or ""),
+        department=str(form.get("department") or ""),
+        work_sector=str(form.get("work_sector") or ""),
+        work_location=str(form.get("work_location") or ""),
+        economic_activity=str(form.get("economic_activity") or ""),
+        contact_name=str(form.get("contact_name") or ""),
+        legal_representative_document=str(form.get("legal_representative_document") or ""),
         trade_name=_clean(form.get("trade_name"), 160),
         ruc=ruc,
         city=_clean(form.get("city"), 100),
@@ -162,6 +170,8 @@ async def create_employee_v24(
         return _error(f"/app/employees?company_id={company.id}", "Indicá el cargo del funcionario.", "employeeModal")
     if admission_date is None:
         return _error(f"/app/employees?company_id={company.id}", "Indicá una fecha de ingreso válida.", "employeeModal")
+    if str(form.get("birth_date") or "").strip() and birth_date is None:
+        return _error(f"/app/employees?company_id={company.id}", "Indicá una fecha de nacimiento válida o dejala vacía.", "employeeModal")
     if birth_date and birth_date >= admission_date:
         return _error(f"/app/employees?company_id={company.id}", "La fecha de nacimiento debe ser anterior al ingreso.", "employeeModal")
     if base_salary < 0:
@@ -176,9 +186,20 @@ async def create_employee_v24(
     return await _invoke(
         _original_create_employee,
         company_id=company.id,
+        employee_code=str(form.get("employee_code") or ""),
+        section_id=str(form.get("section_id") or ""),
+        nationality=str(form.get("nationality") or "Paraguaya"),
+        marital_status=str(form.get("marital_status") or ""),
+        position_category=str(form.get("position_category") or ""),
+        work_schedule=str(form.get("work_schedule") or ""),
+        shift=str(form.get("shift") or "Diurno"),
+        weekly_hours=_int(form.get("weekly_hours"), 48),
+        daily_hours=_int(form.get("daily_hours"), 8),
+        ips_number=str(form.get("ips_number") or ""),
+        salary_type=str(form.get("salary_type") or form.get("payment_frequency") or "Mensual"),
         full_name=full_name,
         document_number=document_number,
-        birth_date=birth_date,
+        birth_date=birth_date.isoformat() if birth_date else "",
         position_name=position,
         admission_date=admission_date,
         contract_type=_clean(form.get("contract_type"), 80) or "Tiempo indefinido",
@@ -188,7 +209,7 @@ async def create_employee_v24(
         phone=_clean(form.get("phone"), 60),
         address=_clean(form.get("address"), 240),
         notes=_clean(form.get("notes"), 3000),
-        branch_id=branch_id,
+        branch_id=str(branch_id or ""),
         ips_contributor=form.get("ips_contributor"),
         user=user,
         db=db,

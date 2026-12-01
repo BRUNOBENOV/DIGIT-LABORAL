@@ -45,7 +45,7 @@
 <div class="plan-counter"><b>{{ pager.total }}</b><span>empresas en el resultado · <b id="companyVisibleCount">{{ companies|length }}</b> en esta página · límite del estudio: {{ studio.company_limit }}</span></div>
 <div class="maintenance-list-toolbar" aria-label="Herramientas del directorio de empresas">
   <div class="maintenance-filter-chips" aria-label="Filtros rápidos de empresas">
-    {% for key, label in [('all','Todas'),('active','Activas'),('archived','Archivadas'),('no-logo','Sin logo')] %}
+    {% for key, label in [('all','Todas'),('active','Activas'),('archived','Archivadas'),('no-logo','Sin logo'),('no-patronal','Sin patronal completa')] %}
     <a class="maintenance-filter-chip {{ 'is-active' if company_quick == key }}" href="{{ pager.url(page=1, company_quick=key) }}" data-company-filter="{{ key }}" data-list-filter="company_quick" data-filter-form="companyFilters" data-filter-value="{{ key }}" {{ 'aria-current=true' if company_quick == key }}>{{ label }}</a>
     {% endfor %}
   </div>
