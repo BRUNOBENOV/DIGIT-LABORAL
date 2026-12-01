@@ -169,6 +169,7 @@
   }
   async function lookupCode() {
     const code = codeInput.value.trim();
+    if (checkedCode && checkedCode === code) return;
     const sequence = ++requestSequence;
     checkedCode = "";
     if (!code) {
