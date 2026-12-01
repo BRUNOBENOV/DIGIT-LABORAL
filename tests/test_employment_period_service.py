@@ -212,3 +212,33 @@ def test_vacation_notice_and_payroll_block_unintegrated_second_effective_period(
     assert response.status_code == 409, response.text
     assert db.scalar(select(Payroll.id).where(Payroll.company_id == company.id,
         Payroll.period == "2026-02")) is None
+
+
+def test_dossier_shows_saved_periods_and_blocks_legacy_salary_and_admission_edits(web_case):
+    from fastapi import HTTPException
+    from app.salary_history import record_salary_change
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, _, settlement = closed_worker(web_case)
+    worker.employee_code = 7821
+    db.commit()
+    new = proposal(db, company, worker)
+    db.commit()
+    detail = client.get(f"/app/employees/{worker.id}")
+    assert detail.status_code == 200, detail.text
+    assert "Períodos registrados" in detail.text
+    assert "Salarios de este vínculo" in detail.text
+    assert "4.000.000" in detail.text
+    assert "Propuesta sin alta ni efectos en nómina" in detail.text
+    with pytest.raises(HTTPException) as exc:
+        record_salary_change(db, worker, amount=5000000,
+            effective_from=date(2025, 12, 1), today=date(2026, 12, 1),
+            reason="Prueba de modificación", user_email="qa@example.invalid")
+    assert exc.value.status_code == 409
+    csrf = token(client)
+    response = client.put(f"/api/employees/{worker.id}", json={"admission_date":"2017-01-01"},
+        headers={"X-CSRF-Token":csrf,"Accept":"application/json"})
+    assert response.status_code == 409, response.text
+    db.expire_all()
+    assert worker.admission_date == date(2018, 1, 1)
+    assert settlement.approved_amount == 900000
