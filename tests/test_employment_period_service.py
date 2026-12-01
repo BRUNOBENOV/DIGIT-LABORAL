@@ -183,3 +183,32 @@ def test_prepare_and_cancel_rehire_routes_without_activation(web_case):
     db.expire_all()
     assert [p.id for p in periods_for_employee(db, worker.id)] == [old.id]
     assert worker.status == "Desvinculado" and settlement.approved_amount == 900000
+
+
+def test_vacation_notice_and_payroll_block_unintegrated_second_effective_period(web_case):
+    from app.vacation_control import employee_control
+    from app.notice_service import notice_proposal, NoticeError
+    from app.settlement_vacation_balance import proposal as vacation_proposal
+    from app.models import Payroll
+    from tests.test_labor_suite import token
+
+    client, *_ = web_case
+    db, company, worker, _, _ = closed_worker(web_case)
+    prepared = proposal(db, company, worker)
+    db.commit()
+    assert not employee_control(db, worker, date(2025, 12, 31)).get("period_error")
+    prepared.status = "Vigente"  # Synthetic incompatible data, never an operational activation.
+    db.commit()
+    control = employee_control(db, worker, date(2025, 12, 31))
+    assert control["period_error"] and not control["periods"]
+    with pytest.raises(NoticeError, match="conciliación"):
+        notice_proposal(db, worker, date(2025, 12, 31))
+    with pytest.raises(ValueError, match="conciliación"):
+        vacation_proposal(db, worker, date(2025, 12, 31), "resignation")
+    csrf = token(client, "/app/payrolls")
+    response = client.post("/app/payrolls", data={
+        "csrf_token":csrf, "company_id":str(company.id), "period":"2026-02",
+    }, follow_redirects=False)
+    assert response.status_code == 409, response.text
+    assert db.scalar(select(Payroll.id).where(Payroll.company_id == company.id,
+        Payroll.period == "2026-02")) is None
