@@ -131,3 +131,55 @@ def test_calculation_context_does_not_use_prepared_period_or_unverified_seniorit
     assert payroll_period_intersections([old, new], date(2026, 2, 1), date(2026, 2, 28)) == []
     assert payroll_period_intersections([old, new], date(2025, 12, 1), date(2026, 1, 31)) == [
         {"employment_period_id": old.id, "start": date(2025, 12, 1), "end": date(2025, 12, 31)}]
+
+
+def test_legacy_engines_guard_ambiguous_periods(web_case):
+    from app.employment_period_service import require_legacy_period_scope, validate_professional_period
+    db, company, worker, _, _ = closed_worker(web_case)
+    new = proposal(db, company, worker)
+    db.commit()
+    old, prepared = periods_for_employee(db, worker.id)
+    assert require_legacy_period_scope(db, worker, date(2025, 12, 1), date(2025, 12, 31)).id == old.id
+    assert validate_professional_period(db, worker, {"kind":"settlement",
+        "start_date":"2018-01-01", "end_date":"2025-12-31", "employee_exit_id":str(old.employee_exit_id)}).id == old.id
+    with pytest.raises(ValueError):
+        validate_professional_period(db, worker, {"kind":"salary", "month":"2026-02"})
+    with pytest.raises(ValueError):
+        validate_professional_period(db, worker, {"kind":"settlement",
+            "start_date":"2018-01-01", "end_date":"2025-12-31", "employee_exit_id":str(old.employee_exit_id + 100)})
+    prepared.status = "Vigente"
+    db.flush()
+    with pytest.raises(ValueError):
+        require_legacy_period_scope(db, worker, date(2025, 12, 1), date(2025, 12, 31))
+    db.rollback()
+
+
+def test_prepare_and_cancel_rehire_routes_without_activation(web_case):
+    from tests.test_labor_suite import token
+    client, *_ = web_case
+    db, company, worker, other, settlement = closed_worker(web_case)
+    path = f"/app/employees/{worker.id}/rehire"
+    csrf = token(client, path)
+    data = {"csrf_token":csrf, "new_admission":"2025-12-31", "initial_salary":"4000000",
+        "position":"Encargado", "expected_admission":"2018-01-01",
+        "expected_termination":"2025-12-31", "acknowledgment":"prepare"}
+    bad = client.post(path + "/prepare", data=data, follow_redirects=False)
+    assert bad.status_code == 409
+    data["new_admission"] = "2026-02-01"
+    data["expected_admission"] = "2017-01-01"
+    assert client.post(path + "/prepare", data=data, follow_redirects=False).status_code == 409
+    data["expected_admission"] = "2018-01-01"
+    # Cross-company employee ID is not authorized.
+    assert client.post(f"/app/employees/{other.id}/rehire/prepare", data=data, follow_redirects=False).status_code == 409
+    response = client.post(path + "/prepare", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    db.expire_all()
+    old, new = periods_for_employee(db, worker.id)
+    assert new.status == "Preparado" and worker.status == "Desvinculado"
+    assert "Reingresos preparados" in client.get(path).text
+    cancel = {"csrf_token":csrf, "acknowledgment":"cancel"}
+    assert client.post(f"{path}/{old.id}/cancel", data=cancel, follow_redirects=False).status_code == 409
+    assert client.post(f"{path}/{new.id}/cancel", data=cancel, follow_redirects=False).status_code == 303
+    db.expire_all()
+    assert [p.id for p in periods_for_employee(db, worker.id)] == [old.id]
+    assert worker.status == "Desvinculado" and settlement.approved_amount == 900000
