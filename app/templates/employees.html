@@ -368,7 +368,7 @@
         el.value = value ? "true" : "false";
       } else {
         if (el.tagName === "SELECT" && value !== "" && !Array.from(el.options).some(option => option.value === String(value))) {
-          const option = new Option(String(value) + " (valor histórico)", String(value));
+          const option = new Option(String((name === "branch_id" ? employee.branch_name : name === "section_id" ? employee.section_name : value) || value) + " (valor histórico)", String(value));
           option.dataset.historical = "true";
           if (name === "branch_id" || name === "section_id") option.dataset.company = String(employee.company_id);
           el.add(option);
@@ -389,6 +389,7 @@
   async function lookupCode() {
     const code = codeInput.value.trim();
     const companyId = companySelect.value;
+    if (checkedKey === companyId + ":" + code && lookupState === "success") return;
     const seq = ++requestSequence;
     checkedKey = "";
     if (loadedCode && code !== loadedCode) setCreateMode(true);
@@ -416,7 +417,7 @@
       const employee = await response.json();
       if (seq !== requestSequence) return;
       await setEditMode(employee, seq);
-      if (seq === requestSequence) checkedKey = companyId + ":" + code;
+      if (seq === requestSequence) checkedKey = companySelect.value + ":" + codeInput.value.trim();
     } catch (error) {
       if (seq === requestSequence) setFeedback(error.message || "No se pudo consultar el legajo.", "error");
     }
