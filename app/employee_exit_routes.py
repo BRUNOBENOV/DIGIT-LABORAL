@@ -319,6 +319,29 @@ def employment_period_review(employee_id: int, request: Request, month: str = ""
         review=review, selected_month=selected_month)
 
 
+@router.post("/app/employees/{employee_id}/period-review/{period_id}/seniority")
+def confirm_period_seniority(employee_id: int, period_id: int,
+    seniority_from: date = Form(...), reason: str = Form(...),
+    acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .employment_period_review import recognize_seniority
+    if acknowledgment != "confirm":
+        raise HTTPException(422, "Confirmá la determinación documental de antigüedad.")
+    try:
+        period = recognize_seniority(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            period_id=period_id, seniority_from=seniority_from, reason=reason)
+        core.write_audit(db, user, "reconocer_antiguedad_periodo", "funcionario", str(employee_id),
+            f"Vínculo #{period.id}; fecha reconocida {seniority_from.isoformat()}; fundamento: {reason.strip()}. Sin activación ni recálculo.")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review", status_code=303)
+
+
 @router.post("/app/employees/{employee_id}/period-review/vacations/{vacation_id}/confirm")
 def confirm_period_vacation(employee_id: int, vacation_id: int,
     period_id: int = Form(...), reason: str = Form(...),
