@@ -275,6 +275,12 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
 
 def calculate_scoped(data, db, scoped):
     data.update(settlement_defaults(data))
+    if scoped.get("employee"):
+        from .employment_period_service import validate_professional_period
+        try:
+            validate_professional_period(db, scoped["employee"], data)
+        except (ValueError, TypeError) as exc:
+            raise CalculationError(str(exc), "month" if data.get("kind") == "salary" else "start_date") from exc
     if data.get("kind") == "salary":
         # Se graba la versión de la regla en input_json para garantizar que la
         # aprobación reproduzca el mismo resultado y respete snapshots antiguos.
