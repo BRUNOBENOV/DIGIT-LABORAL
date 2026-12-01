@@ -31,10 +31,24 @@
   </header>
   <div class="wf-grid">
     <div class="wf-stat"><small>Trabajador</small><strong>{{ employee.full_name }}</strong><p>Legajo {{ employee.employee_code or '—' }}</p></div>
-    <div class="wf-stat"><small>Estado laboral</small><strong>{{ employee.status }}</strong><p>Egreso {{ exit_record.effective_date|fecha }}{% if exit_record.status == "Programado" %} · Programado{% endif %}</p></div>
+    <div class="wf-stat"><small>{{ 'Estado del vínculo' if employment_link else 'Estado laboral' }}</small><strong>{{ employment_link.status if employment_link else employee.status }}</strong><p>Egreso {{ exit_record.effective_date|fecha }}{% if exit_record.status == "Programado" %} · Programado{% endif %}</p></div>
     <div class="wf-stat"><small>Causal</small><strong>{{ reason_label }}</strong><p>Inicia: {{ exit_record.initiated_by }}</p></div>
     <div class="wf-stat"><small>Importe aprobado</small><strong>{% if settlement.approved_amount is not none %}Gs. {{ settlement.approved_amount|gs }}{% else %}Pendiente{% endif %}</strong><p>No constituye constancia de pago.</p></div>
   </div>
+  {% if employment_link %}
+  <section class="panel">
+    <div class="panel-head"><div><span>VÍNCULO LABORAL #{{ employment_link.id }}</span><h2>Datos propios del egreso</h2></div></div>
+    <p>Ingreso {{ employment_link.admission_date|fecha }} · Cargo {{ employment_link.position }} · Salario fechado {{ ('Gs. ' ~ (link_salary|gs)) if link_salary is not none else 'Sin respaldo suficiente' }}</p>
+    <p>Antigüedad reconocida: {{ employment_link.seniority_from|fecha if employment_link.seniority_from else 'Pendiente de determinación' }}.</p>
+    {% if vacation_review %}
+      <h3>Revisión documental de vacaciones causadas</h3>
+      <p>{{ vacation_review.simple }} días simples · {{ vacation_review.double }} días dobles. {{ 'Evidencia conciliada' if vacation_review.available else 'Importes no aplicables automáticamente' }}.</p>
+      {% for error in vacation_review.errors %}<p class="wf-alert">{{ error }}</p>{% endfor %}
+      <p>Consulta por vínculo, sin aplicar días al cálculo ni modificar liquidaciones. No acredita pago.</p>
+    {% elif review_error %}<p class="wf-alert">{{ review_error }}</p>{% endif %}
+    <a href="/app/employees/{{ employee.id }}/period-review">Consultar vínculos y atribuciones</a>
+  </section>
+  {% endif %}
   {% if calculation %}<div class="wf-controls"><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}">Desglose guardado</a><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}/exportar/pdf">PDF de liquidación</a><a class="btn outline" href="/app/reports/liquidacion-haberes?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Informe de haberes</a></div>{% endif %}
   <section class="panel">
     <div class="panel-head"><div><span>PROCEDIMIENTO ECONÓMICO</span><h2>Estado de liquidación</h2></div></div>
