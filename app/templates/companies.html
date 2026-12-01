@@ -130,6 +130,7 @@
   let loadedCompanyId = null;
   let requestSequence = 0;
   let lookupTimer = null;
+  let checkedCode = "";
   const dataFields = ["legal_name","trade_name","ruc","owner_name","legal_representative",
     "legal_representative_document","phone","contact_name","email","department","city","address",
     "work_sector","work_location","economic_activity","ips_employer_number","mtess_employer_number","responsible_name"];
@@ -169,6 +170,7 @@
   async function lookupCode() {
     const code = codeInput.value.trim();
     const sequence = ++requestSequence;
+    checkedCode = "";
     if (!code) {
       setCreateMode(Boolean(loadedCompanyId));
       setFeedback("", "");
@@ -187,12 +189,14 @@
       });
       if (sequence !== requestSequence) return;
       if (response.status === 404) {
+        checkedCode = code;
         setFeedback("Código disponible para una nueva empresa.", "success");
         syncCities();
         return;
       }
-      if (!response.ok) throw new Error("No se pudo consultar el código.");
-      const company = await response.json();
+      const company = await response.json().catch(() => ({}));
+      if (sequence !== requestSequence) return;
+      if (!response.ok) throw new Error(typeof company.detail === "string" ? company.detail : "No se pudo consultar el código.");
       dataFields.forEach(function (name) {
         const field = form.elements.namedItem(name);
         if (field) field.value = company[name] || "";
@@ -200,6 +204,7 @@
       form.action = "/app/companies/" + company.id + "/edit";
       loadedCode = String(company.company_code);
       loadedCompanyId = company.id;
+      checkedCode = code;
       if (deleteButton) deleteButton.hidden = false;
       title.textContent = "Editar empresa";
       eyebrow.textContent = "EMPRESA EXISTENTE · CÓDIGO " + loadedCode;
@@ -207,12 +212,14 @@
       setFeedback("Empresa encontrada. Se cargaron sus datos para edición.", "success");
       syncCities();
     } catch (error) {
-      if (sequence === requestSequence) setFeedback("No se pudo consultar la empresa. Verificá la conexión e intentá otra vez.", "error");
+      if (sequence === requestSequence) setFeedback(error.message || "No se pudo consultar la empresa.", "error");
     }
   }
   codeInput.addEventListener("change", lookupCode);
   codeInput.addEventListener("blur", lookupCode);
   codeInput.addEventListener("input", function () {
+    ++requestSequence;
+    checkedCode = "";
     if (loadedCode && codeInput.value.trim() !== loadedCode) setCreateMode(true);
     if (lookupTimer) clearTimeout(lookupTimer);
     lookupTimer = setTimeout(lookupCode, 350);
@@ -223,7 +230,20 @@
     if (selected && selected.dataset.department) departmentSelect.value = selected.dataset.department;
     syncCities();
   });
+  document.querySelector('button[data-modal-open="companyModal"]')?.addEventListener("click", function () {
+    clearTimeout(lookupTimer);
+    ++requestSequence;
+    checkedCode = "";
+    setCreateMode(true);
+    codeInput.value = "";
+    setFeedback("", "");
+  });
   form.addEventListener("submit", async function (event) {
+    if (checkedCode !== codeInput.value.trim() || !checkedCode) {
+      event.preventDefault();
+      setFeedback("Consultá el código y confirmá su disponibilidad antes de guardar.", "error");
+      return;
+    }
     if (!form.checkValidity()) {
       event.preventDefault();
       form.reportValidity();
