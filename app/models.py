@@ -1093,6 +1093,20 @@ class EmploymentPeriod(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
 
 
+class EmploymentVacationLink(Base):
+    """Audited attribution; original vacation data remains unchanged."""
+
+    __tablename__ = "employment_vacation_links"
+    __table_args__ = (UniqueConstraint("vacation_id", name="uq_employment_vacation"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employment_period_id: Mapped[int] = mapped_column(ForeignKey("employment_periods.id"), index=True)
+    vacation_id: Mapped[int] = mapped_column(ForeignKey("vacations.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(500))
+    created_by: Mapped[str] = mapped_column(String(180))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
 class EmploymentPeriodSalary(Base):
     """Dated salary history scoped to one employment period, not the person."""
 

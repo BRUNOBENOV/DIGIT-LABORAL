@@ -8617,7 +8617,7 @@ def create_payroll(
     ))
     # Compare persisted effective periods against the legacy payroll selection.
     # Never produce a partial payroll or a zero line for an unintegrated rehire.
-    from .employment_period_service import require_legacy_period_scope, payroll_period_intersections
+    from .employment_period_service import payroll_scope, payroll_period_intersections
     from .models import EmploymentPeriod
     from collections import defaultdict
     period_groups = defaultdict(list)
@@ -8626,9 +8626,15 @@ def create_payroll(
     )):
         period_groups[record.employee_id].append(record)
     selected_ids = {employee.id for employee in employees}
+    selected_periods = {}
+    scoped_salaries = {}
+    from .salary_history import scoped_payroll_salary
     try:
         for employee in employees:
-            require_legacy_period_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+            link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+            if link is not None:
+                selected_periods[employee.id] = link.id
+                scoped_salaries[employee.id] = scoped_payroll_salary(db, employee, link, period_start, period_end)
         for employee_id, periods in period_groups.items():
             if employee_id not in selected_ids and payroll_period_intersections(periods, period_start, period_end):
                 raise ValueError("Existe un vínculo efectivo fuera de la selección de nómina. Revisá los períodos laborales.")
@@ -8651,7 +8657,10 @@ def create_payroll(
     salary_review_warnings = []
     for employee in employees:
         # Use the existing pure history resolver with the batched records.
-        gross, employee_warnings = salary_for_period(db, employee, period_start, period_end, history=histories[employee.id])
+        if employee.id in scoped_salaries:
+            gross, employee_warnings = scoped_salaries[employee.id]
+        else:
+            gross, employee_warnings = salary_for_period(db, employee, period_start, period_end, history=histories[employee.id])
         salary_review_warnings.extend(employee_warnings)
         if employee.id in individual and individual[employee.id].status in APPROVED:
             salary_review_warnings.append(f"{employee.full_name}: existe liquidación individual aprobada #{individual[employee.id].id}; comparar antes de cerrar.")
@@ -8674,17 +8683,18 @@ def create_payroll(
     recalculate_payroll(db, payroll)
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
     for line in payroll_lines:
+        period_payload = {"employment_period_id": selected_periods[line.employee_id]} if line.employee_id in selected_periods else {}
         ensure_compliance_event(
             db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REOP", event_type="Liquidación salarial",
             event_date=period_end, due_date=None,
-            payload={"payroll_id": payroll.id, "period": period, "gross": line.gross, "net": line.net},
+            payload={"payroll_id": payroll.id, "period": period, "gross": line.gross, "net": line.net, **period_payload},
             created_by=user.email, source_key=f"payroll:{payroll.id}:employee:{line.employee_id}:reop",
         )
         if line.employee.ips_contributor:
             ensure_compliance_event(
                 db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REI", event_type="Declaración salarial",
                 event_date=period_end, due_date=None,
-                payload={"payroll_id": payroll.id, "period": period, "gross": line.gross},
+                payload={"payroll_id": payroll.id, "period": period, "gross": line.gross, **period_payload},
                 created_by=user.email, source_key=f"payroll:{payroll.id}:employee:{line.employee_id}:rei",
             )
     write_audit(db, user, "crear", "liquidacion_mensual", str(payroll.id), f"{company_id} / {period}")

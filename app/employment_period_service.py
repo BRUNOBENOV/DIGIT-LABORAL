@@ -65,16 +65,26 @@ def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
         EmployeeExit.employee_id == employee.id, EmployeeExit.company_id == employee.company_id,
         EmployeeExit.status != "Cancelado",
     )))
-    if len(exits) != 1 or exits[0].status != "Efectivo" or exits[0].effective_date != old_end or exits[0].reason == "death":
+    periods = periods_for_employee(db, employee.id)
+    current_exits = [e for e in exits if e.effective_date == old_end]
+    if len(current_exits) != 1 or current_exits[0].status != "Efectivo" or current_exits[0].reason == "death":
         raise ValueError("El egreso formal anterior requiere revisión antes de preparar el reingreso.")
+    current_exit = current_exits[0]
+    for historical in exits:
+        if historical.id == current_exit.id:
+            continue
+        matches = [p for p in periods if p.employee_exit_id == historical.id and
+                   p.status == "Cerrado" and p.termination_date == historical.effective_date and
+                   p.termination_date < employee.admission_date]
+        if len(matches) != 1 or historical.status != "Efectivo" or historical.reason == "death":
+            raise ValueError("Existe un egreso histórico sin vínculo cerrado verificable.")
     if db.scalar(select(SalaryHistory.id).where(
         SalaryHistory.employee_id == employee.id, SalaryHistory.effective_from > old_end,
     ).limit(1)) is not None:
         raise ValueError("Existen cambios salariales posteriores al egreso.")
-    periods = periods_for_employee(db, employee.id)
     if any(p.status != "Cerrado" or p.termination_date is None or p.termination_date >= new_admission for p in periods):
         raise ValueError("Existe un período pendiente, vigente o superpuesto.")
-    prior = [p for p in periods if p.employee_exit_id == exits[0].id]
+    prior = [p for p in periods if p.employee_exit_id == current_exit.id]
     if prior:
         if len(prior) != 1 or prior[0].admission_date != employee.admission_date or prior[0].termination_date != old_end:
             raise ValueError("El período anterior no coincide con el egreso.")
@@ -83,7 +93,7 @@ def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
             raise ValueError("El período anterior se superpone con otro registro.")
         # Preserve only actual dated salary evidence from this interval.
         # Same-day changes use the legacy ledger's deterministic latest entry.
-        old_period = EmploymentPeriod(employee_id=employee.id, employee_exit_id=exits[0].id,
+        old_period = EmploymentPeriod(employee_id=employee.id, employee_exit_id=current_exit.id,
             admission_date=employee.admission_date, termination_date=old_end,
             seniority_from=None, status="Cerrado", position=employee.position or "",
             source="Ficha y egreso formal", created_by=actor)
@@ -237,3 +247,40 @@ def cancel_prepared_rehire(db: Session, *, employee_id: int, allowed_company_ids
     db.execute(delete(EmploymentPeriodSalary).where(EmploymentPeriodSalary.employment_period_id == period.id))
     db.delete(period)
     db.flush()
+
+
+def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, periods=None):
+    """New payroll adapter: one effective link for the month, matching dossier.
+
+    Unlike general legacy engines, the payroll salary is taken exclusively
+    from that link's ledger. Multiple links in the same month still require
+    a separate allocation workflow; current IPS and payment attributes must
+    not be projected back onto a previous contract.
+    """
+    if periods is None:
+        periods = periods_for_employee(db, employee.id)
+    if not periods:
+        return None
+    intersections = payroll_period_intersections(periods, start, end)
+    if len(intersections) != 1:
+        raise ValueError("La nómina requiere un único vínculo efectivo en el mes; conciliá los tramos por separado.")
+    selected = next(p for p in periods if p.id == intersections[0]["employment_period_id"])
+    if selected.admission_date != employee.admission_date:
+        raise ValueError("La nómina histórica requiere conciliación del régimen del vínculo anterior.")
+    effective = [p for p in periods if p.status in {"Cerrado", "Vigente"}]
+    if len(effective) == 1:
+        return require_legacy_period_scope(db, employee, start, end, periods=periods)
+    if selected.status != "Vigente" or employee.status != "Activo" or sum(p.status == "Vigente" for p in effective) != 1:
+        raise ValueError("La nómina requiere conciliación de un único vínculo vigente.")
+    if selected.seniority_from is None:
+        raise ValueError("La antigüedad del vínculo vigente requiere revisión.")
+    if selected.employee_exit_id:
+        record = db.get(EmployeeExit, selected.employee_exit_id)
+        if (not record or record.employee_id != employee.id or record.company_id != employee.company_id
+                or record.status != "Programado" or record.effective_date != employee.termination_date):
+            raise ValueError("El egreso programado no coincide con el vínculo vigente.")
+        if end >= record.effective_date:
+            raise ValueError("El egreso programado afecta este mes; conciliá antes de generar la nómina.")
+    elif employee.termination_date is not None:
+        raise ValueError("La ficha contiene un egreso no asociado al vínculo.")
+    return selected

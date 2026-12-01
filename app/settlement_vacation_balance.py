@@ -15,7 +15,7 @@ from .unified_labor_history import vacation_period_dates
 
 def proposal(db, employee, end, reason):
     from .employment_period_service import require_legacy_period_scope
-    require_legacy_period_scope(db, employee, employee.admission_date, end, exact=True)
+    period = require_legacy_period_scope(db, employee, employee.admission_date, end, exact=True)
     if end < employee.admission_date:
         raise ValueError("Fecha de egreso anterior al ingreso.")
     records=list(db.scalars(select(Vacation).where(Vacation.employee_id==employee.id).order_by(Vacation.id)))
@@ -24,6 +24,25 @@ def proposal(db, employee, end, reason):
     paid=list(db.scalars(select(FinalSettlement.id).where(FinalSettlement.employee_id==employee.id,
         FinalSettlement.company_id==employee.company_id,FinalSettlement.status=="Pagada")))
     errors=[]
+    period_evidence=None
+    if period is not None:
+        from .models import EmploymentVacationLink
+        from .employment_period_review import vacation_candidates
+        from .employment_period_service import periods_for_employee
+        periods=periods_for_employee(db,employee.id)
+        links={x.vacation_id:x for x in db.scalars(select(EmploymentVacationLink).where(
+            EmploymentVacationLink.vacation_id.in_([r.id for r in records])))}
+        period_evidence=[period.id,period.seniority_from,[]]
+        if period.seniority_from is None:
+            errors.append("La antigüedad del vínculo todavía no fue determinada documentalmente.")
+        for r in records:
+            if r.status in INACTIVE:
+                continue
+            link=links.get(r.id)
+            if link is None or link.employment_period_id != period.id or vacation_candidates(periods,r)!=[period.id]:
+                errors.append(f"Vacaciones #{r.id}: atribución al vínculo no confirmada o inconsistente.")
+            else:
+                period_evidence[2].append((link.id,link.vacation_id,link.employment_period_id,link.reason))
     if paid:
         errors.append("Hay una liquidación final pagada en el legajo; revisar posibles compensaciones anteriores.")
     groups=defaultdict(list)
@@ -96,6 +115,8 @@ def proposal(db, employee, end, reason):
     payload=[employee.id,employee.company_id,employee.admission_date.isoformat(),end.isoformat(),reason,
         rows,errors,paid,[(r.id,r.period_year,r.status,r.entitled_days,r.used_days,r.start_date,r.end_date,
         r.paid_amount,r.payment_date,r.notes) for r in records],[(e.id,e.detail) for e in events]]
+    if period_evidence is not None:
+        payload.append(period_evidence)
     return dict(rows=rows,errors=errors,simple=simple,double=double,available=not errors,
         fingerprint=hashlib.sha256(json.dumps(payload,default=str,sort_keys=True).encode()).hexdigest())
 

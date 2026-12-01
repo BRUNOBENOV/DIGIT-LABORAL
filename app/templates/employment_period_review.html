@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Conciliación de vínculos | Digit Laboral{% endblock %}
+{% block page_name %}Conciliación de vínculos{% endblock %}
+{% block content %}
+<a class="back-link dark" href="/app/employees/{{ review.employee.id }}#employment-periods">← Volver al expediente</a>
+<section class="panel">
+  <div class="panel-head"><div><span>CONTROL POR VÍNCULO · CONCILIACIÓN</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
+  <p class="alert">Esta conciliación no activa reingresos, no liquida importes ni comunica altas a organismos externos. La antigüedad requiere reconocimiento explícito.</p>
+  {% for p in review.periods %}
+  <article class="panel">
+    <h3>Vínculo #{{ p.id }} · {{ p.status }}</h3>
+    <p>{{ p.admission|fecha }} — {{ p.termination|fecha if p.termination else 'Sin egreso' }}</p>
+    <dl class="info-list">
+      <div><dt>Años cumplidos dentro del vínculo</dt><dd>{{ p.service_years if p.service_years is not none else 'No efectivo' }}</dd></div>
+      <div><dt>Antigüedad reconocida</dt><dd>{% if p.tenure %}{{ p.tenure.years }} años, {{ p.tenure.months }} meses, {{ p.tenure.days }} días{% else %}Pendiente de revisión{% endif %}</dd></div>
+      <div><dt>Referencia anual vacacional (no saldo)</dt><dd>{{ p.vacation_reference if p.vacation_reference is not none else 'Sin determinar' }}</dd></div>
+      <div><dt>Liquidación final vinculada</dt><dd>{% if p.settlement_id %}<a href="/app/final-settlements/{{ p.settlement_id }}">#{{ p.settlement_id }} · {{ p.settlement_status }}</a>{% if p.settlement_status in ['Aprobada','Pagada'] %} · Gs. {{ p.settlement_amount|gs }}{% endif %}{% else %}Sin liquidación identificada{% endif %}</dd></div>
+    </dl>
+    {% if p.seniority_from %}
+      <p>Fecha reconocida: {{ p.seniority_from|fecha }}{% if p.status == 'Preparado' %} · Aún sin efectos operativos{% endif %}</p>
+    {% elif user.role in ['administrador','contador'] %}
+      <details><summary>Registrar antigüedad reconocida</summary>
+      <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/period-review/{{ p.id }}/seniority">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Fecha reconocida<input name="seniority_from" type="date" max="{{ p.admission.isoformat() }}" required></label>
+        <label>Fundamento documental<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+        <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo la fecha según el respaldo. No implica alta ni recálculo.</label>
+        <button class="btn outline" type="submit">Registrar reconocimiento</button>
+      </form></details>
+    {% endif %}
+    {% if p.readiness %}
+    <section class="panel">
+      <h4>Control previo al reingreso</h4>
+      {% if p.readiness.documentary_ready %}<p>Controles documentales de esta etapa superados. El alta definitiva sigue deshabilitada.</p>
+      {% else %}<p>Hay incidencias que requieren conciliación.</p>{% endif %}
+      {% for message in p.readiness.blockers %}<p class="alert" role="note">{{ message }}</p>{% endfor %}
+      {% for message in p.readiness.warnings %}<p>{{ message }}</p>{% endfor %}
+      <h4>Comunicaciones de alta previstas (simulación)</h4>
+      {% for draft in p.readiness.drafts %}<p>{{ draft.authority }} · Entrada {{ draft.date|fecha }} · {{ draft.existing_status or 'Sin comunicación generada' }}</p>{% endfor %}
+      <small>No se han generado, aprobado ni enviado altas a los organismos.</small>
+    </section>
+    {% endif %}
+    {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
+  </article>
+  {% else %}<p>No hay vínculos persistentes registrados. La ficha histórica permanece intacta.</p>{% endfor %}
+</section>
+<section class="panel">
+  <div class="panel-head"><div><span>NÓMINA · TRAMOS DE VIGENCIA</span><h2>Conciliación mensual</h2></div></div>
+  <form method="get" class="form-grid"><label>Mes<input name="month" type="month" value="{{ selected_month }}" required></label><button class="btn primary" type="submit">Consultar</button></form>
+  {% if review.payroll_id %}<p>Nómina registrada: <a href="/app/payrolls/{{ review.payroll_id }}">#{{ review.payroll_id }}</a> · {{ review.payroll_status }} · Bruto guardado Gs. {{ review.payroll_gross|gs }} (sin recalcular).</p>{% endif %}
+  <h3>Tramos efectivos</h3>
+  <div class="compact-list">{% for s in review.actual %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.start|fecha }} a {{ s.end|fecha }}</b><small>{{ s.days }} días calendario · Salario de referencia: {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Sin evidencia fechada' }}</small></div></div>{% else %}<p>Sin tramos efectivos registrados.</p>{% endfor %}</div>
+  <h3>Simulación incluyendo propuestas</h3>
+  <div class="compact-list">{% for s in review.projected %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.status }}</b><small>{{ s.start|fecha }} a {{ s.end|fecha }} · {{ s.days }} días calendario · {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Salario sin verificar' }}</small></div></div>{% else %}<p>Sin tramos proyectados.</p>{% endfor %}</div>
+  <p>Los días calendario no equivalen a días remunerados. No se prorratea ni se generan líneas de nómina automáticamente.</p>
+</section>
+<section class="panel" id="vacation-attribution">
+  <div class="panel-head"><div><span>VACACIONES · RESPALDOS EXISTENTES</span><h2>Posible correspondencia por aniversario y goce</h2></div></div>
+  <div class="compact-list">
+  {% for v in review.vacations %}<div><div>
+  <b>Movimiento #{{ v.id }} · {{ v.year }} · {{ v.status }}</b>
+  {% if v.linked_period %}
+    <small>Vínculo confirmado #{{ v.linked_period }} · {{ v.link_reason }}</small>
+    {% if not v.link_valid %}<small role="alert">Las fechas cambiaron; requiere revisión. No se utiliza como saldo conciliado.</small>{% endif %}
+  {% elif v.candidates|length == 1 %}
+    <small>Candidato: vínculo #{{ v.candidates[0] }} (requiere conciliación)</small>
+    {% if user.role in ['administrador','contador'] and v.status not in ['Anulada','Rechazada','Cancelada'] %}
+    <details><summary>Confirmar atribución documental</summary>
+    <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/period-review/vacations/{{ v.id }}/confirm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="period_id" value="{{ v.candidates[0] }}">
+      <label>Respaldo o motivo<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+      <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo el vínculo según el respaldo, sin aprobar saldos ni pagos.</label>
+      <button type="submit" class="btn outline">Confirmar vínculo</button>
+    </form></details>
+    {% endif %}
+  {% elif v.candidates %}<small>Varios candidatos: {{ v.candidates|join(', ') }}</small>
+  {% else %}<small>Sin correspondencia verificable</small>{% endif %}
+  </div></div>{% else %}<p>Sin movimientos vacacionales registrados.</p>{% endfor %}
+  </div>
+  <p>No se trasladan saldos, se presumen pagos ni se modifican los movimientos históricos.</p>
+</section>
+{% endblock %}

@@ -53,9 +53,32 @@ def reference_date_from(data) -> date:
 def notice_proposal(db: Session, employee: Employee | None, reference: date) -> dict:
     if employee is None or not isinstance(employee.admission_date, date):
         raise NoticeError("Seleccioná un funcionario con fecha de ingreso registrada y aplicá la selección.")
-    from .employment_period_service import require_legacy_period_scope
+    from .employment_period_service import periods_for_employee, period_on, require_legacy_period_scope
+    periods = periods_for_employee(db, employee.id)
+    link = None
+    seniority = employee.admission_date
     try:
-        require_legacy_period_scope(db, employee, reference, reference)
+        if periods:
+            link = period_on(periods, reference)
+            if link is None:
+                raise ValueError("La fecha no corresponde a un vínculo efectivo.")
+            effective = [p for p in periods if p.status in {"Cerrado", "Vigente"}]
+            if len(effective) == 1 and link.seniority_from in (None, link.admission_date):
+                require_legacy_period_scope(db, employee, reference, reference, periods=periods)
+            else:
+                # The present contract type and payment frequency describe the
+                # current dossier only, not an unrelated historic contract.
+                if (link.status != "Vigente" or employee.status != "Activo"
+                        or link.admission_date != employee.admission_date
+                        or sum(p.status == "Vigente" for p in periods) != 1):
+                    raise ValueError("El legajo requiere conciliación del vínculo y del régimen contractual.")
+                if link.seniority_from is None:
+                    raise ValueError("Falta reconocer la antigüedad del vínculo vigente.")
+                if employee.termination_date is not None and reference > employee.termination_date:
+                    raise ValueError("La fecha de referencia supera el egreso registrado.")
+            if link.seniority_from is None:
+                raise ValueError("Falta reconocer documentalmente la antigüedad del vínculo.")
+            seniority = link.seniority_from
     except ValueError as exc:
         raise NoticeError(str(exc)) from exc
     if reference < employee.admission_date:
@@ -72,7 +95,7 @@ def notice_proposal(db: Session, employee: Employee | None, reference: date) -> 
     rule = rules[0]
     bands = [dict(position=b.position, max_service_months=b.max_service_months, notice_days=b.notice_days) for b in rule.bands]
     try:
-        days = scale_days(employee.admission_date, reference, bands)
+        days = scale_days(seniority, reference, bands)
     except (ValueError, KeyError, TypeError) as exc:
         raise NoticeError(f"La escala de preaviso requiere revisión: {exc}") from None
     source = {
@@ -85,13 +108,16 @@ def notice_proposal(db: Session, employee: Employee | None, reference: date) -> 
                  "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
                  "legal_basis": rule.legal_basis, "source_url": rule.source_url, "bands": bands},
     }
+    if link is not None:
+        source["employment_period_id"] = link.id
+        source["seniority_from"] = seniority.isoformat()
     fingerprint = hashlib.sha256(json.dumps(source, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     warnings = []
     if (employee.contract_type or "").strip().casefold() != "tiempo indefinido":
         warnings.append("El contrato registrado no es por tiempo indefinido. Revisá el régimen aplicable; el plazo mostrado es una referencia ordinaria.")
     if (employee.payment_frequency or "").strip().casefold() != "mensual":
         warnings.append("La modalidad registrada no es mensual. La base mensual / 30 de esta estimación requiere revisión profesional.")
-    tenure = service_tenure(employee.admission_date, reference)
+    tenure = service_tenure(seniority, reference)
     if tenure["years"] >= 10:
         warnings.append("Antigüedad de diez años o más: revisá la estabilidad laboral. Este cálculo de preaviso no autoriza el despido ni define la indemnización.")
     return dict(source, fingerprint=fingerprint, days=days, tenure=tenure, scope_note=SCOPE_NOTE, warnings=warnings)
@@ -152,7 +178,7 @@ def verify_notice_snapshot(db: Session, item, inputs: dict, results: dict) -> No
             current = notice_proposal(db, db.get(Employee, item.employee_id), reference)
             if current != proposal:
                 raise NoticeError("El legajo o la escala cambiaron desde el cálculo. Volvé a calcular antes de aprobar.")
-        automatic = scale_days(date.fromisoformat(proposal["admission_date"]), reference, proposal["rule"]["bands"])
+        automatic = scale_days(date.fromisoformat(proposal.get("seniority_from", proposal["admission_date"])), reference, proposal["rule"]["bands"])
         if automatic != proposal["days"]:
             raise ValueError
         override = inputs.get("notice_override")
