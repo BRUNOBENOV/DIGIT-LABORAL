@@ -41,7 +41,7 @@ def period_salary_on(db: Session, period: EmploymentPeriod, day: date):
 
 def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
                    new_admission: date, initial_salary: int, position: str,
-                   today: date, actor: str):
+                   today: date, actor: str, expected_admission=None, expected_termination=None):
     """Persist a proposal, not an active relationship. Lock to serialize proposals."""
     employee = db.scalar(select(Employee).where(
         Employee.id == employee_id, Employee.company_id.in_(allowed_company_ids),
@@ -51,6 +51,9 @@ def prepare_rehire(db: Session, *, employee_id: int, allowed_company_ids,
     if employee.status != "Desvinculado" or employee.company.status == "Archivada":
         raise ValueError("Se requiere un legajo desvinculado en una empresa activa.")
     old_end = employee.termination_date
+    if ((expected_admission is not None and employee.admission_date != expected_admission)
+            or (expected_termination is not None and old_end != expected_termination)):
+        raise ValueError("El vínculo anterior cambió desde la vista previa. Volvé a prevalidar.")
     if old_end is None or employee.admission_date > old_end or not old_end < new_admission <= today:
         raise ValueError("Las fechas del vínculo anterior y del reingreso no son válidas.")
     if type(initial_salary) is not int or not 0 < initial_salary <= 2_147_483_647:
@@ -216,3 +219,21 @@ def validate_professional_period(db: Session, employee: Employee, data):
     # Vacation/preaviso calculators still require verified period-specific
     # evidence. Do not silently apply their person-level data to a new link.
     raise ValueError("Este cálculo requiere revisión por período laboral; no se trasladan saldos ni antigüedad automáticamente.")
+
+
+def cancel_prepared_rehire(db: Session, *, employee_id: int, allowed_company_ids, period_id: int):
+    """Remove only an unactivated proposal; preserve the closed period and its ledger."""
+    from sqlalchemy import delete
+    employee = db.scalar(select(Employee).where(
+        Employee.id == employee_id, Employee.company_id.in_(allowed_company_ids),
+    ).with_for_update().execution_options(populate_existing=True))
+    if employee is None:
+        raise ValueError("Funcionario no encontrado.")
+    period = db.scalar(select(EmploymentPeriod).where(
+        EmploymentPeriod.id == period_id, EmploymentPeriod.employee_id == employee.id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if period is None or period.status != "Preparado" or period.employee_exit_id is not None:
+        raise ValueError("Solo se puede cancelar una propuesta de reingreso sin activar.")
+    db.execute(delete(EmploymentPeriodSalary).where(EmploymentPeriodSalary.employment_period_id == period.id))
+    db.delete(period)
+    db.flush()
