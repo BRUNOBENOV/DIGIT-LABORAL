@@ -6104,7 +6104,9 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(409, "El cálculo guardado no contiene entradas y resultados válidos. Volvé a calcularlo.") from exc
 
-    if item.employee_id and item.status not in {"Aprobado", "Validado"}:
+    # Only professional snapshots carry the kind and dates required by this
+    # validator. Historical schemas retain their original exact-replay checks.
+    if item.source == "Centro laboral" and saved_inputs.get("kind") in {"salary", "settlement", "vacation", "notice"} and item.employee_id and item.status not in {"Aprobado", "Validado"}:
         from .employment_period_service import validate_professional_period
         worker = db.get(Employee, item.employee_id)
         if worker and worker.company_id == item.company_id:
