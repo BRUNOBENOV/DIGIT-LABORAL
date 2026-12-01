@@ -180,3 +180,41 @@ def test_new_payroll_uses_effective_period_ledger_and_scopes_draft_communication
         ComplianceEvent.source_key.like(f"payroll:{payroll.id}:%"))))
     assert events and all(json.loads(e.payload_json)["employment_period_id"] == old.id for e in events)
     assert settlement.approved_amount == 900000 and new.status == "Preparado"
+
+
+def test_rehire_readiness_reports_conflicts_without_creating_communications(web_case):
+    from sqlalchemy import select
+    from app.employment_period_review import recognize_seniority
+    from app.models import CalculationRecord, ComplianceEvent
+    client, *_ = web_case
+    db, company, worker, _, settlement = closed_worker(web_case)
+    worker.ips_contributor = True
+    db.commit()
+    new = proposal(db, company, worker)
+    db.commit()
+    kwargs = dict(employee_id=worker.id, allowed_company_ids=[company.id],
+        year=2026, month=2, today=date(2026, 12, 1))
+    summary = review_periods(db, **kwargs)["periods"][-1]["readiness"]
+    assert any("antigüedad" in error for error in summary["blockers"])
+    assert not summary["activation_enabled"]
+    assert {r["authority"] for r in summary["drafts"]} == {"REOP", "REI"}
+    assert any("pago" in w for w in summary["warnings"])
+    recognize_seniority(db, employee_id=worker.id, allowed_company_ids=[company.id],
+        period_id=new.id, seniority_from=new.admission_date, reason="Contrato de reingreso revisado")
+    db.commit()
+    summary = review_periods(db, **kwargs)["periods"][-1]["readiness"]
+    assert summary["documentary_ready"] and not summary["activation_enabled"]
+    assert all(not r["existing_status"] for r in summary["drafts"])
+    record = CalculationRecord(company_id=company.id, employee_id=worker.id,
+        calculation_type="salary", reference_period="2026-02", status="Aprobado", amount=1000000)
+    db.add(record)
+    db.commit()
+    summary = review_periods(db, **kwargs)["periods"][-1]["readiness"]
+    assert not summary["documentary_ready"]
+    assert any("cálculos salariales" in x for x in summary["blockers"])
+    assert not list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.employee_id == worker.id,
+        ComplianceEvent.source_key.like(f"employee:{worker.id}:period:{new.id}:entry:%"))))
+    assert worker.status == "Desvinculado" and new.status == "Preparado"
+    assert settlement.approved_amount == 900000 and record.amount == 1000000
+    assert "Control previo al reingreso" in client.get(f"/app/employees/{worker.id}/period-review").text
