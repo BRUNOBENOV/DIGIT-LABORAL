@@ -76,3 +76,36 @@ def test_invalid_rehire_leaves_no_periods(web_case, changes):
     with pytest.raises(ValueError):
         proposal(db, company, worker, **changes)
     assert not periods_for_employee(db, worker.id)
+
+
+def test_period_backup_and_deletion_preserve_linked_records(web_case, tmp_path):
+    import csv
+    import io
+    import json
+    import zipfile
+    from app.backup_service import build_studio_export
+    from app.employee_deletion import deletion_preview
+    from app.models import SalaryHistory, Studio
+
+    db, company, worker, other, settlement = closed_worker(web_case)
+    db.add_all([
+        SalaryHistory(employee_id=worker.id, previous_salary=0,
+            new_salary=2800000, effective_from=date(2018, 1, 1)),
+        SalaryHistory(employee_id=worker.id, previous_salary=2800000,
+            new_salary=3500000, effective_from=date(2025, 6, 1)),
+    ])
+    db.commit()
+    new = proposal(db, company, worker)
+    db.commit()
+    old, _ = periods_for_employee(db, worker.id)
+    assert period_salary_on(db, old, date(2020, 1, 1)) == 2800000
+    assert period_salary_on(db, old, date(2025, 12, 31)) == 3500000
+    assert period_salary_on(db, new, date(2026, 2, 1)) == 4000000
+    assert any(item["key"] == "employment_periods"
+               for item in deletion_preview(db, worker)["blockers"])
+    with zipfile.ZipFile(io.BytesIO(build_studio_export(db, db.get(Studio, company.studio_id), tmp_path))) as archive:
+        periods = list(csv.DictReader(io.StringIO(archive.read("datos/periodos_laborales.csv").decode("utf-8-sig"))))
+        salaries = list(csv.DictReader(io.StringIO(archive.read("datos/salarios_por_periodo.csv").decode("utf-8-sig"))))
+        assert {int(row["funcionario_id"]) for row in periods} == {worker.id}
+        assert {int(row["monto"]) for row in salaries} == {2800000, 3500000, 4000000}
+        assert json.loads(archive.read("manifest.json"))["counts"]["employment_periods"] == 2
