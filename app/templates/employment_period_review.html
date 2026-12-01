@@ -30,9 +30,30 @@
   <div class="compact-list">{% for s in review.projected %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.status }}</b><small>{{ s.start|fecha }} a {{ s.end|fecha }} · {{ s.days }} días calendario · {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Salario sin verificar' }}</small></div></div>{% else %}<p>Sin tramos proyectados.</p>{% endfor %}</div>
   <p>Los días calendario no equivalen a días remunerados. No se prorratea ni se generan líneas de nómina automáticamente.</p>
 </section>
-<section class="panel">
+<section class="panel" id="vacation-attribution">
   <div class="panel-head"><div><span>VACACIONES · RESPALDOS EXISTENTES</span><h2>Posible correspondencia por aniversario y goce</h2></div></div>
-  <div class="compact-list">{% for v in review.vacations %}<div><div><b>Movimiento #{{ v.id }} · {{ v.year }} · {{ v.status }}</b><small>{% if v.candidates|length == 1 %}Candidato: vínculo #{{ v.candidates[0] }} (requiere conciliación){% elif v.candidates %}Varios candidatos: {{ v.candidates|join(', ') }}{% else %}Sin correspondencia verificable{% endif %}</small></div></div>{% else %}<p>Sin movimientos vacacionales registrados.</p>{% endfor %}</div>
+  <div class="compact-list">
+  {% for v in review.vacations %}<div><div>
+  <b>Movimiento #{{ v.id }} · {{ v.year }} · {{ v.status }}</b>
+  {% if v.linked_period %}
+    <small>Vínculo confirmado #{{ v.linked_period }} · {{ v.link_reason }}</small>
+    {% if not v.link_valid %}<small role="alert">Las fechas cambiaron; requiere revisión. No se utiliza como saldo conciliado.</small>{% endif %}
+  {% elif v.candidates|length == 1 %}
+    <small>Candidato: vínculo #{{ v.candidates[0] }} (requiere conciliación)</small>
+    {% if user.role in ['administrador','contador'] and v.status not in ['Anulada','Rechazada','Cancelada'] %}
+    <details><summary>Confirmar atribución documental</summary>
+    <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/period-review/vacations/{{ v.id }}/confirm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="period_id" value="{{ v.candidates[0] }}">
+      <label>Respaldo o motivo<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+      <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo el vínculo según el respaldo, sin aprobar saldos ni pagos.</label>
+      <button type="submit" class="btn outline">Confirmar vínculo</button>
+    </form></details>
+    {% endif %}
+  {% elif v.candidates %}<small>Varios candidatos: {{ v.candidates|join(', ') }}</small>
+  {% else %}<small>Sin correspondencia verificable</small>{% endif %}
+  </div></div>{% else %}<p>Sin movimientos vacacionales registrados.</p>{% endfor %}
+  </div>
   <p>No se trasladan saldos, se presumen pagos ni se modifican los movimientos históricos.</p>
 </section>
 {% endblock %}
