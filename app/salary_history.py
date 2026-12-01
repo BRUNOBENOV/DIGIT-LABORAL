@@ -172,3 +172,33 @@ def salary_for_period(
         )
 
     return salary, warnings
+
+
+def scoped_payroll_salary(db: Session, employee: Employee, period, start: date, end: date):
+    """Select only dated salary evidence belonging to an effective link.
+
+    Payroll lines still aggregate a worker's month. A salary change or partial
+    month must be reviewed manually; never prorate calendar days automatically.
+    """
+    from .models import EmploymentPeriodSalary
+    if period.employee_id != employee.id or period.status not in {"Cerrado", "Vigente"}:
+        raise ValueError("El período salarial no corresponde a un vínculo efectivo del funcionario.")
+    first = max(start, period.admission_date)
+    last = min(end, period.termination_date or end)
+    if first > last:
+        raise ValueError("El vínculo no coincide con el mes de nómina.")
+    history = list(db.scalars(select(EmploymentPeriodSalary).where(
+        EmploymentPeriodSalary.employment_period_id == period.id,
+        EmploymentPeriodSalary.effective_from >= period.admission_date,
+        EmploymentPeriodSalary.effective_from <= last,
+    ).order_by(EmploymentPeriodSalary.effective_from, EmploymentPeriodSalary.id)))
+    salary = next((row.amount for row in reversed(history) if row.effective_from <= first), None)
+    if salary is None or salary <= 0:
+        raise ValueError(f"{employee.full_name}: no existe salario fechado válido para el vínculo #{period.id} al {first:%d/%m/%Y}.")
+    warnings = []
+    if first != start or last != end:
+        warnings.append(f"{employee.full_name}: vínculo #{period.id} del {first:%d/%m/%Y} al {last:%d/%m/%Y}; verificá jornadas devengadas y prorrateo antes de cerrar.")
+    for row in history:
+        if first < row.effective_from <= last:
+            warnings.append(f"{employee.full_name}: cambio salarial del vínculo #{period.id} al {row.effective_from:%d/%m/%Y}; verificá el importe del mes.")
+    return salary, warnings
