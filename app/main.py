@@ -2994,7 +2994,7 @@ def api_employee_by_code(
         raise HTTPException(422, "Seleccioná la empresa para consultar el Código Legajo.")
     company = company_allowed(db, user, company_id)
     if company.status == "Archivada":
-        raise HTTPException(404, "La empresa seleccionada está archivada.")
+        raise HTTPException(409, "La empresa seleccionada está archivada. Seleccioná una empresa activa.")
     employee = db.scalar(select(Employee).where(
         Employee.company_id == company.id,
         Employee.employee_code == employee_code,
