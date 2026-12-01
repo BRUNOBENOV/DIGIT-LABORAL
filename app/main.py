@@ -6090,6 +6090,15 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(409, "El cálculo guardado no contiene entradas y resultados válidos. Volvé a calcularlo.") from exc
 
+    if item.employee_id and item.status not in {"Aprobado", "Validado"}:
+        from .employment_period_service import validate_professional_period
+        worker = db.get(Employee, item.employee_id)
+        if worker and worker.company_id == item.company_id:
+            try:
+                validate_professional_period(db, worker, saved_inputs)
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+
     if item.calculation_type == "notice" and "notice_automation_version" in saved_inputs:
         from .notice_service import NoticeError, verify_notice_snapshot
         try:
@@ -8590,6 +8599,26 @@ def create_payroll(
             or_(Employee.status == "Activo", Employee.termination_date <= period_end),
         ).order_by(Employee.full_name)
     ))
+    # Compare persisted effective periods against the legacy payroll selection.
+    # Never produce a partial payroll or a zero line for an unintegrated rehire.
+    from .employment_period_service import require_legacy_period_scope, payroll_period_intersections
+    from .models import EmploymentPeriod
+    from collections import defaultdict
+    period_groups = defaultdict(list)
+    for record in db.scalars(select(EmploymentPeriod).join(Employee, Employee.id == EmploymentPeriod.employee_id).where(
+        Employee.company_id == company_id
+    )):
+        period_groups[record.employee_id].append(record)
+    selected_ids = {employee.id for employee in employees}
+    try:
+        for employee in employees:
+            require_legacy_period_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+        for employee_id, periods in period_groups.items():
+            if employee_id not in selected_ids and payroll_period_intersections(periods, period_start, period_end):
+                raise ValueError("Existe un vínculo efectivo fuera de la selección de nómina. Revisá los períodos laborales.")
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
     ips_rate = Decimal(str(get_parameter(db, "ips_employee_rate_general", 9)))
     if not ips_rate.is_finite() or not Decimal("0") <= ips_rate <= Decimal("100") or ips_rate != ips_rate.quantize(Decimal("0.01")):
         raise HTTPException(422, "El parámetro de aporte IPS obrero es inválido.")
