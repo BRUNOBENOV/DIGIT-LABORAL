@@ -109,3 +109,25 @@ def test_period_backup_and_deletion_preserve_linked_records(web_case, tmp_path):
         assert {int(row["funcionario_id"]) for row in periods} == {worker.id}
         assert {int(row["monto"]) for row in salaries} == {2800000, 3500000, 4000000}
         assert json.loads(archive.read("manifest.json"))["counts"]["employment_periods"] == 2
+
+
+def test_calculation_context_does_not_use_prepared_period_or_unverified_seniority(web_case):
+    from app.employment_period_service import calculation_period_context, payroll_period_intersections
+
+    db, company, worker, other, _ = closed_worker(web_case)
+    prepared = proposal(db, company, worker)
+    db.commit()
+    old, new = periods_for_employee(db, worker.id)
+    kwargs = dict(employee_id=worker.id, allowed_company_ids=[company.id])
+    context = calculation_period_context(db, **kwargs,
+        period_id=old.id, reference_date=date(2025, 12, 31))
+    assert context["employee_exit_id"] == old.employee_exit_id
+    assert not context["seniority_verified"] and not context["salary_verified"]
+    with pytest.raises(ValueError):
+        calculation_period_context(db, **kwargs, period_id=prepared.id, reference_date=date(2026, 2, 1))
+    with pytest.raises(ValueError):
+        calculation_period_context(db, employee_id=worker.id, allowed_company_ids=[other.company_id],
+            period_id=old.id, reference_date=date(2025, 12, 31))
+    assert payroll_period_intersections([old, new], date(2026, 2, 1), date(2026, 2, 28)) == []
+    assert payroll_period_intersections([old, new], date(2025, 12, 1), date(2026, 1, 31)) == [
+        {"employment_period_id": old.id, "start": date(2025, 12, 1), "end": date(2025, 12, 31)}]
