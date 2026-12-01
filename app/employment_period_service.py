@@ -247,3 +247,40 @@ def cancel_prepared_rehire(db: Session, *, employee_id: int, allowed_company_ids
     db.execute(delete(EmploymentPeriodSalary).where(EmploymentPeriodSalary.employment_period_id == period.id))
     db.delete(period)
     db.flush()
+
+
+def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, periods=None):
+    """New payroll adapter: one effective link for the month, matching dossier.
+
+    Unlike general legacy engines, the payroll salary is taken exclusively
+    from that link's ledger. Multiple links in the same month still require
+    a separate allocation workflow; current IPS and payment attributes must
+    not be projected back onto a previous contract.
+    """
+    if periods is None:
+        periods = periods_for_employee(db, employee.id)
+    if not periods:
+        return None
+    intersections = payroll_period_intersections(periods, start, end)
+    if len(intersections) != 1:
+        raise ValueError("La nómina requiere un único vínculo efectivo en el mes; conciliá los tramos por separado.")
+    selected = next(p for p in periods if p.id == intersections[0]["employment_period_id"])
+    if selected.admission_date != employee.admission_date:
+        raise ValueError("La nómina histórica requiere conciliación del régimen del vínculo anterior.")
+    effective = [p for p in periods if p.status in {"Cerrado", "Vigente"}]
+    if len(effective) == 1:
+        return require_legacy_period_scope(db, employee, start, end, periods=periods)
+    if selected.status != "Vigente" or employee.status != "Activo" or sum(p.status == "Vigente" for p in effective) != 1:
+        raise ValueError("La nómina requiere conciliación de un único vínculo vigente.")
+    if selected.seniority_from is None:
+        raise ValueError("La antigüedad del vínculo vigente requiere revisión.")
+    if selected.employee_exit_id:
+        record = db.get(EmployeeExit, selected.employee_exit_id)
+        if (not record or record.employee_id != employee.id or record.company_id != employee.company_id
+                or record.status != "Programado" or record.effective_date != employee.termination_date):
+            raise ValueError("El egreso programado no coincide con el vínculo vigente.")
+        if end >= record.effective_date:
+            raise ValueError("El egreso programado afecta este mes; conciliá antes de generar la nómina.")
+    elif employee.termination_date is not None:
+        raise ValueError("La ficha contiene un egreso no asociado al vínculo.")
+    return selected
