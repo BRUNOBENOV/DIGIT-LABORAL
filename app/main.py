@@ -8640,12 +8640,14 @@ def create_payroll(
     selected_ids = {employee.id for employee in employees}
     selected_periods = {}
     scoped_salaries = {}
+    selected_links = {}
     from .salary_history import scoped_payroll_salary
     try:
         for employee in employees:
             link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
             if link is not None:
                 selected_periods[employee.id] = link.id
+                selected_links[employee.id] = link
                 scoped_salaries[employee.id] = scoped_payroll_salary(db, employee, link, period_start, period_end)
         for employee_id, periods in period_groups.items():
             if employee_id not in selected_ids and payroll_period_intersections(periods, period_start, period_end):
@@ -8666,8 +8668,29 @@ def create_payroll(
             histories[change.employee_id].append(change)
     from .salary_data import salary_query, select_salary_versions, APPROVED
     individual = select_salary_versions(db.scalars(salary_query(company_id, period)))
+    from .partial_month_salary import partial_interval, approved_partial_payroll_values
+    partial_sources = {}
+    try:
+        for employee in employees:
+            link = selected_links.get(employee.id)
+            if (link and sum(p.status in {"Vigente","Cerrado"} for p in period_groups[employee.id])>1
+                    and partial_interval(link,period_start,period_end)):
+                item=individual.get(employee.id)
+                values,detail=approved_partial_payroll_values(link,employee,period_start,period_end,item)
+                partial_sources[employee.id]=(values,detail,item.id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409,f"{employee.full_name}: {exc}") from exc
     salary_review_warnings = []
     for employee in employees:
+        if employee.id in partial_sources:
+            values,detail,source_id=partial_sources[employee.id]
+            line=PayrollLine(payroll_id=payroll.id,**values)
+            db.add(line)
+            db.flush()
+            db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
+            salary_review_warnings.append(f"{employee.full_name}: mes parcial importado del recibo aprobado #{source_id}; no emitir segundo pago.")
+            continue
         # Use the existing pure history resolver with the batched records.
         if employee.id in scoped_salaries:
             gross, employee_warnings = scoped_salaries[employee.id]

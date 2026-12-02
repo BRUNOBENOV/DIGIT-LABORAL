@@ -80,3 +80,61 @@ def partial_payroll_issue(period, month_start, month_end, line, detail, item):
             or result["net"]!=line.net or item.amount!=line.net):
         return "Mes parcial: los importes de la nómina no coinciden con el recibo aprobado."
     return None
+
+
+def approved_partial_payroll_values(period, employee, first, last, item):
+    """Copy economic concepts from the approved snapshot, without recalculating."""
+    from types import SimpleNamespace
+    from .approved_salary_import import _professional_line, _saved_no_ips
+    from .salary_data import object_json, APPROVED
+    from .labor_calculator import amount
+    if (not item or item.status not in APPROVED or item.company_id!=employee.company_id
+            or item.employee_id!=employee.id or item.source!="Centro laboral"):
+        raise ValueError("Primero aprobá el recibo individual del mes parcial.")
+    inputs=object_json(item.input_json)
+    result=object_json(item.result_json)
+    evidence=verify_partial_salary(period,first,last,inputs)
+    if evidence is None:
+        raise ValueError("No es un período parcial.")
+    errors=[]
+    line,complements=_professional_line(item,inputs,result,errors)
+    if errors:
+        raise ValueError("Recibo parcial: "+"; ".join(errors))
+    if bool(employee.ips_contributor)==_saved_no_ips(inputs):
+        raise ValueError("La condición IPS del recibo difiere del vínculo vigente.")
+    try:
+        hours=Decimal(str(inputs.get("hours_worked") or "0"))
+        if not hours.is_finite() or not 0<=hours<=evidence["days_worked"]*24:
+            raise ValueError
+        rate=Decimal(str(line.ips_rate))
+        if not rate.is_finite() or not 0<=rate<=100 or rate!=rate.quantize(Decimal("0.01")):
+            raise ValueError
+        if amount(Decimal(line.ips_base)*rate/100)!=line.ips_employee:
+            raise ValueError
+        employer=result["employer_contribution"]
+        if type(employer) is not int or not 0<=employer<=2147483647:
+            raise ValueError
+        if not employee.ips_contributor and (line.ips_base or line.ips_employee or employer):
+            raise ValueError
+    except (ValueError,TypeError,ArithmeticError,KeyError):
+        raise ValueError("El recibo parcial contiene base, aporte o asistencia incompatible.") from None
+    values=dict(vars(line))
+    values["employee_id"]=employee.id
+    values["ips_basis_note"]=str(inputs.get("ips_reason") or f"Base del recibo aprobado #{item.id}")[:300]
+    values["other_discount_note"]=values["other_discount_note"][:300]
+    money=("base_salary","overtime","commissions","bonuses","other_income","absences_discount",
+           "advances","other_discount","ips_employee","ips_base","gross","total_discounts","net")
+    if any(type(values[k]) is not int or not 0<=values[k]<=2147483647 for k in money):
+        raise ValueError("Importes fuera del rango de nómina.")
+    if (sum(values[k] for k in money[:5])!=line.gross
+            or sum(values[k] for k in ("ips_employee","absences_discount","advances","other_discount"))!=line.total_discounts
+            or line.gross-line.total_discounts!=line.net):
+        raise ValueError("Los conceptos del recibo parcial no concilian con sus totales.")
+    details=dict(period_start=date.fromisoformat(evidence["start"]),period_end=date.fromisoformat(evidence["end"]),
+        days_worked=evidence["days_worked"],hours_worked=hours,
+        payment_method=str(inputs.get("payment_method") or "")[:60],employer_ips=employer,
+        **{k:complements[k] for k in ("overtime_day","overtime_night","night_surcharge","holidays","family_allowance")})
+    issue=partial_payroll_issue(period,first,last,SimpleNamespace(**values),SimpleNamespace(**details),item)
+    if issue:
+        raise ValueError(issue)
+    return values,details

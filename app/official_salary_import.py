@@ -176,6 +176,20 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
     for line, employee, detail in records:
         context = f"{employee.full_name} (legajo {employee.employee_code or employee.id})"
         err: list[str] = []
+        # Payroll detail has no independent paid-day count or complete
+        # classification. Partial rehire exports must use the approved source.
+        if effective_source == "payroll":
+            from .employment_period_service import periods_for_employee, payroll_period_intersections
+            from .partial_month_salary import partial_interval
+            links=periods_for_employee(db,employee.id)
+            if sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
+                intersections=payroll_period_intersections(links,start,end)
+                if len(intersections)!=1:
+                    err.append("nómina con múltiples vínculos; requiere conciliación específica")
+                else:
+                    link=next(p for p in links if p.id==intersections[0]["employment_period_id"])
+                    if partial_interval(link,start,end):
+                        err.append("mes parcial de reingreso: seleccioná la fuente de liquidaciones individuales aprobadas para conservar días remunerados y conceptos")
         row_payment = payment_code
         if authority == "REOP" and (payment_code == "auto" or payment_overrides is not None):
             saved_method = detail.payment_method if detail else ""

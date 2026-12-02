@@ -89,3 +89,56 @@ def test_partial_payroll_close_requires_approved_matching_evidence(web_case):
     db.expire_all()
     assert payroll.status=="Cerrada" and line.net==1698666
     assert old.status=="Cerrado" and settlement.approved_amount==900000
+
+
+def test_partial_receipt_becomes_payroll_without_recalculating(web_case):
+    import json
+    from sqlalchemy import select
+    from app.models import CalculationRecord, Payroll, PayrollLine, PayrollComplianceDetail
+    from app.rehire_activation import activate_verified_rehire
+    from app.partial_month_salary import approved_partial_payroll_values
+    from tests.test_labor_suite import token
+    client,*_=web_case
+    db,company,worker,_,settlement=closed_worker(web_case)
+    company.mtess_employer_number="654321"
+    company.ips_employer_number="123456"
+    worker.ips_contributor=True
+    worker.branch_id=None
+    db.commit()
+    new=proposal(db,company,worker,new_admission=date(2026,2,15))
+    new.seniority_from=new.admission_date
+    db.commit()
+    activate_verified_rehire(db,employee_id=worker.id,allowed_company_ids=[company.id],
+        period_id=new.id,today=date(2026,12,2),actor="qa@example.invalid",
+        expected_admission=worker.admission_date,expected_termination=worker.termination_date,
+        reason="Nuevo contrato y asistencia verificados")
+    db.commit()
+    first,last=date(2026,2,1),date(2026,2,28)
+    inputs=dict(kind="salary",month="2026-02",pay_basis="monthly",salary="4000000",
+        apply_ips="on",ips_rate="9",employer_rate="16.5",ips_base="1866666",
+        employment_period_id=str(new.id),period_start="2026-02-15",period_end="2026-02-28",
+        days_paid="14",days_worked="12",hours_worked="96",payment_method="Transferencia",
+        partial_link_reviewed="on",partial_link_evidence="Asistencia y recibo del período verificados")
+    evidence=verify_partial_salary(new,first,last,inputs)
+    output=dict(kind="salary",employment_period_id=new.id,partial_link_provenance=evidence,
+        gross=1866666,discounts=168000,net=1698666,employer_contribution=308000,
+        earnings=[{"label":"Salario del período","amount":1866666}],
+        deductions=[{"label":"Aporte IPS del trabajador","amount":168000}])
+    path="/app/payrolls"
+    data=dict(csrf_token=token(client,path),company_id=str(company.id),period="2026-02")
+    assert client.post(path,data=data,follow_redirects=False).status_code==409
+    item=CalculationRecord(company_id=company.id,employee_id=worker.id,source="Centro laboral",
+        calculation_type="suite_salary",reference_period="2026-02",status="Aprobado",
+        amount=output["net"],input_json=json.dumps(inputs),result_json=json.dumps(output))
+    db.add(item)
+    db.commit()
+    values,details=approved_partial_payroll_values(new,worker,first,last,item)
+    assert values["gross"]==1866666 and details["days_worked"]==12
+    response=client.post(path,data=data,follow_redirects=False)
+    assert response.status_code==303,response.text
+    payroll=db.scalar(select(Payroll).where(Payroll.company_id==company.id,Payroll.period=="2026-02"))
+    line=db.scalar(select(PayrollLine).where(PayrollLine.payroll_id==payroll.id,PayrollLine.employee_id==worker.id))
+    detail=db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id==line.id))
+    assert line.gross==1866666 and line.net==1698666 and line.ips_employee==168000
+    assert detail.days_worked==12 and detail.period_start==date(2026,2,15)
+    assert json.loads(item.result_json)==output and settlement.approved_amount==900000

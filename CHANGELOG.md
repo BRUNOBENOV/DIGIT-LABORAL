@@ -1,3 +1,11 @@
+## 2.8.5 — Reingresos y conciliación de salarios
+
+- Integra vínculos laborales persistentes, activación auditada y borradores REOP/IPS.
+- Permite reingresos con un único vínculo efectivo en el mes, incluso a mitad de mes. El recibo aprobado debe documentar las jornadas y días remunerados; la nómina parcial copia sus conceptos sin recalcularlos.
+- Para la exportación oficial de salarios parciales, exige la fuente individual aprobada.
+- Incorpora el asistente REOP 1.8.0 para verificar ambas patronales, seguir la prevalidación y evitar duplicaciones.
+- Mantiene protegidos los casos de nómina mixta, antigüedad acumulada y rectificación de nóminas existentes hasta completar sus flujos específicos.
+
 ## 2.7.22 — Salarios guardados en la liquidación final
 
 - Completa las remuneraciones del año al elegir el funcionario y la fecha de egreso. Usa una fuente por mes e identifica las liquidaciones aprobadas, nóminas cerradas e importes del historial que requieren revisión.
