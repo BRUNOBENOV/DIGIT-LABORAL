@@ -68,10 +68,11 @@
   <div class="panel-head"><div><span>NÓMINA · TRAMOS DE VIGENCIA</span><h2>Conciliación mensual</h2></div></div>
   <form method="get" class="form-grid"><label>Mes<input name="month" type="month" value="{{ selected_month }}" required></label><button class="btn primary" type="submit">Consultar</button></form>
   {% if review.payroll_id %}<p>Nómina registrada: <a href="/app/payrolls/{{ review.payroll_id }}">#{{ review.payroll_id }}</a> · {{ review.payroll_status }} · Bruto guardado Gs. {{ review.payroll_gross|gs }} (sin recalcular).</p>{% endif %}
-  {% if review.allocation and review.allocation.intervals|length > 1 %}
+  {% if review.allocation and (review.allocation.intervals|length > 1 or review.allocation.confirmed or review.allocation.errors) %}
   <section id="payroll-reconciliation" class="panel">
     <h3>Distribución de nómina entre vínculos</h3>
     <p>Bruto: Gs. {{ review.allocation.snapshot.gross|gs }} · IPS obrero: Gs. {{ review.allocation.snapshot.ips_employee|gs }} · Descuentos: Gs. {{ review.allocation.snapshot.total_discounts|gs }} · Neto: Gs. {{ review.allocation.snapshot.net|gs }}</p>
+    {% for error in review.allocation.errors %}<p role="alert">{{ error }}</p>{% endfor %}
     {% if review.allocation.confirmed %}
       <p>{{ 'Distribución documentada' if review.allocation.valid else 'Distribución requiere revisión: cambió la evidencia' }} · {{ review.allocation.reason }}</p>
       {% for a in review.allocation.allocations %}<p>Vínculo #{{ a.employment_period_id }} · {{ a.start }} a {{ a.end }} · Bruto {{ a.gross|gs }} · IPS {{ a.ips_employee|gs }} · Descuentos {{ a.total_discounts|gs }} · Neto {{ a.net|gs }}</p>{% endfor %}

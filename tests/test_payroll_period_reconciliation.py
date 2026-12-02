@@ -64,3 +64,52 @@ def test_closed_payroll_reconciliation_exact_sum_and_immutable_history(web_case)
     assert payroll.status == "Cerrada"
     with pytest.raises(ValueError, match="ya fue conciliada"):
         confirm_allocation(db, **args)
+
+
+def test_saved_allocation_rechecks_amounts_dates_duplicates_and_json(web_case):
+    db, company, worker, _, settlement = closed_worker(web_case)
+    exit_record = db.get(EmployeeExit, settlement.employee_exit_id)
+    exit_record.effective_date = date(2026,1,10)
+    worker.termination_date = exit_record.effective_date
+    db.commit()
+    proposal(db,company,worker,new_admission=date(2026,1,20))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.status="Vigente"
+    new.seniority_from=new.admission_date
+    worker.status="Activo"
+    worker.admission_date=new.admission_date
+    worker.termination_date=None
+    payroll=Payroll(company_id=company.id,period="2026-01",status="Cerrada")
+    db.add(payroll)
+    db.flush()
+    line=PayrollLine(payroll_id=payroll.id,employee_id=worker.id,gross=1000000,
+        base_salary=1000000,ips_employee=90000,total_discounts=90000,net=910000,ips_base=1000000,ips_rate=9)
+    db.add(line)
+    db.flush()
+    rows=[dict(employment_period_id=p.id,gross=500000,ips_employee=45000,total_discounts=45000,net=455000) for p in (old,new)]
+    record=confirm_allocation(db,employee_id=worker.id,allowed_company_ids=[company.id],
+        payroll_line_id=line.id,allocations=rows,reason="Recibos originales verificados",actor="qa@example.invalid")
+    db.commit()
+    original=record.allocations_json
+    snapshot=record.snapshot_json
+    assert reconciliation_state(db,worker,line,payroll)["valid"]
+    valid=json.loads(original)
+    for corrupted in ("{", "null", json.dumps(valid+[valid[0]]),
+        json.dumps([valid[0]|{"gross":600000,"net":555000},valid[1]]),
+        json.dumps([valid[0]|{"ips_employee":True},valid[1]]),
+        json.dumps([valid[0]|{"start":"2026-01-02"},valid[1]])):
+        record.allocations_json=corrupted
+        state=reconciliation_state(db,worker,line,payroll)
+        assert state["confirmed"] and not state["valid"] and not state["can_confirm"]
+        assert state["errors"] and state["allocations"]==[]
+    record.allocations_json=original
+    record.snapshot_json="null"
+    assert not reconciliation_state(db,worker,line,payroll)["valid"]
+    record.snapshot_json=snapshot
+    payroll.status="Borrador"
+    assert not reconciliation_state(db,worker,line,payroll)["valid"]
+    payroll.status="Cerrada"
+    assert reconciliation_state(db,worker,line,payroll)["valid"]
+    assert line.net==910000 and settlement.approved_amount==900000
+    db.rollback()
