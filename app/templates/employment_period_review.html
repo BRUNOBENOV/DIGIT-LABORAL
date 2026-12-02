@@ -5,7 +5,7 @@
 <a class="back-link dark" href="/app/employees/{{ review.employee.id }}#employment-periods">← Volver al expediente</a>
 <section class="panel">
   <div class="panel-head"><div><span>CONTROL POR VÍNCULO · CONCILIACIÓN</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
-  <p class="alert">Esta conciliación no activa reingresos, no liquida importes ni comunica altas a organismos externos. La antigüedad requiere reconocimiento explícito.</p>
+  <p class="alert">Consultar la conciliación no cambia los datos. El alta interna requiere confirmación expresa y controles operativos; no presenta comunicaciones ante organismos externos.</p>
   {% for p in review.periods %}
   <article class="panel">
     <h3>Vínculo #{{ p.id }} · {{ p.status }}</h3>
@@ -31,13 +31,24 @@
     {% if p.readiness %}
     <section class="panel">
       <h4>Control previo al reingreso</h4>
-      {% if p.readiness.documentary_ready %}<p>Controles documentales de esta etapa superados. El alta definitiva sigue deshabilitada.</p>
+      {% if p.readiness.documentary_ready %}<p>Controles documentales superados. Verificá además los requisitos operativos.</p>
       {% else %}<p>Hay incidencias que requieren conciliación.</p>{% endif %}
       {% for message in p.readiness.blockers %}<p class="alert" role="note">{{ message }}</p>{% endfor %}
       {% for message in p.readiness.warnings %}<p>{{ message }}</p>{% endfor %}
       <h4>Comunicaciones de alta previstas (simulación)</h4>
       {% for draft in p.readiness.drafts %}<p>{{ draft.authority }} · Entrada {{ draft.date|fecha }} · {{ draft.existing_status or 'Sin comunicación generada' }}</p>{% endfor %}
       <small>No se han generado, aprobado ni enviado altas a los organismos.</small>
+      {% for issue in p.readiness.operational_issues %}<p class="alert" role="note">{{ issue }}</p>{% endfor %}
+      {% if p.readiness.activation_enabled and user.role in ['administrador','contador'] %}
+        <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/rehire/{{ p.id }}/activate">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_admission" value="{{ review.employee.admission_date.isoformat() }}">
+          <input type="hidden" name="expected_termination" value="{{ review.employee.termination_date.isoformat() }}">
+          <label>Fundamento del alta<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
+          <button class="btn primary" type="submit">Activar nuevo vínculo</button>
+        </form>
+      {% endif %}
     </section>
     {% endif %}
     {% if p.entry_review %}

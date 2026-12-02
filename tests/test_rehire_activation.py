@@ -107,3 +107,46 @@ def test_current_link_salary_change_preserves_previous_ledger_and_blocks_closed_
     with pytest.raises(HTTPException,match="remuneraciones aprobadas"):
         record_salary_change(db,worker,**(args|{"effective_from":date(2026,12,1),"amount":4600000}))
     assert settlement.approved_amount==900000
+
+
+def test_verified_activation_route_rechecks_and_audits(web_case):
+    from app.models import AuditLog, Payroll
+    from tests.test_labor_suite import token
+    client,*_=web_case
+    db,company,worker,other,settlement=closed_worker(web_case)
+    company.mtess_employer_number="654321"
+    company.ips_employer_number="123456"
+    worker.branch_id=None
+    worker.ips_contributor=True
+    db.commit()
+    proposed=proposal(db,company,worker)
+    proposed.seniority_from=proposed.admission_date
+    db.commit()
+    path=f"/app/employees/{worker.id}/period-review"
+    page=client.get(path)
+    assert page.status_code==200,page.text
+    assert "Activar nuevo vínculo" in page.text
+    form=dict(csrf_token=token(client,path),expected_admission="2018-01-01",
+        expected_termination="2025-12-31",reason="Contrato nuevo y antecedentes revisados",
+        acknowledgment="activate")
+    url=f"/app/employees/{worker.id}/rehire/{proposed.id}/activate"
+    settlement.status="Pendiente de Cálculo"
+    db.commit()
+    assert client.post(url,data=form,follow_redirects=False).status_code==409
+    settlement.status="Aprobada"
+    db.commit()
+    conflict=Payroll(company_id=company.id,period="2026-02")
+    db.add(conflict)
+    db.commit()
+    assert client.post(url,data=form,follow_redirects=False).status_code==409
+    db.delete(conflict)
+    db.commit()
+    response=client.post(url,data=form,follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    assert worker.status=="Activo" and proposed.status=="Vigente"
+    assert settlement.approved_amount==900000
+    assert len(list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.source_key.like(f"employee:{worker.id}:period:{proposed.id}:entry:%")))))==2
+    assert db.scalar(select(AuditLog).where(AuditLog.action=="activar_reingreso")) is not None
+    assert client.post(url,data=form,follow_redirects=False).status_code==409

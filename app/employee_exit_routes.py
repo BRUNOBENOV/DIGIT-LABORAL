@@ -547,6 +547,32 @@ def persist_rehire_proposal(employee_id: int, new_admission: date = Form(...),
     return RedirectResponse(f"/app/employees/{employee_id}/rehire?prepared=1", status_code=303)
 
 
+@router.post("/app/employees/{employee_id}/rehire/{period_id}/activate")
+def activate_rehire_proposal(employee_id: int, period_id: int,
+    expected_admission: date = Form(...), expected_termination: date = Form(...),
+    reason: str = Form(...), acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from sqlalchemy.exc import IntegrityError
+    from .rehire_activation import activate_verified_rehire
+    if acknowledgment != "activate":
+        raise HTTPException(422,"Confirmá el alta del nuevo vínculo y los datos contractuales.")
+    try:
+        result=activate_verified_rehire(db,employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db,user),period_id=period_id,
+            today=current_paraguay_date(),actor=user.email,
+            expected_admission=expected_admission,expected_termination=expected_termination,reason=reason)
+        core.write_audit(db,user,"activar_reingreso","funcionario",str(employee_id),
+            f"Vínculo #{period_id}; borradores {result['draft_ids']}; fundamento: {reason.strip()}. Sin presentación oficial.")
+        db.commit()
+    except (ValueError,IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else
+            "Los datos cambiaron o el alta ya existe; revisá el expediente.") from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review?activated=1",status_code=303)
+
+
 @router.post("/app/employees/{employee_id}/rehire/{period_id}/cancel")
 def cancel_rehire_proposal(employee_id: int, period_id: int,
     acknowledgment: str = Form(""),

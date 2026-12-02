@@ -1,4 +1,4 @@
-"""Atomic activation core, not exposed to production routes until all consumers are ready.
+"""Atomic activation core with a restricted operational eligibility gate.
 
 No official submission, automatic settlement, or payroll recalculation occurs.
 The caller's transaction is preserved; an inner savepoint rolls back every
@@ -16,7 +16,7 @@ from .rehire_communications import entry_preview, create_entry_drafts
 
 def stage_activation(db, *, employee_id, allowed_company_ids, period_id, today,
                      actor, expected_admission, expected_termination, reason):
-    """Exercise the entire write transaction in tests before enabling its route."""
+    """Write transaction; operational callers must use activate_verified_rehire."""
     with db.begin_nested():
         employee = db.scalar(select(Employee).where(
             Employee.id==employee_id, Employee.company_id.in_(allowed_company_ids)
@@ -81,3 +81,58 @@ def stage_activation(db, *, employee_id, allowed_company_ids, period_id, today,
             period_id=selected.id,today=today,actor=actor)
         db.flush()
         return dict(period_id=selected.id,employee_id=employee.id,draft_ids=[x.id for x in drafts])
+
+
+def operational_issues(db, employee, periods, proposed, today):
+    """Limit activation to the cases supported by all current payroll adapters.
+
+    Do not silently reset recognized seniority, combine monthly contracts,
+    or strand earlier financial procedures that still need calculation.
+    """
+    from .models import FinalSettlement, Payroll
+    issues = []
+    if proposed.seniority_from != proposed.admission_date:
+        issues.append("La antigüedad reconocida debe coincidir con el ingreso para este flujo. Los casos de continuidad requieren revisión jurídica y un motor específico.")
+    if proposed.admission_date.day != 1:
+        issues.append("El cálculo del mes parcial de reingreso aún requiere un flujo específico; no se modifica la fecha real de ingreso.")
+    earlier = [p for p in periods if p.id != proposed.id]
+    month = proposed.admission_date.strftime("%Y-%m")
+    if any(p.termination_date and p.termination_date.strftime("%Y-%m") >= month for p in earlier):
+        issues.append("El egreso y el nuevo ingreso coinciden en un mes; requiere conciliación de nómina mixta antes del alta.")
+    for p in earlier:
+        previous = db.scalar(select(FinalSettlement).where(
+            FinalSettlement.employee_exit_id==p.employee_exit_id,
+            FinalSettlement.employee_id==employee.id,
+            FinalSettlement.company_id==employee.company_id)) if p.employee_exit_id else None
+        if not previous or previous.status not in {"Aprobada","Pagada"} or previous.approved_amount is None:
+            issues.append(f"Vínculo #{p.id}: la liquidación anterior debe estar aprobada antes de habilitar el alta.")
+    # A company payroll can already exist without the returning worker.
+    # Its existing create endpoint would redirect rather than insert a new row.
+    existing = list(db.scalars(select(Payroll).where(
+        Payroll.company_id==employee.company_id,
+        Payroll.period>=month, Payroll.period<=today.strftime("%Y-%m")
+    ).order_by(Payroll.period)))
+    if existing:
+        issues.append("Ya existen nóminas de la empresa desde el ingreso: "+", ".join(p.period for p in existing)+". Requiere incorporación o rectificación documentada.")
+    issues.extend(entry_preview(db,employee,proposed)["issues"])
+    return issues
+
+
+def activate_verified_rehire(db, *, employee_id, allowed_company_ids, period_id, today,
+                            actor, expected_admission, expected_termination, reason):
+    """Recheck operational eligibility under the same lock as activation."""
+    with db.begin_nested():
+        worker = db.scalar(select(Employee).where(Employee.id==employee_id,
+            Employee.company_id.in_(allowed_company_ids)).with_for_update().execution_options(populate_existing=True))
+        if worker is None:
+            raise ValueError("Funcionario no encontrado.")
+        periods = periods_for_employee(db,worker.id)
+        proposed = next((p for p in periods if p.id==period_id and p.status=="Preparado"),None)
+        if proposed is None:
+            raise ValueError("No existe una propuesta pendiente de activación.")
+        issues = operational_issues(db,worker,periods,proposed,today)
+        if issues:
+            raise ValueError(" ".join(issues))
+        return stage_activation(db,employee_id=employee_id,allowed_company_ids=allowed_company_ids,
+            period_id=period_id,today=today,actor=actor,expected_admission=expected_admission,
+            expected_termination=expected_termination,reason=reason)

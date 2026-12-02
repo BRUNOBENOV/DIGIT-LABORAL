@@ -122,6 +122,9 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         if p.status == "Preparado":
             readiness = rehire_readiness(db, employee=employee, periods=periods,
                 proposed=p, salaries=salaries, vacations=vacations, today=today)
+            from .rehire_activation import operational_issues
+            readiness["operational_issues"] = operational_issues(db,employee,periods,p,today)
+            readiness["activation_enabled"] = readiness["documentary_ready"] and not readiness["operational_issues"]
         entry_review = None
         if p.status in {"Preparado", "Vigente"}:
             from .rehire_communications import entry_preview
