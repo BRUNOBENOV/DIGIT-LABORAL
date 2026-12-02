@@ -46,6 +46,13 @@ def review_payroll(db, payroll, lines, details):
     vacation_ids = set(db.scalars(select(Vacation.employee_id).where(
         Vacation.employee_id.in_(ids), Vacation.start_date <= end,
         Vacation.end_date >= start, Vacation.status.in_(("Pendiente", "Aprobada", "Completada")))))
+    from .models import EmploymentPeriod
+    from .employment_period_service import payroll_period_intersections
+    from .partial_month_salary import partial_payroll_issue
+    period_groups=defaultdict(list)
+    if payroll.status!="Cerrada":
+        for period in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(ids))):
+            period_groups[period.employee_id].append(period)
     for line in lines:
         employee = line.employee
         messages = issues[line.id]
@@ -60,6 +67,22 @@ def review_payroll(db, payroll, lines, details):
         if counts[employee.id] or employee.id in vacation_ids:
             messages.append("Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre.")
         item = selected.get(employee.id)
+        periods = period_groups.get(employee.id, [])
+        if sum(p.status in {"Vigente","Cerrado"} for p in periods)>1:
+            try:
+                intersections=payroll_period_intersections(periods,start,end)
+                if len(intersections)!=1:
+                    raise ValueError("La línea requiere conciliación de múltiples vínculos.")
+                period=next(p for p in periods if p.id==intersections[0]["employment_period_id"])
+                if period.admission_date!=employee.admission_date:
+                    raise ValueError("La nómina histórica requiere conciliación independiente.")
+                issue=partial_payroll_issue(period,start,end,line,details.get(line.id),item)
+                if issue:
+                    conflicts.add(line.id)
+                    messages.append(issue)
+            except ValueError as exc:
+                conflicts.add(line.id)
+                messages.append(str(exc))
         if item is None or item.status not in APPROVED:
             continue
         result = object_json(item.result_json)

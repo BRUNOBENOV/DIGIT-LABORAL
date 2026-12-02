@@ -93,8 +93,6 @@ def operational_issues(db, employee, periods, proposed, today):
     issues = []
     if proposed.seniority_from != proposed.admission_date:
         issues.append("La antigüedad reconocida debe coincidir con el ingreso para este flujo. Los casos de continuidad requieren revisión jurídica y un motor específico.")
-    if proposed.admission_date.day != 1:
-        issues.append("El cálculo del mes parcial de reingreso aún requiere un flujo específico; no se modifica la fecha real de ingreso.")
     earlier = [p for p in periods if p.id != proposed.id]
     month = proposed.admission_date.strftime("%Y-%m")
     if any(p.termination_date and p.termination_date.strftime("%Y-%m") >= month for p in earlier):

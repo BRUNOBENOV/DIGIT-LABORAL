@@ -342,6 +342,20 @@ def calculate_scoped(data, db, scoped):
                     "Revisá las jornadas pagadas del jornalero y su asistencia.", "days_paid"
                 )
     verify_attendance_inheritance(db, scoped.get("employee"), data)
+    partial_evidence = None
+    if data.get("kind")=="salary" and scoped.get("employee"):
+        from .employment_period_service import validate_professional_period
+        from .partial_month_salary import verify_partial_salary
+        try:
+            selected=validate_professional_period(db,scoped["employee"],data)
+            from .employment_period_service import periods_for_employee
+            effective=periods_for_employee(db,scoped["employee"].id)
+            if selected and sum(p.status in {"Cerrado","Vigente"} for p in effective)>1:
+                first=date.fromisoformat(data["month"]+"-01")
+                last=first.replace(day=monthrange(first.year,first.month)[1])
+                partial_evidence=verify_partial_salary(selected,first,last,data)
+        except (ValueError,TypeError) as exc:
+            raise CalculationError(str(exc),"days_paid") from exc
     proposal = verify_average_selection(db, scoped.get("employee"), data)
     annual = verify_annual_selection(db, scoped.get("employee"), data)
     judicial = verify_judicial_document(db, scoped.get("employee"), data)
@@ -351,6 +365,10 @@ def calculate_scoped(data, db, scoped):
     if data.get("employment_period_id") and scoped.get("employee"):
         result["employment_period_id"] = int(data["employment_period_id"])
         result["facts"].append({"label":"Vínculo laboral","value":f"#{data['employment_period_id']}"})
+    if partial_evidence:
+        result["partial_link_provenance"]=partial_evidence
+        result["facts"].append({"label":"Tramo laboral verificado","value":partial_evidence["start"]+" a "+partial_evidence["end"]})
+        result["notes"].append("Respaldo de días remunerados: "+partial_evidence["reason"])
     if vacation:
         result["vacation_provenance"]={k:vacation[k] for k in ("rows","simple","double","fingerprint")}
         result["facts"].append({"label":"Vacaciones causadas conciliadas","value":f"{vacation['simple']} simples · {vacation['double']} dobles"})
@@ -551,6 +569,21 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 # La unidad de employee.salary no es inequívoca en registros
                 # históricos: no fabricar un jornal dividiendo por 26.
                 values["daily_rate"] = ""
+        if tipo == "salary":
+            from .employment_period_service import periods_for_employee, payroll_scope
+            from .partial_month_salary import partial_interval
+            links=periods_for_employee(db,employee.id)
+            if sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
+                try:
+                    first=date.fromisoformat(str(values["month"])+"-01")
+                    last=first.replace(day=monthrange(first.year,first.month)[1])
+                    selected=payroll_scope(db,employee,first,last,periods=links)
+                    interval=partial_interval(selected,first,last)
+                    if interval:
+                        values.update(period_start=interval[0].isoformat(),period_end=interval[1].isoformat(),
+                            days_paid="",days_worked="")
+                except (ValueError,TypeError):
+                    pass
         if tipo == "salary" and user.role in {"administrador", "contador", "auxiliar"}:
             try:
                 attendance = attendance_proposal(db, employee.company_id, employee.id, values["month"])

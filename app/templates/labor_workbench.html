@@ -43,6 +43,14 @@
 <div class="dl-calculator-layout">
 <form id="labor-form" method="post" action="{{ '/app/liquidaciones/calcular' if private else '/herramientas/calcular' }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
+      {% if private and kind == 'salary' %}
+      <details class="panel" {% if values.partial_link_reviewed %}open{% endif %}>
+        <summary>Respaldo de salario en vínculo parcial</summary>
+        <p>Solo para el mes parcial de un vínculo laboral registrado. Verificá fechas, días remunerados y jornadas reales; no se presumen días automáticamente.</p>
+        <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo el tramo y los días con respaldo documental.</label>
+        <label>Respaldo<textarea name="partial_link_evidence" maxlength="500">{{ values.partial_link_evidence or '' }}</textarea></label>
+      </details>
+      {% endif %}
 {% if kind == 'settlement' %}<input type="hidden" name="settlement_preset_version" value="{{ values.get('settlement_preset_version','2') }}"><input type="hidden" name="average_from_salary" value="{{ values.get('average_from_salary','') }}"><input type="hidden" name="judicial_document_sha256" value="{{ values.get('judicial_document_sha256','') }}">{% endif %}
 {% if private and values.get("employee_exit_id") %}<input type="hidden" name="employee_exit_id" value="{{ values.employee_exit_id }}"><p class="dl-alert" role="status">Cálculo vinculado a un procedimiento de egreso. La fecha y la causal deben coincidir con el expediente. El registro del pago se realiza por separado.</p>{% endif %}
 {% if private %}<input type="hidden" name="company_id" value="{{ company_id }}"><input type="hidden" name="employee_id" value="{{ employee_id }}">{% endif %}

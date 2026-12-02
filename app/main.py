@@ -6117,6 +6117,13 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 if len(effective)>1 and (link is None or str(saved_inputs.get("employment_period_id"))!=str(link.id)
                         or saved_results.get("employment_period_id")!=link.id):
                     raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
+                if len(effective)>1 and saved_inputs.get("kind")=="salary" and link:
+                    from .partial_month_salary import verify_partial_salary
+                    first=date.fromisoformat(saved_inputs["month"]+"-01")
+                    last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
+                    partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
+                    if partial_evidence and saved_results.get("partial_link_provenance")!=partial_evidence:
+                        raise ValueError("El respaldo de días del vínculo parcial no coincide.")
             except (ValueError, TypeError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
@@ -8633,12 +8640,14 @@ def create_payroll(
     selected_ids = {employee.id for employee in employees}
     selected_periods = {}
     scoped_salaries = {}
+    selected_links = {}
     from .salary_history import scoped_payroll_salary
     try:
         for employee in employees:
             link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
             if link is not None:
                 selected_periods[employee.id] = link.id
+                selected_links[employee.id] = link
                 scoped_salaries[employee.id] = scoped_payroll_salary(db, employee, link, period_start, period_end)
         for employee_id, periods in period_groups.items():
             if employee_id not in selected_ids and payroll_period_intersections(periods, period_start, period_end):
@@ -8659,8 +8668,29 @@ def create_payroll(
             histories[change.employee_id].append(change)
     from .salary_data import salary_query, select_salary_versions, APPROVED
     individual = select_salary_versions(db.scalars(salary_query(company_id, period)))
+    from .partial_month_salary import partial_interval, approved_partial_payroll_values
+    partial_sources = {}
+    try:
+        for employee in employees:
+            link = selected_links.get(employee.id)
+            if (link and sum(p.status in {"Vigente","Cerrado"} for p in period_groups[employee.id])>1
+                    and partial_interval(link,period_start,period_end)):
+                item=individual.get(employee.id)
+                values,detail=approved_partial_payroll_values(link,employee,period_start,period_end,item)
+                partial_sources[employee.id]=(values,detail,item.id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409,f"{employee.full_name}: {exc}") from exc
     salary_review_warnings = []
     for employee in employees:
+        if employee.id in partial_sources:
+            values,detail,source_id=partial_sources[employee.id]
+            line=PayrollLine(payroll_id=payroll.id,**values)
+            db.add(line)
+            db.flush()
+            db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
+            salary_review_warnings.append(f"{employee.full_name}: mes parcial importado del recibo aprobado #{source_id}; no emitir segundo pago.")
+            continue
         # Use the existing pure history resolver with the batched records.
         if employee.id in scoped_salaries:
             gross, employee_warnings = scoped_salaries[employee.id]
@@ -8931,7 +8961,7 @@ def payroll_status(
             payroll_result(payroll, line, details.get(line.id))
         review = review_payroll(db, payroll, lines, details)
         if review["conflicts"]:
-            raise HTTPException(409, "Existen liquidaciones individuales aprobadas con importes diferentes. Revisá las líneas marcadas antes de cerrar la nómina.")
+            raise HTTPException(409, "Existen discrepancias de importes, vínculos o asistencia. Revisá las líneas marcadas antes de cerrar la nómina.")
         recalculate_payroll(db, payroll)
     payroll.status = status_value
     if status_value == "Cerrada":

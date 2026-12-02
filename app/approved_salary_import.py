@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -56,7 +56,7 @@ def _whole(value, label: str, errors: list[str], *, required=True) -> int:
         if not num.is_finite() or num < 0 or num != num.to_integral_value():
             raise ValueError
         return int(num)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, InvalidOperation, OverflowError):
         errors.append(f"{label} tiene un importe inválido")
         return 0
 
@@ -207,7 +207,9 @@ def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, error
             errors.append("falta tasa IPS guardada en el cálculo profesional")
         try:
             rate = Decimal(str(raw_rate)) if raw_rate is not None else None
-        except (ValueError, TypeError):
+            if rate is not None and (not rate.is_finite() or not 0 <= rate <= 100):
+                raise ValueError
+        except (ValueError, TypeError, InvalidOperation, OverflowError):
             errors.append("tasa IPS guardada inválida")
             rate = None
     line = SimpleNamespace(

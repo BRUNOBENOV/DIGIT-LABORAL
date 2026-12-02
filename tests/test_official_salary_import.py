@@ -13,6 +13,9 @@ from app import official_salary_import as service
 
 
 def fixture_records(monkeypatch, *, override=None):
+    # Explicitly model legacy workers with no persisted employment periods.
+    from app import employment_period_service
+    monkeypatch.setattr(employment_period_service, "periods_for_employee", lambda db, employee_id: [])
     values = dict(
         base_salary=3000000, overtime=0, commissions=0, bonuses=0, other_income=0,
         absences_discount=0, advances=0, other_discount=0, ips_employee=270000,
@@ -394,3 +397,40 @@ def test_reop_preflight_invalid_extra_hours_and_payment_override(monkeypatch):
         payment_overrides={str(employee.id): "99"})
     assert any("horas extraordinarias guardadas fuera" in error for error in errors)
     assert any("forma de pago inválida o sin confirmar" in error for error in errors)
+
+
+def test_payroll_export_blocks_partial_rehire_and_accepts_full_current_month(monkeypatch):
+    from app import employment_period_service
+    company, line, employee, detail = fixture_records(monkeypatch)
+    old = SimpleNamespace(id=1, status="Cerrado", admission_date=date(2020,1,1),
+                          termination_date=date(2026,8,31))
+    new = SimpleNamespace(id=2, status="Vigente", admission_date=date(2026,10,15),
+                          termination_date=None)
+    employee.admission_date=new.admission_date
+    detail.period_start=new.admission_date
+    detail.days_worked=12
+    detail.hours_worked=Decimal("96")
+    monkeypatch.setattr(employment_period_service, "periods_for_employee", lambda db, eid: [old,new])
+    for authority in ("REOP","REI"):
+        _, errors = service.prepare_import(SimpleNamespace(scalar=lambda query: None), company,
+            "2026-10", authority, source_type="payroll", payment_code="1",
+            name_order="apellido_primero", rei_category="E")
+        assert any("mes parcial de reingreso" in e for e in errors)
+    new.admission_date=date(2026,10,1)
+    employee.admission_date=new.admission_date
+    detail.period_start=new.admission_date
+    rows, errors=service.prepare_import(None,company,"2026-10","REOP",source_type="payroll",payment_code="1")
+    assert len(rows)==1 and not errors
+
+
+def test_payroll_export_reports_overlapping_periods_without_crashing(monkeypatch):
+    from app import employment_period_service
+    company, _, employee, _ = fixture_records(monkeypatch)
+    old = SimpleNamespace(id=1,status="Cerrado",admission_date=date(2020,1,1),
+                          termination_date=date(2026,10,20))
+    new = SimpleNamespace(id=2,status="Vigente",admission_date=date(2026,10,15),
+                          termination_date=None)
+    monkeypatch.setattr(employment_period_service,"periods_for_employee",lambda db,eid:[old,new])
+    _, errors = service.prepare_import(None,company,"2026-10","REOP",
+                                      source_type="payroll",payment_code="1")
+    assert any("superpuestos" in error for error in errors)

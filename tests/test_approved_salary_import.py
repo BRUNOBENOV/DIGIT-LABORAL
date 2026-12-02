@@ -401,3 +401,26 @@ def test_selected_reop_method_fills_only_missing_method_not_existing_method():
     )
     assert not source_errors
     assert details[0]["supplement"]["payment_method"] == "Transferencia"
+
+
+def test_corrupt_saved_amount_is_reported_instead_of_raising():
+    for value in ("texto", "", "NaN", "Infinity", "-1", "1.5", True):
+        errors = []
+        assert source._whole(value, "base IPS", errors) == 0
+        assert errors
+    errors = []
+    assert source._whole("1866666", "base IPS", errors) == 1866666
+    assert not errors
+
+
+def test_corrupt_professional_rate_is_reported_instead_of_raising():
+    item, *_ = case()
+    result = {"gross": 100, "discounts": 9, "net": 91,
+              "earnings": [{"label": "Salario del período", "amount": 100}],
+              "deductions": [{"label": "Aporte IPS del trabajador", "amount": 9}]}
+    for value in ("texto", "NaN", "Infinity", "-1", "101"):
+        errors = []
+        line, _ = source._professional_line(
+            item, {"apply_ips": "on", "ips_base": "100", "ips_rate": value}, result, errors)
+        assert line.ips_rate is None
+        assert any("tasa IPS guardada inválida" in error for error in errors)
