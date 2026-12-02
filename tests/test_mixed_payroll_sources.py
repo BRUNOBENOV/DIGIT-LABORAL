@@ -62,3 +62,18 @@ def test_unscoped_and_corrupt_receipts_block_consolidation():
     foreign=receipt(old,9)
     foreign.company_id=99
     assert not inventory(foreign,receipt(new,2))["complete"]
+
+
+def test_proposal_prefills_only_exact_documented_original_totals():
+    from app.mixed_payroll_sources import matching_allocation_proposal
+    report=inventory(receipt(old,1),receipt(new,2))
+    snapshot=dict(report["totals"])
+    intervals=[{k:row[k] for k in ("employment_period_id","start","end")} for row in report["rows"]]
+    allocation=dict(can_confirm=True,snapshot=snapshot,intervals=intervals)
+    proposed=matching_allocation_proposal(report,allocation)
+    assert proposed[old.id]["gross"]==1000000
+    assert proposed[new.id]["net"]==910000
+    assert not matching_allocation_proposal(report,allocation|{"can_confirm":False})
+    assert not matching_allocation_proposal(report,allocation|{"snapshot":snapshot|{"net":1819999}})
+    assert not matching_allocation_proposal(report,allocation|{"intervals":intervals[:1]})
+    assert not matching_allocation_proposal(inventory(receipt(old,1)),allocation)

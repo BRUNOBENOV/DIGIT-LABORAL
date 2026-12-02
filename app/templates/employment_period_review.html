@@ -77,17 +77,29 @@
       <p>{{ 'Distribución documentada' if review.allocation.valid else 'Distribución requiere revisión: cambió la evidencia' }} · {{ review.allocation.reason }}</p>
       {% for a in review.allocation.allocations %}<p>Vínculo #{{ a.employment_period_id }} · {{ a.start }} a {{ a.end }} · Bruto {{ a.gross|gs }} · IPS {{ a.ips_employee|gs }} · Descuentos {{ a.total_discounts|gs }} · Neto {{ a.net|gs }}</p>{% endfor %}
     {% elif review.allocation.can_confirm and user.role in ['administrador','contador'] %}
-      <form method="post" action="/app/employees/{{ review.employee.id }}/period-review/payroll/{{ review.allocation.line_id }}/reconcile" class="form-grid">
+      <form method="post" action="/app/employees/{{ review.employee.id }}/period-review/payroll/{{ review.allocation.line_id }}/reconcile" class="form-grid" data-reconciliation-preview data-expected-gross="{{ review.allocation.snapshot.gross }}" data-expected-ips-employee="{{ review.allocation.snapshot.ips_employee }}" data-expected-total-discounts="{{ review.allocation.snapshot.total_discounts }}" data-expected-net="{{ review.allocation.snapshot.net }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if review.allocation_proposal %}<p class="alert" role="status">Propuesta precargada de recibos verificados. Los cuatro totales coinciden con la nómina original. Revisá el respaldo y confirmá únicamente si corresponde; no se guarda automáticamente.</p>{% endif %}
         {% for a in review.allocation.intervals %}
+          {% set suggested = review.allocation_proposal.get(a.employment_period_id, {}) %}
           <fieldset><legend>Vínculo #{{ a.employment_period_id }} · {{ a.start|fecha }} a {{ a.end|fecha }}</legend>
           <input type="hidden" name="period_id" value="{{ a.employment_period_id }}">
-          <label>Bruto<input name="gross" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>IPS obrero<input name="ips_employee" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>Descuentos totales (incluye IPS)<input name="total_discounts" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>Neto<input name="net" type="number" min="0" max="2147483647" step="1" required></label>
+          <label>Bruto<input name="gross" type="number" value="{{ suggested.get('gross', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>IPS obrero<input name="ips_employee" type="number" value="{{ suggested.get('ips_employee', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>Descuentos totales (incluye IPS)<input name="total_discounts" type="number" value="{{ suggested.get('total_discounts', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>Neto<input name="net" type="number" value="{{ suggested.get('net', '') }}" min="0" max="2147483647" step="1" required></label>
           </fieldset>
         {% endfor %}
+        <div class="dl-reconciliation-preview" data-preview-box hidden>
+          <h4>Comprobación en vivo</h4>
+          <p>Compará lo distribuido con el importe original; esta vista no genera pagos ni modifica la nómina.</p>
+          <div class="dl-reconciliation-grid">
+          {% for key,label in [('gross','Bruto'),('ips_employee','IPS obrero'),('total_discounts','Descuentos'),('net','Neto')] %}
+            <div class="dl-reconciliation-metric" data-preview-field="{{ key }}"><small>{{ label }}</small><b>—</b><small>Original: Gs. {{ review.allocation.snapshot[key]|gs }}</small><small data-preview-difference></small></div>
+          {% endfor %}
+          </div>
+          <p data-preview-status role="status" aria-live="polite"></p>
+        </div>
         <label>Respaldo de la distribución<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
         <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo los importes según el respaldo. No implica nuevo pago ni rectificación oficial.</label>
         <button class="btn outline" type="submit">Guardar conciliación</button>

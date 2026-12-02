@@ -88,3 +88,24 @@ def employee_mixed_receipt_inventory(db, employee, periods, year, month):
         return dict(rows=[],errors=[str(exc)],complete=False,totals=None)
     records=db.scalars(salary_query(employee.company_id,first.strftime("%Y-%m"),employee.id))
     return mixed_receipt_inventory(employee,periods,year,month,records)
+
+
+def matching_allocation_proposal(inventory, allocation):
+    """Only prefill a documentary allocation if every source and total matches.
+
+    The user must still review, document and confirm through the existing
+    server-side allocation workflow. Never save or infer payment here.
+    """
+    if not inventory or not inventory["complete"] or not allocation or not allocation["can_confirm"]:
+        return {}
+    from .payroll_period_reconciliation import FIELDS, validate_saved_allocation
+    if any(inventory["totals"].get(f) != allocation["snapshot"].get(f) for f in FIELDS):
+        return {}
+    rows = [dict(employment_period_id=row["employment_period_id"],
+                 start=row["start"].isoformat(), end=row["end"].isoformat(),
+                 **row["amounts"]) for row in inventory["rows"]]
+    try:
+        validate_saved_allocation(allocation["snapshot"], rows, allocation["intervals"])
+    except (ValueError, TypeError, KeyError):
+        return {}
+    return {row["employment_period_id"]: row for row in rows}
