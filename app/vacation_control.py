@@ -63,13 +63,35 @@ def annual_control(admission, as_of, records):
 
 def employee_control(db, employee, today):
     as_of = min(today, employee.termination_date) if employee.termination_date else today
-    from .employment_period_service import require_legacy_period_scope
+    from .employment_period_service import require_legacy_period_scope, periods_for_employee
+    from .models import EmploymentVacationLink
+    from .employment_period_review import vacation_candidates
+    records = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)))
+    links = periods_for_employee(db, employee.id)
+    effective = [p for p in links if p.status in {"Vigente","Cerrado"}]
     try:
-        require_legacy_period_scope(db, employee, as_of, as_of)
+        if len(effective) <= 1:
+            require_legacy_period_scope(db, employee, as_of, as_of)
+        else:
+            period = next((p for p in effective if p.admission_date==employee.admission_date
+                and p.admission_date<=as_of and (p.termination_date is None or p.termination_date>=as_of)),None)
+            if period is None or period.seniority_from!=period.admission_date:
+                raise ValueError("La antigüedad o las fechas del vínculo requieren conciliación.")
+            attribution = {v.vacation_id:v.employment_period_id for v in db.scalars(
+                select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id.in_([v.id for v in records])))}
+            selected = []
+            for row in records:
+                if row.status in INACTIVE:
+                    continue
+                linked = attribution.get(row.id)
+                if linked is None or vacation_candidates(links,row)!=[linked]:
+                    raise ValueError("Existen movimientos vacacionales sin atribución inequívoca.")
+                if linked==period.id:
+                    selected.append(row)
+            records=selected
     except ValueError as exc:
         return dict(employee=employee, as_of=as_of, periods=[], historical_count=0,
                     period_error=str(exc))
-    records = list(db.scalars(select(Vacation).where(Vacation.employee_id == employee.id)))
     history_count = db.scalar(select(func.count(EmployeeEvent.id)).where(
         EmployeeEvent.employee_id == employee.id, EmployeeEvent.event_type == EVENT_TYPE)) or 0
     return dict(employee=employee, as_of=as_of, periods=annual_control(employee.admission_date, as_of, records),
