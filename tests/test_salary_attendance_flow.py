@@ -231,7 +231,7 @@ def test_preview_distinguishes_two_exclusions_from_one_included_worker(attendanc
     soup=BeautifulSoup(html,"html.parser")
     text=soup.get_text(" ",strip=True)
     assert "2 sin aprobación" in text
-    assert "1 trabajador(es) para REOP" in text
+    assert "1 trabajador para REOP" in text
     assert "Legajo 300002" in text and "Legajo 300003" in text
 
 
@@ -297,7 +297,7 @@ def test_ips_no_never_appears_in_export_selector_preview_or_partials(attendance_
     soup = BeautifulSoup(page.text, "html.parser")
     assert "TRABAJADOR SIN IPS" not in soup.get_text(" ", strip=True)
     assert "TRABAJADOR SIN IPS" not in str(soup.select_one('[name="employee_id"]'))
-    assert "1 trabajador(es)" in soup.get_text(" ", strip=True)
+    assert f"1 trabajador para {authority}" in soup.get_text(" ", strip=True)
     assert not salary_excluded_records(db, company.id, "2026-10", authority=authority)
     summary = salary_source_summary(db, company.id, "2026-10", authority=authority)
     assert summary["approved"] == 1 and summary["pending"] == 0

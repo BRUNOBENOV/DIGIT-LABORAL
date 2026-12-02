@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const types = {xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain'};
-  const unavailable = 'Instalá o actualizá el asistente de Chrome desde «Cargar en REOP con el asistente de Chrome».';
+  const unavailable = 'Abrí «Asistente REOP para Chrome» en esta pantalla para instalar o actualizar la extensión.';
   const protocol = 1;
   const reviewMessages = {
     patronal: 'Revisá la patronal abierta en REOP. El lote sigue preparado.',
@@ -68,6 +68,7 @@
     const downloadButton = form.querySelector('[data-download-file]');
     const existingFile = form.querySelector('[data-reop-file]');
     const status = form.querySelector('[data-download-status]');
+    const meter = form.querySelector('[data-reop-progress]');
     const batchLink = form.querySelector('[data-download-batch]');
     const resumeButton = form.querySelector('[data-reop-resume]');
     let savedBatch;
@@ -80,11 +81,31 @@
     let followTimer;
     let linkedBatch;
     let reopActive = false;
-    const notify = (text, state) => {
+    const notify = (text, state, progress, working = false) => {
       status.hidden = false;
       status.textContent = text;
       status.dataset.state = state;
+      status.dataset.working = String(working || progress?.phase === 'processing' || progress?.phase === 'validation-requested');
+      if (meter) {
+        const counting = progress?.step === 'validating' || ['corrections', 'prevalidated'].includes(progress?.phase);
+        const importing = progress?.step === 'importing' || progress?.phase === 'imported';
+        meter.hidden = !(progress?.rows > 0 && (counting || importing));
+        if (!meter.hidden) {
+          meter.max = progress.rows;
+          meter.value = importing ? progress.imported : progress.valid + progress.errors;
+        }
+      }
     };
+    function displayProgress(id, progress, suffix = '') {
+      const style = progress.phase === 'corrections' ? 'error'
+        : ['prevalidated', 'imported'].includes(progress.phase) ? 'success' : 'loading';
+      notify(progressText(id, progress) + suffix, style, progress);
+    }
+    function stillReviewed() {
+      if (form.dataset.reviewStale !== 'true' && form.reportValidity()) return true;
+      notify('Revisá la selección y confirmá los datos de la planilla para continuar.', 'error');
+      return false;
+    }
     function linkBatch(batchId) {
       if (!batchLink || !/^\d+$/.test(String(batchId || ''))) return;
       const url = new URL(batchLink.href, window.location.origin);
@@ -103,18 +124,13 @@
         return response.ok && !response.redirected;
       } catch (_) { return false; }
     }
-    async function reconcileImported(batchId, progress, persisted) {
+    async function reconcileImported(batchId, progress) {
       if (bridgeButton) bridgeButton.disabled = true;
-      if (!persisted) {
-        notify(progressText(batchId, progress) + ' Falta guardar este resultado en Digit. Retomá el seguimiento para reintentar.', 'loading');
-        if (resumeButton) resumeButton.hidden = false;
-        return;
-      }
       try {
         await window.DigitReopLedger.refresh(bridgeButton.dataset.patronal);
         window.DigitReopLedger.showReview();
       } catch (error) {
-        notify(progressText(batchId, progress) + ' Conciliación pendiente. ' + error.message, 'loading');
+        displayProgress(batchId, progress, ' Conciliación pendiente. ' + error.message);
       }
     }
     const filename = (header, fallback) => {
@@ -154,12 +170,16 @@
       }
     });
     function follow(batchId) {
-      const token = followToken;
+      window.clearTimeout(followTimer);
+      const token = ++followToken;
       let previous = '';
+      let saved = '';
+      let failures = 0;
       async function check() {
         try {
           const state = await extensionMessage(assistantId, {type: 'status', batchId});
           if (token !== followToken) return;
+          failures = 0;
           if (!state.active) {
             showReopAction(false);
             notify(`Terminó el seguimiento del lote #${batchId}. Consultá el estado en REOP.`, 'loading');
@@ -171,12 +191,18 @@
             if (fingerprint !== previous) {
               previous = fingerprint;
               showReopAction(!['corrections', 'imported'].includes(progress.phase), progress.phase === 'prevalidated');
-              const style = progress.phase === 'corrections' ? 'error'
-                : ['prevalidated', 'imported'].includes(progress.phase) ? 'success' : 'loading';
-              notify(progressText(batchId, progress), style);
+              displayProgress(batchId, progress);
+            }
+            if (fingerprint !== saved) {
               const persisted = await persistProgress(batchId, progress);
-              if (progress.phase === 'imported') {
-                await reconcileImported(batchId, progress, persisted);
+              if (token !== followToken) return;
+              if (persisted) saved = fingerprint;
+              if (progress.phase === 'imported' && bridgeButton) bridgeButton.disabled = true;
+              if (!persisted) {
+                displayProgress(batchId, progress, ' Digit volverá a intentar guardar este estado.');
+                previous = '';
+              } else if (progress.phase === 'imported') {
+                await reconcileImported(batchId, progress);
                 return;
               }
             }
@@ -186,22 +212,29 @@
           }
           followTimer = window.setTimeout(check, 3000);
         } catch (_) {
-          if (token === followToken) {
-            showReopAction(false);
-            notify(`Se interrumpió el seguimiento del lote #${batchId}. Consultá el resultado en REOP.`, 'loading');
+          if (token !== followToken) return;
+          if (++failures <= 3) {
+            notify(`Retomando el seguimiento del lote #${batchId}…`, 'loading', null, true);
+            previous = '';
+            followTimer = window.setTimeout(check, 2000 * failures);
+            return;
           }
+          notify(`Se interrumpió el seguimiento del lote #${batchId}. Revisá su estado en REOP.`, 'error');
+          if (resumeButton && savedBatch?.resumeKey) resumeButton.hidden = false;
         }
       }
       followTimer = window.setTimeout(check, 3000);
     }
     async function resume(explicit = false) {
       if (!savedBatch?.resumeKey || !assistantId) return;
+      const token = followToken;
       linkedBatch = String(savedBatch.id);
       linkBatch(linkedBatch);
       if (portalLink) portalLink.hidden = false;
-      if (savedBatch.progress) notify(progressText(linkedBatch, savedBatch.progress) + ' Último estado guardado.', 'loading');
+      if (savedBatch.progress) displayProgress(linkedBatch, savedBatch.progress, ' Último estado guardado.');
       try {
         const capabilities = await extensionMessage(assistantId, {type: 'ping'});
+        if (token !== followToken) return;
         if (!capabilities.resume) {
           if (explicit) notify('Para retomar el seguimiento, actualizá el asistente de Chrome desde esta página.', 'loading');
           return;
@@ -209,16 +242,18 @@
         const state = await extensionMessage(assistantId, {
           type: 'resume', batchId: linkedBatch, resumeKey: savedBatch.resumeKey,
         });
+        if (token !== followToken) return;
         if (!state.active) {
           if (explicit || !savedBatch.progress) notify('Lote #' + linkedBatch + ' guardado. Consultá el resultado en REOP antes de volver a cargar.', 'loading');
           return;
         }
         if (resumeButton) resumeButton.hidden = true;
         if (state.progress) {
-          notify(progressText(linkedBatch, state.progress), state.progress.phase === 'corrections' ? 'error' : 'success');
+          displayProgress(linkedBatch, state.progress);
           const persisted = await persistProgress(linkedBatch, state.progress);
           if (state.progress.phase === 'imported' && (explicit || savedBatch.progress?.phase !== 'imported')) {
-            await reconcileImported(linkedBatch, state.progress, persisted);
+            if (persisted) await reconcileImported(linkedBatch, state.progress);
+            else follow(linkedBatch);
             return;
           }
         }
@@ -253,7 +288,7 @@
       button.textContent = bridge ? 'Preparando carga…' : 'Preparando descarga…';
       button.setAttribute('aria-busy', 'true');
       if (batchLink) batchLink.hidden = true;
-      notify('Generando el archivo. Conservamos los datos y las confirmaciones de esta pantalla.', 'loading');
+      notify(bridge ? 'Conectando con el asistente de Chrome…' : 'Generando el archivo…', 'loading', null, true);
       const controller = new AbortController();
       let timer;
       let objectUrl;
@@ -261,9 +296,11 @@
       let tracking = false;
       let directPrevalidation = false;
       let startFromDigit = false;
+      let capabilities;
       try {
         if (bridge) {
           const state = await extensionMessage(assistantId, {type: 'ping'});
+          capabilities = state;
           if (state.protocol !== protocol) throw new Error(unavailable);
           separateWindows = state.separateWindows === true;
           tracking = state.tracking === true;
@@ -278,10 +315,11 @@
         if (action.origin !== window.location.origin) throw new Error('Destino de descarga inválido. Recargá la pantalla.');
         const body = new FormData(form);
         if (bridge) {
-          notify('Consultando duplicados en REOP antes de preparar el Excel…', 'loading');
+          notify('Consultando la patronal y los duplicados en REOP…', 'loading', null, true);
           const ledger = window.DigitReopLedger;
           if (!ledger) throw new Error('Recargá la página para activar el control de duplicados.');
-          const result = await ledger.refresh(bridgeButton.dataset.patronal);
+          const result = await ledger.refresh(bridgeButton.dataset.patronal, {capabilities, quiet:true});
+          if (!stillReviewed()) return;
           const partial = body.get('only_missing') === 'true';
           if (!result.missing || (!partial && result.missing !== result.checked_rows) ||
               (partial && result.digest !== body.get('ledger_digest'))) {
@@ -290,6 +328,7 @@
           }
           body.set('ledger_digest', result.digest);
           body.set('delivery', 'reop-browser');
+          notify('Preparando el Excel con las filas verificadas…', 'loading', null, true);
         }
         timer = window.setTimeout(() => controller.abort(), 30000);
         const response = await fetch(action.href, {
@@ -332,17 +371,21 @@
           if (format !== 'xlsx' || blob.size > 5 * 1024 * 1024 || !/^\d+$/.test(batchId || '')) {
             throw new Error('El archivo generado no es apto para el asistente de Chrome. Revisá el lote.');
           }
+          const base64 = await encodeFile(blob);
+          if (!stillReviewed()) return;
+          const resumeKey = response.headers.get('X-REOP-Resume-Key');
           const staged = await extensionMessage(assistantId, {
-            type: 'stage', protocol, batchId, prevalidate: startFromDigit, filename: fileName, base64: await encodeFile(blob),
+            type: 'stage', protocol, batchId, prevalidate: startFromDigit, filename: fileName, base64,
             period: response.headers.get('X-REOP-Period'), patronal: response.headers.get('X-REOP-Patronal'),
             rows: response.headers.get('X-REOP-Rows'), sha256: response.headers.get('X-REOP-SHA256'),
-            resumeKey: response.headers.get('X-REOP-Resume-Key'),
+            resumeKey,
           });
+          if (tracking && resumeKey) savedBatch = {id:batchId, resumeKey};
           if (portalLink) portalLink.hidden = false;
           linkedBatch = startFromDigit ? batchId : undefined;
           showReopAction(true);
           if (staged.autoStarted) {
-            notify(`Lote #${batchId} · Abriendo el importador en tu pestaña de REOP…`, 'loading');
+            notify(`Lote #${batchId} · Abriendo el importador en tu pestaña de REOP…`, 'loading', null, true);
           } else if (startFromDigit) {
             notify(`Lote #${batchId} preparado por 10 minutos. En Liquidación Salario, pulsá el ícono del asistente para prevalidar.`, 'success');
           } else {
@@ -370,7 +413,7 @@
         window.clearTimeout(timer);
         if (objectUrl) window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
         busy = false;
-        buttons.forEach((submitter, index) => { submitter.disabled = previousDisabled[index]; });
+        buttons.forEach((submitter, index) => { submitter.disabled = form.dataset.reviewStale === 'true' || previousDisabled[index]; });
         button.textContent = original;
         button.removeAttribute('aria-busy');
       }

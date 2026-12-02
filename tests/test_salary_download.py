@@ -228,6 +228,13 @@ def test_reop_assistant_uses_same_reviewed_workbook_and_audited_batch(download_c
             "digit-laboral-reop/salary-list.js",
         }
         manifest = json.loads(archive.read("digit-laboral-reop/manifest.json"))
+    client, _, _, company, employee, *_ = download_case
+    preview = BeautifulSoup(client.get("/app/compliance/salary-import", params={
+        "company_id": company.id, "employee_id": employee.id, "period": "2026-10", "payment_code": "1",
+    }).text, "html.parser")
+    assert manifest["version"] in preview.select_one("#asistente-reop summary").get_text()
+    assert "123456" in preview.select_one("[data-reop-connection]").get_text()
+    assert preview.select_one("[data-reop-progress]").has_attr("hidden")
     assert set(manifest["permissions"]) == {"activeTab", "scripting", "storage", "alarms"}
     assert "host_permissions" not in manifest and "content_scripts" not in manifest
     assert len(extension_id) == 32
