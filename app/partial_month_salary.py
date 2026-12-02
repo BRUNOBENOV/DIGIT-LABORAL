@@ -47,3 +47,36 @@ def verify_partial_salary(period, month_start, month_end, data):
     return dict(employment_period_id=period.id,start=first.isoformat(),end=last.isoformat(),
                 calendar_days=calendar_days,days_paid=paid,days_worked=worked,pay_basis=basis,
                 reason=str(data["partial_link_evidence"]).strip())
+
+
+def partial_payroll_issue(period, month_start, month_end, line, detail, item):
+    """Return a blocking reason for a new partial payroll, without rewriting it."""
+    from .salary_data import APPROVED, object_json
+    interval=partial_interval(period,month_start,month_end)
+    if interval is None:
+        return None
+    if (item is None or item.status not in APPROVED or item.source!="Centro laboral"
+            or item.employee_id!=line.employee_id):
+        return "Mes parcial: primero guardá y aprobá la liquidación salarial del vínculo con respaldo de días."
+    inputs=object_json(item.input_json)
+    result=object_json(item.result_json)
+    try:
+        evidence=verify_partial_salary(period,month_start,month_end,inputs)
+        if (str(inputs.get("employment_period_id"))!=str(period.id)
+                or result.get("employment_period_id")!=period.id
+                or result.get("partial_link_provenance")!=evidence
+                or result.get("partial") or item.reference_period!=month_start.strftime("%Y-%m")
+                or item.calculation_type!="suite_salary" or result.get("kind")!="salary"):
+            raise ValueError
+    except (ValueError,TypeError):
+        return "Mes parcial: el cálculo aprobado no contiene un respaldo válido del vínculo. No se sustituye automáticamente."
+    if (detail is None or detail.period_start!=interval[0] or detail.period_end!=interval[1]
+            or detail.days_worked!=evidence["days_worked"]):
+        return "Mes parcial: guardá las fechas y jornadas de asistencia que figuran en el recibo aprobado."
+    for key in ("gross","discounts","net"):
+        if type(result.get(key)) is not int:
+            return "Mes parcial: importes del recibo aprobado incompletos."
+    if (result["gross"]!=line.gross or result["discounts"]!=line.total_discounts
+            or result["net"]!=line.net or item.amount!=line.net):
+        return "Mes parcial: los importes de la nómina no coinciden con el recibo aprobado."
+    return None

@@ -348,7 +348,9 @@ def calculate_scoped(data, db, scoped):
         from .partial_month_salary import verify_partial_salary
         try:
             selected=validate_professional_period(db,scoped["employee"],data)
-            if selected:
+            from .employment_period_service import periods_for_employee
+            effective=periods_for_employee(db,scoped["employee"].id)
+            if selected and sum(p.status in {"Cerrado","Vigente"} for p in effective)>1:
                 first=date.fromisoformat(data["month"]+"-01")
                 last=first.replace(day=monthrange(first.year,first.month)[1])
                 partial_evidence=verify_partial_salary(selected,first,last,data)

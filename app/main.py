@@ -8938,7 +8938,7 @@ def payroll_status(
             payroll_result(payroll, line, details.get(line.id))
         review = review_payroll(db, payroll, lines, details)
         if review["conflicts"]:
-            raise HTTPException(409, "Existen liquidaciones individuales aprobadas con importes diferentes. Revisá las líneas marcadas antes de cerrar la nómina.")
+            raise HTTPException(409, "Existen discrepancias de importes, vínculos o asistencia. Revisá las líneas marcadas antes de cerrar la nómina.")
         recalculate_payroll(db, payroll)
     payroll.status = status_value
     if status_value == "Cerrada":
