@@ -60,3 +60,50 @@ def test_activation_transaction_and_rollback_if_communication_fails(web_case,mon
     assert json.loads(event.detail)["previous"]["termination"]==before[2].isoformat()
     with pytest.raises(ValueError):
         stage_activation(db,**kwargs)
+
+
+def test_current_link_salary_change_preserves_previous_ledger_and_blocks_closed_month(web_case):
+    from fastapi import HTTPException
+    from app.models import EmploymentPeriodSalary, Payroll, PayrollLine
+    from app.salary_history import record_salary_change
+    db,company,worker,_,settlement=closed_worker(web_case)
+    company.mtess_employer_number="654321"
+    company.ips_employer_number="123456"
+    worker.branch_id=None
+    db.commit()
+    new=proposal(db,company,worker)
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.seniority_from=new.admission_date
+    db.commit()
+    stage_activation(db,employee_id=worker.id,allowed_company_ids=[company.id],
+        period_id=new.id,today=date(2026,12,2),actor="qa@example.invalid",
+        expected_admission=worker.admission_date,expected_termination=worker.termination_date,
+        reason="Contrato de reingreso verificado")
+    db.commit()
+    before=list(db.scalars(select(EmploymentPeriodSalary).where(
+        EmploymentPeriodSalary.employment_period_id==old.id)))
+    args=dict(amount=4500000,effective_from=date(2026,11,1),today=date(2026,12,2),
+        reason="Aumento salarial documentado",user_email="qa@example.invalid")
+    change=record_salary_change(db,worker,**args)
+    db.commit()
+    assert change.previous_salary==4000000 and worker.base_salary==4500000
+    from app.employment_period_service import period_salary_on
+    assert period_salary_on(db,new,date(2026,10,31))==4000000
+    assert period_salary_on(db,new,date(2026,11,1))==4500000
+    assert list(db.scalars(select(EmploymentPeriodSalary).where(
+        EmploymentPeriodSalary.employment_period_id==old.id)))==before
+    assert record_salary_change(db,worker,**args) is None
+    with pytest.raises(HTTPException):
+        record_salary_change(db,worker,**(args|{"effective_from":date(2025,12,1)}))
+    with pytest.raises(HTTPException):
+        record_salary_change(db,worker,**(args|{"amount":4600000}))
+    payroll=Payroll(company_id=company.id,period="2026-12",status="Cerrada")
+    db.add(payroll)
+    db.flush()
+    db.add(PayrollLine(payroll_id=payroll.id,employee_id=worker.id,
+        base_salary=4500000,gross=4500000,net=4500000))
+    db.commit()
+    with pytest.raises(HTTPException,match="remuneraciones aprobadas"):
+        record_salary_change(db,worker,**(args|{"effective_from":date(2026,12,1),"amount":4600000}))
+    assert settlement.approved_amount==900000
