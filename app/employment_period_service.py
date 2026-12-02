@@ -223,9 +223,9 @@ def validate_professional_period(db: Session, employee: Employee, data):
         effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
         if len(effective) > 1:
             selected = payroll_scope(db, employee, start, end, periods=periods)
-            if selected.admission_date > start or (selected.termination_date and selected.termination_date < end):
-                raise ValueError("El mes de ingreso o egreso requiere conciliación de los días del vínculo.")
-            if period_salary_on(db, selected, start) is None:
+            from .partial_month_salary import verify_partial_salary
+            verify_partial_salary(selected,start,end,data)
+            if period_salary_on(db, selected, max(start,selected.admission_date)) is None:
                 raise ValueError("Falta salario fechado para el vínculo vigente.")
             validate_period_identity(selected, data)
             return selected

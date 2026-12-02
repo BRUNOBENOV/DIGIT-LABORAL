@@ -6117,6 +6117,13 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 if len(effective)>1 and (link is None or str(saved_inputs.get("employment_period_id"))!=str(link.id)
                         or saved_results.get("employment_period_id")!=link.id):
                     raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
+                if len(effective)>1 and saved_inputs.get("kind")=="salary" and link:
+                    from .partial_month_salary import verify_partial_salary
+                    first=date.fromisoformat(saved_inputs["month"]+"-01")
+                    last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
+                    partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
+                    if partial_evidence and saved_results.get("partial_link_provenance")!=partial_evidence:
+                        raise ValueError("El respaldo de días del vínculo parcial no coincide.")
             except (ValueError, TypeError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
