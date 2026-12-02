@@ -25,7 +25,7 @@
       <button class="btn outline" type="submit" onclick="return confirm('¿Cancelar solamente esta propuesta?')">Cancelar propuesta</button>
     </form>
   {% endfor %}
-  <p>Estas propuestas no incorporan al funcionario a la nómina ni generan comunicaciones oficiales.</p>
+  <p>Estas propuestas no incorporan al funcionario a la nómina ni generan comunicaciones oficiales. <a href="/app/employees/{{ employee.id }}/period-review">Revisar requisitos y activar si corresponde</a>.</p>
 </section>
 {% endif %}
 {% if proposal %}
@@ -52,7 +52,7 @@
     <div class="form-actions span-2"><button class="btn primary" type="submit">Guardar propuesta de reingreso</button></div>
   </form>
   {% endif %}
-  <p><b>El alta definitiva aún no está habilitada.</b> Guardar la propuesta exige un egreso formal coherente.</p>
+  <p>Guardar la propuesta exige un egreso formal coherente. La activación se gestiona desde Conciliación de vínculos, cuando se cumplan los requisitos documentales y operativos.</p>
 </section>
 {% endif %}
 {% endblock %}

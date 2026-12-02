@@ -6111,7 +6111,12 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
         worker = db.get(Employee, item.employee_id)
         if worker and worker.company_id == item.company_id:
             try:
-                validate_professional_period(db, worker, saved_inputs)
+                link = validate_professional_period(db, worker, saved_inputs)
+                from .employment_period_service import periods_for_employee
+                effective = [p for p in periods_for_employee(db,worker.id) if p.status in {"Vigente","Cerrado"}]
+                if len(effective)>1 and (link is None or str(saved_inputs.get("employment_period_id"))!=str(link.id)
+                        or saved_results.get("employment_period_id")!=link.id):
+                    raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
             except (ValueError, TypeError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
@@ -9537,7 +9542,7 @@ def create_vacation(
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
-    employee = db.get(Employee, employee_id)
+    employee = db.scalar(select(Employee).where(Employee.id==employee_id).with_for_update())
     if not employee or employee.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
     if not 1990 <= period_year <= current_paraguay_date().year + 2:
@@ -9563,14 +9568,33 @@ def create_vacation(
         raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
     item = Vacation(employee_id=employee_id, period_year=period_year, entitled_days=entitled_days, used_days=used_days, start_date=start_date, end_date=end_date, status=status_value, notes=notes.strip(),
                     paid_amount=int(paid_amount.strip()) if paid_amount.strip() else None, payment_date=paid_on)
+    from .employment_period_service import periods_for_employee
+    from .employment_period_review import vacation_candidates
+    from .models import EmploymentVacationLink
+    from .vacation_control import INACTIVE
+    period_rows = periods_for_employee(db, employee.id)
+    vacation_link_id = None
+    if period_rows and status_value not in INACTIVE:
+        active = [p for p in period_rows if p.status=="Vigente"]
+        if (len(active)!=1 or employee.status!="Activo"
+                or active[0].admission_date!=employee.admission_date
+                or active[0].seniority_from!=active[0].admission_date
+                or vacation_candidates(period_rows,item)!=[active[0].id]):
+            raise HTTPException(409, "El nuevo movimiento requiere un único vínculo vigente y un aniversario inequívoco.")
+        vacation_link_id=active[0].id
     db.add(item)
     db.flush()
+    if vacation_link_id is not None:
+        db.add(EmploymentVacationLink(employment_period_id=vacation_link_id,vacation_id=item.id,
+            reason="Movimiento nuevo registrado en el vínculo vigente con fechas verificadas",
+            created_by=user.email))
     if item.start_date:
         ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Vacaciones",
             event_date=item.start_date, due_date=None,
             payload={"vacation_id": item.id, "period_year": item.period_year, "end_date": item.end_date.isoformat() if item.end_date else "",
-                     "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else ""},
+                     "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else "",
+                     **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
         )
     write_audit(db, user, "crear", "vacaciones", str(item.id), employee.full_name)

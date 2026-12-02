@@ -382,6 +382,39 @@ def employment_period_review(employee_id: int, request: Request, month: str = ""
         review=review, selected_month=selected_month)
 
 
+@router.post("/app/employees/{employee_id}/period-review/payroll/{line_id}/reconcile")
+async def reconcile_period_payroll(employee_id: int, line_id: int, request: Request,
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .payroll_period_reconciliation import confirm_allocation
+    from sqlalchemy.exc import IntegrityError
+    if len(await request.body()) > 32000:
+        raise HTTPException(413, "Formulario demasiado grande.")
+    form = await request.form(max_fields=100, max_files=0)
+    if form.get("acknowledgment") != "confirm":
+        raise HTTPException(422, "Confirmá la distribución documental.")
+    try:
+        ids = form.getlist("period_id")
+        fields = {name: form.getlist(name) for name in ("gross", "ips_employee", "total_discounts", "net")}
+        if not ids or any(len(values) != len(ids) for values in fields.values()):
+            raise ValueError("Distribución incompleta.")
+        rows = [dict(employment_period_id=int(value),
+                     **{name: int(values[i]) for name, values in fields.items()})
+                for i, value in enumerate(ids)]
+        item = confirm_allocation(db, employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db, user),
+            payroll_line_id=line_id, allocations=rows, reason=str(form.get("reason") or ""), actor=user.email)
+        month = json.loads(item.snapshot_json)["month"]
+        core.write_audit(db, user, "conciliar_nomina_vinculos", "funcionario", str(employee_id),
+            f"Conciliación #{item.id}; línea #{line_id}; mes {month}. Sin modificar importes.")
+        db.commit()
+    except (ValueError, IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "La conciliación ya existe o los datos cambiaron.") from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review?month={month}#payroll-reconciliation", status_code=303)
+
+
 @router.post("/app/employees/{employee_id}/period-review/{period_id}/seniority")
 def confirm_period_seniority(employee_id: int, period_id: int,
     seniority_from: date = Form(...), reason: str = Form(...),
@@ -514,6 +547,32 @@ def persist_rehire_proposal(employee_id: int, new_admission: date = Form(...),
     return RedirectResponse(f"/app/employees/{employee_id}/rehire?prepared=1", status_code=303)
 
 
+@router.post("/app/employees/{employee_id}/rehire/{period_id}/activate")
+def activate_rehire_proposal(employee_id: int, period_id: int,
+    expected_admission: date = Form(...), expected_termination: date = Form(...),
+    reason: str = Form(...), acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from sqlalchemy.exc import IntegrityError
+    from .rehire_activation import activate_verified_rehire
+    if acknowledgment != "activate":
+        raise HTTPException(422,"Confirmá el alta del nuevo vínculo y los datos contractuales.")
+    try:
+        result=activate_verified_rehire(db,employee_id=employee_id,
+            allowed_company_ids=core.company_ids_for_user(db,user),period_id=period_id,
+            today=current_paraguay_date(),actor=user.email,
+            expected_admission=expected_admission,expected_termination=expected_termination,reason=reason)
+        core.write_audit(db,user,"activar_reingreso","funcionario",str(employee_id),
+            f"Vínculo #{period_id}; borradores {result['draft_ids']}; fundamento: {reason.strip()}. Sin presentación oficial.")
+        db.commit()
+    except (ValueError,IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else
+            "Los datos cambiaron o el alta ya existe; revisá el expediente.") from exc
+    return RedirectResponse(f"/app/employees/{employee_id}/period-review?activated=1",status_code=303)
+
+
 @router.post("/app/employees/{employee_id}/rehire/{period_id}/cancel")
 def cancel_rehire_proposal(employee_id: int, period_id: int,
     acknowledgment: str = Form(""),
@@ -635,14 +694,35 @@ def final_settlement_detail(
 ):
     settlement, exit_record, employee = _allowed_settlement(db, user, settlement_id)
     calc = db.get(CalculationRecord, settlement.calculation_record_id) if settlement.calculation_record_id else None
+    from .models import EmploymentPeriod
+    from .employment_period_service import period_salary_on, periods_for_employee
+    from .settlement_vacation_balance import proposal as vacation_proposal
+    periods = periods_for_employee(db, employee.id)
+    link = next((p for p in periods if p.employee_exit_id == exit_record.id), None)
+    vacation_review = None
+    review_error = ""
+    if link and link.status == "Cerrado":
+        try:
+            vacation_review = vacation_proposal(db, employee, exit_record.effective_date,
+                exit_record.reason, review_period_id=link.id)
+        except ValueError as exc:
+            review_error = str(exc)
+    docs = list(db.scalars(select(Document).where(
+        Document.employee_id == employee.id, Document.company_id == employee.company_id,
+        Document.category.in_(("Respaldo de egreso", "Comprobante de liquidación final")),
+    ).order_by(Document.created_at.desc())))
+    # For multiple links only show documents with explicit workflow evidence.
+    # Ambiguous legacy documents stay in the general archive.
+    if len(periods) > 1:
+        docs = [doc for doc in docs if doc.id == settlement.receipt_document_id or
+            (doc.category == "Respaldo de egreso" and doc.title.startswith(f"Respaldo de egreso #{exit_record.id} ·"))]
     return core.render(
         request, "final_settlement.html", db, user, settlement=settlement,
+        employment_link=link, link_salary=period_salary_on(db, link, exit_record.effective_date) if link else None,
+        vacation_review=vacation_review, review_error=review_error,
         exit_record=exit_record, employee=employee, calculation=calc,
         reason_label=EXIT_REASONS.get(exit_record.reason, exit_record.reason),
-        documents=list(db.scalars(select(Document).where(
-            Document.employee_id == employee.id,
-            Document.category.in_(("Respaldo de egreso", "Comprobante de liquidación final")),
-        ).order_by(Document.created_at.desc()))),
+        documents=docs,
     )
 
 @router.post("/app/final-settlements/{settlement_id}/review")

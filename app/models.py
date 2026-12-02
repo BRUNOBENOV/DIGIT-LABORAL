@@ -1093,6 +1093,21 @@ class EmploymentPeriod(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
 
 
+class EmploymentPayrollReconciliation(Base):
+    """Immutable documentary allocation of a saved monthly payroll line."""
+
+    __tablename__ = "employment_payroll_reconciliations"
+    __table_args__ = (UniqueConstraint("payroll_line_id", name="uq_employment_payroll_reconciliation"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payroll_line_id: Mapped[int] = mapped_column(ForeignKey("payroll_lines.id"), index=True)
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    allocations_json: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(String(500))
+    created_by: Mapped[str] = mapped_column(String(180))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
 class EmploymentVacationLink(Base):
     """Audited attribution; original vacation data remains unchanged."""
 

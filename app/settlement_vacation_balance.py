@@ -13,10 +13,25 @@ from .vacation_integration import INACTIVE, is_integrated
 from .unified_labor_history import vacation_period_dates
 
 
-def proposal(db, employee, end, reason):
-    from .employment_period_service import require_legacy_period_scope
-    period = require_legacy_period_scope(db, employee, employee.admission_date, end, exact=True)
-    if end < employee.admission_date:
+def proposal(db, employee, end, reason, *, review_period_id=None):
+    from .employment_period_service import require_legacy_period_scope, periods_for_employee
+    # Explicit period selection is used only by the documentary review screen;
+    # the existing approval path retains its compatibility gate.
+    periods = periods_for_employee(db, employee.id) if review_period_id is not None else None
+    if review_period_id is not None:
+        from .models import EmployeeExit
+        period = next((p for p in periods if p.id == review_period_id), None)
+        if period is None or period.status != "Cerrado" or period.termination_date != end:
+            raise ValueError("Seleccioná un vínculo cerrado con fecha de egreso coincidente.")
+        record = db.get(EmployeeExit, period.employee_exit_id)
+        if (not record or record.employee_id != employee.id or record.company_id != employee.company_id
+                or record.status != "Efectivo" or record.effective_date != end or record.reason != reason):
+            raise ValueError("El egreso formal no coincide con el vínculo seleccionado.")
+        admission = period.admission_date
+    else:
+        period = require_legacy_period_scope(db, employee, employee.admission_date, end, exact=True)
+        admission = employee.admission_date
+    if end < admission:
         raise ValueError("Fecha de egreso anterior al ingreso.")
     records=list(db.scalars(select(Vacation).where(Vacation.employee_id==employee.id).order_by(Vacation.id)))
     events=list(db.scalars(select(EmployeeEvent).where(EmployeeEvent.employee_id==employee.id,
@@ -35,16 +50,32 @@ def proposal(db, employee, end, reason):
         period_evidence=[period.id,period.seniority_from,[]]
         if period.seniority_from is None:
             errors.append("La antigüedad del vínculo todavía no fue determinada documentalmente.")
+        selected_records=[]
         for r in records:
             if r.status in INACTIVE:
                 continue
             link=links.get(r.id)
-            if link is None or link.employment_period_id != period.id or vacation_candidates(periods,r)!=[period.id]:
+            candidates=vacation_candidates(periods,r)
+            if review_period_id is not None and link and link.employment_period_id != period.id and candidates==[link.employment_period_id]:
+                continue
+            if link is None or link.employment_period_id != period.id or candidates!=[period.id]:
                 errors.append(f"Vacaciones #{r.id}: atribución al vínculo no confirmada o inconsistente.")
             else:
                 period_evidence[2].append((link.id,link.vacation_id,link.employment_period_id,link.reason))
+                selected_records.append(r)
+        if review_period_id is not None:
+            records=selected_records
+            if period.seniority_from != admission:
+                errors.append("La antigüedad reconocida difiere del ingreso o falta determinarla; revisar el régimen de vacaciones.")
+            # Imported evidence is not yet attributed to links. Never omit
+            # ambiguous antecedents or present them as a verified balance.
+            if events:
+                errors.append("Existen antecedentes DOS sin atribución documental por vínculo.")
+            paid=list(db.scalars(select(FinalSettlement.id).where(
+                FinalSettlement.employee_id==employee.id, FinalSettlement.company_id==employee.company_id,
+                FinalSettlement.employee_exit_id==period.employee_exit_id, FinalSettlement.status=="Pagada")))
     if paid:
-        errors.append("Hay una liquidación final pagada en el legajo; revisar posibles compensaciones anteriores.")
+        errors.append("Hay una liquidación final pagada en el vínculo o legajo; revisar posibles compensaciones anteriores.")
     groups=defaultdict(list)
     active=[r for r in records if r.status not in INACTIVE]
     for r in active:
@@ -66,10 +97,10 @@ def proposal(db, employee, end, reason):
             matched_operational.add(matches[0].id)
     seen=[]
     rows=[]
-    for n in range(1,completed_years(employee.admission_date,end)+1):
-        acquired=anniversary(employee.admission_date,n)
-        deadline=anniversary(employee.admission_date,years=n,months=6)
-        minimum=int(vacation_entitlement_days(employee.admission_date,acquired).value)
+    for n in range(1,completed_years(admission,end)+1):
+        acquired=anniversary(admission,n)
+        deadline=anniversary(admission,years=n,months=6)
+        minimum=int(vacation_entitlement_days(admission,acquired).value)
         group=groups.pop(acquired.year,[])
         grants=[r for r in group if not is_integrated(r)]
         used=0
@@ -112,7 +143,7 @@ def proposal(db, employee, end, reason):
     simple=sum(r["simple"] for r in rows);double=sum(r["double"] for r in rows)
     if max(simple,double)>365:
         errors.append("Saldo superior al límite del formulario; revisar individualmente.")
-    payload=[employee.id,employee.company_id,employee.admission_date.isoformat(),end.isoformat(),reason,
+    payload=[employee.id,employee.company_id,admission.isoformat(),end.isoformat(),reason,
         rows,errors,paid,[(r.id,r.period_year,r.status,r.entitled_days,r.used_days,r.start_date,r.end_date,
         r.paid_amount,r.payment_date,r.notes) for r in records],[(e.id,e.detail) for e in events]]
     if period_evidence is not None:
@@ -130,7 +161,16 @@ def verify_selection(db,employee,data,*,apply=False):
         end=date.fromisoformat(data.get("end_date",""))
         if data.get("start_date")!=employee.admission_date.isoformat():
             raise ValueError("La fecha de ingreso no coincide con el vínculo.")
-        result=proposal(db,employee,end,data.get("reason"))
+        from .employment_period_service import periods_for_employee
+        effective = [p for p in periods_for_employee(db,employee.id) if p.status in {"Cerrado","Vigente"}]
+        selected = None
+        if len(effective) > 1:
+            selected = next((p for p in effective if str(p.id)==str(data.get("employment_period_id"))
+                and p.status=="Cerrado" and str(p.employee_exit_id)==str(data.get("employee_exit_id"))
+                and p.admission_date==employee.admission_date),None)
+            if selected is None:
+                raise ValueError("Falta identificar el vínculo cerrado del saldo vacacional.")
+        result=proposal(db,employee,end,data.get("reason"),review_period_id=selected.id if selected else None)
     except (ValueError,TypeError) as exc:
         raise CalculationError(str(exc),"pending_days") from exc
     if not result["available"] or result["fingerprint"]!=data.get("vacation_balance_fingerprint"):

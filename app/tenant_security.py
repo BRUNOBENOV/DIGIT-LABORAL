@@ -58,6 +58,7 @@ COMPANY_POLICIES = {
 
 EMPLOYEE_POLICIES = {
     "employment_periods": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
+    "employment_payroll_reconciliations": "EXISTS (SELECT 1 FROM payroll_lines l JOIN payrolls n ON n.id=l.payroll_id JOIN employees e ON e.id=l.employee_id JOIN companies c ON c.id=n.company_id WHERE l.id=payroll_line_id AND e.company_id=n.company_id AND c.studio_id=digit_current_studio_id())",
     "employment_vacation_links": "EXISTS (SELECT 1 FROM employment_periods p JOIN vacations v ON v.employee_id=p.employee_id JOIN employees e ON e.id=p.employee_id JOIN companies c ON c.id=e.company_id WHERE p.id=employment_period_id AND v.id=vacation_id AND c.studio_id=digit_current_studio_id())",
     "employment_period_salaries": "employment_period_id IN (SELECT p.id FROM employment_periods p JOIN employees e ON e.id=p.employee_id JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",
     "vacations": "employee_id IN (SELECT e.id FROM employees e JOIN companies c ON c.id=e.company_id WHERE c.studio_id = digit_current_studio_id())",

@@ -22,6 +22,9 @@ from .models import (
     EmploymentPeriod,
     EmploymentPeriodSalary,
     EmploymentVacationLink,
+    EmploymentPayrollReconciliation,
+    PayrollLine,
+    Payroll,
     IntegrationBatch,
     IntegrationBatchItem,
     LaborDeadline,
@@ -126,7 +129,13 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
     vacation_links = list(db.scalars(select(EmploymentVacationLink).where(
         EmploymentVacationLink.employment_period_id.in_(period_ids)
     ).order_by(EmploymentVacationLink.id))) if period_ids else []
+    payroll_reconciliations = list(db.scalars(select(EmploymentPayrollReconciliation)
+        .join(PayrollLine, PayrollLine.id == EmploymentPayrollReconciliation.payroll_line_id)
+        .join(Payroll, Payroll.id == PayrollLine.payroll_id)
+        .where(Payroll.company_id.in_(company_ids))
+        .order_by(EmploymentPayrollReconciliation.id))) if company_ids else []
     counts = {
+        "employment_payroll_reconciliations": len(payroll_reconciliations),
         "employment_vacation_links": len(vacation_links),
         "employment_periods": len(periods),
         "employment_period_salaries": len(period_salaries),
@@ -157,6 +166,9 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
         _write_csv(archive, "datos/periodos_laborales.csv",
             ["id", "funcionario_id", "egreso_id", "ingreso", "egreso", "antiguedad_desde", "estado", "cargo", "origen", "creado_por", "creado"],
             ((x.id, x.employee_id, x.employee_exit_id, x.admission_date, x.termination_date, x.seniority_from, x.status, x.position, x.source, x.created_by, x.created_at) for x in periods))
+        _write_csv(archive, "datos/conciliaciones_nomina_vinculos.csv",
+            ["id", "linea_nomina_id", "original_json", "distribucion_json", "motivo", "creado_por", "creado"],
+            ((x.id, x.payroll_line_id, x.snapshot_json, x.allocations_json, x.reason, x.created_by, x.created_at) for x in payroll_reconciliations))
         _write_csv(archive, "datos/atribuciones_vacaciones.csv",
             ["id", "periodo_id", "vacacion_id", "motivo", "creado_por", "creado"],
             ((x.id, x.employment_period_id, x.vacation_id, x.reason, x.created_by, x.created_at) for x in vacation_links))

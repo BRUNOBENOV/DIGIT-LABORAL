@@ -220,11 +220,42 @@ def validate_professional_period(db: Session, employee: Employee, data):
     if kind == "salary":
         start = date.fromisoformat(str(data.get("month") or "") + "-01")
         end = start.replace(day=monthrange(start.year, start.month)[1])
+        effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
+        if len(effective) > 1:
+            selected = payroll_scope(db, employee, start, end, periods=periods)
+            if selected.admission_date > start or (selected.termination_date and selected.termination_date < end):
+                raise ValueError("El mes de ingreso o egreso requiere conciliación de los días del vínculo.")
+            if period_salary_on(db, selected, start) is None:
+                raise ValueError("Falta salario fechado para el vínculo vigente.")
+            validate_period_identity(selected, data)
+            return selected
         return require_legacy_period_scope(db, employee, start, end, periods=periods)
     if kind == "settlement":
         start = date.fromisoformat(str(data.get("start_date") or ""))
         end = date.fromisoformat(str(data.get("end_date") or ""))
         exit_id = int(data["employee_exit_id"]) if data.get("employee_exit_id") else None
+        effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
+        if len(effective) > 1:
+            selected = next((p for p in effective if p.employee_exit_id == exit_id), None) if exit_id else None
+            if (selected is None or selected.status != "Cerrado" or selected.admission_date != start
+                    or selected.termination_date != end or employee.admission_date != start
+                    or employee.termination_date != end or employee.status != "Desvinculado"):
+                raise ValueError("Seleccioná el egreso formal del último vínculo cerrado; los anteriores conservan sus cálculos.")
+            record = db.get(EmployeeExit, exit_id)
+            if (record is None or record.company_id != employee.company_id or record.employee_id != employee.id
+                    or record.status != "Efectivo" or record.effective_date != end or record.reason != data.get("reason")):
+                raise ValueError("La causal y fecha de egreso no corresponden al vínculo.")
+            if selected.seniority_from != start:
+                raise ValueError("La antigüedad reconocida requiere tratamiento jurídico específico.")
+            if not period_salary_on(db, selected, end):
+                raise ValueError("Falta el salario fechado del vínculo al egreso.")
+            # Existing monthly sources are person-level; require manual review
+            # rather than consuming automatic annual or average evidence from
+            # a previous relationship. Vacation balances use the explicit link.
+            if data.get("average_origin") not in (None, "", "manual") or data.get("annual_origin") not in (None, "", "manual", "auto"):
+                raise ValueError("Revisá manualmente el promedio y las remuneraciones del vínculo; no se importan fuentes de otros períodos.")
+            validate_period_identity(selected, data)
+            return selected
         return require_legacy_period_scope(db, employee, start, end, exact=True, exit_id=exit_id, periods=periods)
     # Vacation/preaviso calculators still require verified period-specific
     # evidence. Do not silently apply their person-level data to a new link.
@@ -284,3 +315,8 @@ def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, pe
     elif employee.termination_date is not None:
         raise ValueError("La ficha contiene un egreso no asociado al vínculo.")
     return selected
+
+
+def validate_period_identity(period, data):
+    if data.get("employment_period_id") not in (None, "", str(period.id), period.id):
+        raise ValueError("El identificador de vínculo no coincide con el cálculo.")

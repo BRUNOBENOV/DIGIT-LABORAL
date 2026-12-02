@@ -5,7 +5,7 @@
 <a class="back-link dark" href="/app/employees/{{ review.employee.id }}#employment-periods">← Volver al expediente</a>
 <section class="panel">
   <div class="panel-head"><div><span>CONTROL POR VÍNCULO · CONCILIACIÓN</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
-  <p class="alert">Esta conciliación no activa reingresos, no liquida importes ni comunica altas a organismos externos. La antigüedad requiere reconocimiento explícito.</p>
+  <p class="alert">Consultar la conciliación no cambia los datos. El alta interna requiere confirmación expresa y controles operativos; no presenta comunicaciones ante organismos externos.</p>
   {% for p in review.periods %}
   <article class="panel">
     <h3>Vínculo #{{ p.id }} · {{ p.status }}</h3>
@@ -31,14 +31,34 @@
     {% if p.readiness %}
     <section class="panel">
       <h4>Control previo al reingreso</h4>
-      {% if p.readiness.documentary_ready %}<p>Controles documentales de esta etapa superados. El alta definitiva sigue deshabilitada.</p>
+      {% if p.readiness.documentary_ready %}<p>Controles documentales superados. Verificá además los requisitos operativos.</p>
       {% else %}<p>Hay incidencias que requieren conciliación.</p>{% endif %}
       {% for message in p.readiness.blockers %}<p class="alert" role="note">{{ message }}</p>{% endfor %}
       {% for message in p.readiness.warnings %}<p>{{ message }}</p>{% endfor %}
       <h4>Comunicaciones de alta previstas (simulación)</h4>
       {% for draft in p.readiness.drafts %}<p>{{ draft.authority }} · Entrada {{ draft.date|fecha }} · {{ draft.existing_status or 'Sin comunicación generada' }}</p>{% endfor %}
       <small>No se han generado, aprobado ni enviado altas a los organismos.</small>
+      {% for issue in p.readiness.operational_issues %}<p class="alert" role="note">{{ issue }}</p>{% endfor %}
+      {% if p.readiness.activation_enabled and user.role in ['administrador','contador'] %}
+        <form method="post" class="form-grid" action="/app/employees/{{ review.employee.id }}/rehire/{{ p.id }}/activate">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_admission" value="{{ review.employee.admission_date.isoformat() }}">
+          <input type="hidden" name="expected_termination" value="{{ review.employee.termination_date.isoformat() }}">
+          <label>Fundamento del alta<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
+          <button class="btn primary" type="submit">Activar nuevo vínculo</button>
+        </form>
+      {% endif %}
     </section>
+    {% endif %}
+    {% if p.entry_review %}
+      <details><summary>Datos patronales y contractuales de entrada</summary>
+      <p>Datos actuales de la ficha y del vínculo; revisar antes de comunicar. Esta vista no genera altas oficiales.</p>
+      {% for issue in p.entry_review.issues %}<p class="alert">{{ issue }}</p>{% endfor %}
+      {% for item in p.entry_review['items'] %}
+        <p>{{ item.authority }} · Patronal: {{ item.payload.patronal or 'Pendiente' }} · Fecha: {{ item.payload.admission_date }} · Salario inicial: {{ ('Gs. ' ~ (item.payload.initial_salary|gs)) if item.payload.initial_salary is not none else 'Pendiente' }} · {{ item.payload.contract_type }} · {{ item.payload.payment_frequency }}</p>
+      {% endfor %}
+      </details>
     {% endif %}
     {% for notice in p.notices %}<p>{{ notice.authority }} · Alta: {{ notice.entry_status or 'Sin comunicación específica del vínculo' }} · Salida: {{ notice.exit_status or 'Sin comunicación específica del egreso' }}</p>{% endfor %}
   </article>
@@ -48,6 +68,32 @@
   <div class="panel-head"><div><span>NÓMINA · TRAMOS DE VIGENCIA</span><h2>Conciliación mensual</h2></div></div>
   <form method="get" class="form-grid"><label>Mes<input name="month" type="month" value="{{ selected_month }}" required></label><button class="btn primary" type="submit">Consultar</button></form>
   {% if review.payroll_id %}<p>Nómina registrada: <a href="/app/payrolls/{{ review.payroll_id }}">#{{ review.payroll_id }}</a> · {{ review.payroll_status }} · Bruto guardado Gs. {{ review.payroll_gross|gs }} (sin recalcular).</p>{% endif %}
+  {% if review.allocation and review.allocation.intervals|length > 1 %}
+  <section id="payroll-reconciliation" class="panel">
+    <h3>Distribución de nómina entre vínculos</h3>
+    <p>Bruto: Gs. {{ review.allocation.snapshot.gross|gs }} · IPS obrero: Gs. {{ review.allocation.snapshot.ips_employee|gs }} · Descuentos: Gs. {{ review.allocation.snapshot.total_discounts|gs }} · Neto: Gs. {{ review.allocation.snapshot.net|gs }}</p>
+    {% if review.allocation.confirmed %}
+      <p>{{ 'Distribución documentada' if review.allocation.valid else 'Distribución requiere revisión: cambió la evidencia' }} · {{ review.allocation.reason }}</p>
+      {% for a in review.allocation.allocations %}<p>Vínculo #{{ a.employment_period_id }} · {{ a.start }} a {{ a.end }} · Bruto {{ a.gross|gs }} · IPS {{ a.ips_employee|gs }} · Descuentos {{ a.total_discounts|gs }} · Neto {{ a.net|gs }}</p>{% endfor %}
+    {% elif review.allocation.can_confirm and user.role in ['administrador','contador'] %}
+      <form method="post" action="/app/employees/{{ review.employee.id }}/period-review/payroll/{{ review.allocation.line_id }}/reconcile" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% for a in review.allocation.intervals %}
+          <fieldset><legend>Vínculo #{{ a.employment_period_id }} · {{ a.start|fecha }} a {{ a.end|fecha }}</legend>
+          <input type="hidden" name="period_id" value="{{ a.employment_period_id }}">
+          <label>Bruto<input name="gross" type="number" min="0" max="2147483647" step="1" required></label>
+          <label>IPS obrero<input name="ips_employee" type="number" min="0" max="2147483647" step="1" required></label>
+          <label>Descuentos totales (incluye IPS)<input name="total_discounts" type="number" min="0" max="2147483647" step="1" required></label>
+          <label>Neto<input name="net" type="number" min="0" max="2147483647" step="1" required></label>
+          </fieldset>
+        {% endfor %}
+        <label>Respaldo de la distribución<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+        <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo los importes según el respaldo. No implica nuevo pago ni rectificación oficial.</label>
+        <button class="btn outline" type="submit">Guardar conciliación</button>
+      </form>
+    {% else %}<p>La distribución exige una nómina cerrada y respaldo documental.</p>{% endif %}
+  </section>
+  {% endif %}
   <h3>Tramos efectivos</h3>
   <div class="compact-list">{% for s in review.actual %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.start|fecha }} a {{ s.end|fecha }}</b><small>{{ s.days }} días calendario · Salario de referencia: {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Sin evidencia fechada' }}</small></div></div>{% else %}<p>Sin tramos efectivos registrados.</p>{% endfor %}</div>
   <h3>Simulación incluyendo propuestas</h3>

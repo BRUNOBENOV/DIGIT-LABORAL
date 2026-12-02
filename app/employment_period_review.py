@@ -122,14 +122,24 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         if p.status == "Preparado":
             readiness = rehire_readiness(db, employee=employee, periods=periods,
                 proposed=p, salaries=salaries, vacations=vacations, today=today)
+            from .rehire_activation import operational_issues
+            readiness["operational_issues"] = operational_issues(db,employee,periods,p,today)
+            readiness["activation_enabled"] = readiness["documentary_ready"] and not readiness["operational_issues"]
+        entry_review = None
+        if p.status in {"Preparado", "Vigente"}:
+            from .rehire_communications import entry_preview
+            entry_review = entry_preview(db, employee, p)
         summaries.append(dict(id=p.id, status=p.status, admission=p.admission_date, termination=p.termination_date,
-            seniority_from=p.seniority_from, readiness=readiness,
+            seniority_from=p.seniority_from, readiness=readiness, entry_review=entry_review,
             service_years=service_years, tenure=tenure, vacation_reference=vacation_reference,
             settlement_id=settlement.id if settlement else None,
             settlement_status=settlement.status if settlement else None,
             settlement_amount=settlement.approved_amount if settlement else None,
             notices=notices))
+    from .payroll_period_reconciliation import reconciliation_state
+    allocation = reconciliation_state(db, employee, payroll[0], payroll[1]) if payroll else None
     return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
+                allocation=allocation,
                 payroll_id=payroll[1].id if payroll else None,
                 payroll_gross=payroll[0].gross if payroll else None,
                 payroll_status=payroll[1].status if payroll else None)
