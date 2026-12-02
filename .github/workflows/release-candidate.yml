@@ -1,0 +1,91 @@
+name: Release candidate validation
+on:
+  push:
+    branches: ["main"]
+    paths: [".github/workflows/release-candidate.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      notice-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: notice_test
+          POSTGRES_PASSWORD: synthetic-test-only
+          POSTGRES_DB: notice_migrations
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U notice_test -d notice_migrations"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: sqlite:////tmp/digit-ci-unused.db
+      MIGRATION_DATABASE_URL: sqlite:////tmp/digit-ci-unused.db
+      ENVIRONMENT: development
+      CSRF_ENABLED: "true"
+      DEMO_ADMIN_PASSWORD: synthetic-test-only
+      DEMO_SUPERADMIN_PASSWORD: synthetic-test-only
+      NOTICE_RULES_TEST_DATABASE_URL: postgresql+psycopg://notice_test:synthetic-test-only@127.0.0.1:5432/notice_migrations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '181e7661ba6844f68d4346d71aeb42811fc99e3a'
+          persist-credentials: false
+      - name: Confirm exact candidate revision
+        run: test "$(git rev-parse HEAD)" = "181e7661ba6844f68d4346d71aeb42811fc99e3a"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt "pypdf>=5,<7"
+      - name: Compile application and templates
+        run: |
+          python -m compileall -q app alembic tests/test_labor_suite.py
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader("app/templates"))
+          for name in env.list_templates():
+              try:
+                  env.parse(env.loader.get_source(env, name)[0])
+              except Exception as exc:
+                  print(f"Fallo de sintaxis en plantilla {name}: {exc}", flush=True)
+                  raise
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate syntax of all frontend JavaScript files
+        run: find app/static app/reop_browser_extension -maxdepth 1 -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Test frontend interactions with simulated data
+        run: node --test tests/frontend/*.test.cjs
+      - name: Run complete automated test suite
+        run: python -m pytest -q --junitxml=/tmp/labor-tests.xml -o faulthandler_timeout=90
+      - name: Full startup and deployment smoke gates
+        env:
+          ALLOWED_HOSTS: digit-laboral-app.onrender.com
+        run: |
+          timeout 180 python -m app.persona_qa
+          timeout 30 python -m app.dashboard_smoke
+      - name: Test report
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+          p=Path('/tmp/labor-tests.xml')
+          if p.exists():
+              root=ElementTree.parse(p).getroot()
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as output:
+                  for suite in root.iter('testsuite'):
+                      output.write(f"Tests: {suite.get('tests')} | Failures: {suite.get('failures')} | Errors: {suite.get('errors')}\n")
+              for test in root.iter('testcase'):
+                  for tag in ('failure','error'):
+                      for problem in test.findall(tag):
+                          message=(problem.text or problem.get('message','')).replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+                          print(f"::error title={test.get('name')}::{message}")
+          PY
