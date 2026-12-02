@@ -84,15 +84,52 @@ def confirm_allocation(db, *, employee_id, allowed_company_ids, payroll_line_id,
     return item
 
 
+def validate_saved_allocation(snapshot, allocations, intervals):
+    """Check the entire stored distribution, not only its period identifiers."""
+    if not isinstance(snapshot, dict) or not isinstance(allocations, list):
+        raise ValueError("El respaldo de la conciliación no tiene formato válido.")
+    if len(intervals) < 2 or len(allocations) != len(intervals):
+        raise ValueError("La cantidad de tramos guardados no coincide con los vínculos efectivos.")
+    expected = {r["employment_period_id"]: (r["start"].isoformat(), r["end"].isoformat())
+                for r in intervals}
+    seen = set()
+    for row in allocations:
+        if not isinstance(row, dict):
+            raise ValueError("Existe un tramo guardado inválido.")
+        key = row.get("employment_period_id")
+        if type(key) is not int or key not in expected or key in seen:
+            raise ValueError("Existe un vínculo ajeno o repetido en el respaldo.")
+        seen.add(key)
+        if (row.get("start"), row.get("end")) != expected[key]:
+            raise ValueError("Las fechas guardadas difieren del vínculo efectivo.")
+        if any(type(row.get(f)) is not int or not 0 <= row[f] <= MAX_AMOUNT for f in FIELDS):
+            raise ValueError("El respaldo contiene importes inválidos.")
+        if row["ips_employee"] > row["total_discounts"] or row["gross"] - row["total_discounts"] != row["net"]:
+            raise ValueError("Los importes de un tramo no concilian entre sí.")
+    if any(type(snapshot.get(f)) is not int or sum(row[f] for row in allocations) != snapshot[f] for f in FIELDS):
+        raise ValueError("Los tramos no suman los importes originales.")
+
+
 def reconciliation_state(db, employee, line, payroll):
-    intervals = eligible_intervals(db, employee, payroll.period)
     item = db.scalar(select(EmploymentPayrollReconciliation).where(
         EmploymentPayrollReconciliation.payroll_line_id == line.id))
-    allocations = json.loads(item.allocations_json) if item else []
-    valid = bool(item and json.loads(item.snapshot_json) == payroll_snapshot(line, payroll)
-        and {(r["employment_period_id"], r["start"], r["end"]) for r in allocations} ==
-        {(r["employment_period_id"], r["start"].isoformat(), r["end"].isoformat()) for r in intervals})
+    snapshot = payroll_snapshot(line, payroll)
+    intervals, allocations, errors = [], [], []
+    try:
+        if line.employee_id != employee.id or payroll.company_id != employee.company_id or line.payroll_id != payroll.id:
+            raise ValueError("La línea no corresponde al funcionario y a la nómina seleccionados.")
+        intervals = eligible_intervals(db, employee, payroll.period)
+        if item:
+            stored = json.loads(item.snapshot_json)
+            candidate = json.loads(item.allocations_json)
+            if stored != snapshot or payroll.status != "Cerrada":
+                raise ValueError("La nómina original cambió o dejó de estar cerrada.")
+            validate_saved_allocation(snapshot, candidate, intervals)
+            allocations = candidate
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        errors.append(str(exc) or "No se pudo verificar la conciliación guardada.")
     return dict(line_id=line.id, intervals=intervals, allocations=allocations,
-                confirmed=bool(item), valid=valid, reason=item.reason if item else "",
-                can_confirm=payroll.status == "Cerrada" and len(intervals) >= 2 and not item,
-                snapshot=payroll_snapshot(line, payroll))
+                confirmed=bool(item), valid=bool(item and not errors),
+                reason=item.reason if item else "", errors=errors,
+                can_confirm=payroll.status == "Cerrada" and len(intervals) >= 2 and not item and not errors,
+                snapshot=snapshot)
