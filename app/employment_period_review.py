@@ -138,7 +138,10 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
             notices=notices))
     from .payroll_period_reconciliation import reconciliation_state
     allocation = reconciliation_state(db, employee, payroll[0], payroll[1]) if payroll else None
+    from .mixed_payroll_sources import employee_mixed_receipt_inventory
+    mixed_receipts = employee_mixed_receipt_inventory(db, employee, periods, year, month)
     return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
+                mixed_receipts=mixed_receipts,
                 allocation=allocation,
                 payroll_id=payroll[1].id if payroll else None,
                 payroll_gross=payroll[0].gross if payroll else None,
