@@ -1,8 +1,10 @@
 name: Labor suite validation
 on:
+  workflow_dispatch:
   push:
-    branches: ["main", "codex/centro-laboral-liquidaciones", "codex/rehire-finalization"]
+    branches: ["main", "codex/centro-laboral-liquidaciones", "codex/rehire-finalization", "codex/rehire-partial-month"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: ["main"]
 permissions:
   contents: read
