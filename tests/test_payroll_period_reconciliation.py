@@ -47,6 +47,11 @@ def test_closed_payroll_reconciliation_exact_sum_and_immutable_history(web_case)
         confirm_allocation(db, **(args | {"employee_id":other.id}))
     path = f"/app/employees/{worker.id}/period-review?month=2026-01"
     assert "Distribución de nómina entre vínculos" in client.get(path).text
+    payroll_page=f"/app/payrolls/{payroll.id}"
+    pending_page=client.get(payroll_page)
+    assert pending_page.status_code==200,pending_page.text
+    assert "Vínculos · Pendiente" in pending_page.text
+    assert "Consultar distribución por vínculo" in pending_page.text
     from urllib.parse import urlencode
     pairs = [("csrf_token",token(client,path)),("reason",args["reason"]),("acknowledgment","confirm")]
     for row in rows:
@@ -59,6 +64,9 @@ def test_closed_payroll_reconciliation_exact_sum_and_immutable_history(web_case)
     record = db.scalar(select(EmploymentPayrollReconciliation))
     assert record and len(json.loads(record.allocations_json)) == 2
     assert reconciliation_state(db,worker,line,payroll)["valid"]
+    confirmed_page=client.get(payroll_page)
+    assert confirmed_page.status_code==200,confirmed_page.text
+    assert "Vínculos · Conciliada" in confirmed_page.text
     assert line.gross == 2000000 and line.net == 1820000
     assert settlement.approved_amount == 900000
     assert payroll.status == "Cerrada"
