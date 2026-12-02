@@ -183,13 +183,16 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
             from .partial_month_salary import partial_interval
             links=periods_for_employee(db,employee.id)
             if sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
-                intersections=payroll_period_intersections(links,start,end)
-                if len(intersections)!=1:
-                    err.append("nómina con múltiples vínculos; requiere conciliación específica")
-                else:
-                    link=next(p for p in links if p.id==intersections[0]["employment_period_id"])
-                    if partial_interval(link,start,end):
-                        err.append("mes parcial de reingreso: seleccioná la fuente de liquidaciones individuales aprobadas para conservar días remunerados y conceptos")
+                try:
+                    intersections=payroll_period_intersections(links,start,end)
+                    if len(intersections)!=1:
+                        err.append("nómina sin vínculo único efectivo; requiere conciliación específica")
+                    else:
+                        link=next(p for p in links if p.id==intersections[0]["employment_period_id"])
+                        if partial_interval(link,start,end):
+                            err.append("mes parcial de reingreso: seleccioná la fuente de liquidaciones individuales aprobadas para conservar días remunerados y conceptos")
+                except ValueError as exc:
+                    err.append(str(exc))
         row_payment = payment_code
         if authority == "REOP" and (payment_code == "auto" or payment_overrides is not None):
             saved_method = detail.payment_method if detail else ""
