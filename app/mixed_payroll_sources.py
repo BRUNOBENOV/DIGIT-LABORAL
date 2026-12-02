@@ -8,7 +8,7 @@ from datetime import date
 from calendar import monthrange
 
 from .employment_period_service import payroll_period_intersections
-from .salary_data import salary_query, object_json, PENDING, APPROVED
+from .salary_data import salary_query, object_json, PENDING, APPROVED, calculation_fingerprint
 from .partial_month_salary import approved_partial_payroll_values
 from .approved_salary_import import _saved_no_ips
 
@@ -67,7 +67,9 @@ def mixed_receipt_inventory(employee, periods, year, month, records):
                     identity=SimpleNamespace(id=employee.id,company_id=employee.company_id,
                         ips_contributor=not _saved_no_ips(inputs))
                     values,detail=approved_partial_payroll_values(links[pid],identity,first,last,item)
-                    row.update(status="Verificado",amounts={f:values[f] for f in MONEY})
+                    row.update(status="Verificado",amounts={f:values[f] for f in MONEY},
+                               concepts=values, attendance=detail, ips_contributor=identity.ips_contributor,
+                               source_fingerprint=calculation_fingerprint(item))
                 except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
                     row.update(status="Revisión necesaria",issue=str(exc))
         else:
