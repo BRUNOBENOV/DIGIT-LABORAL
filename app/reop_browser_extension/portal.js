@@ -12,10 +12,19 @@
     <style>
       :host { all: initial; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; }
       :host([hidden]) { display: none !important; }
-      section { box-sizing: border-box; width: min(360px, calc(100vw - 32px)); padding: 16px; border: 1px solid #9badc6; border-radius: 12px; background: #fff; color: #16243b; box-shadow: 0 10px 32px #15263b40; font: 14px/1.45 system-ui, sans-serif; }
+      section { box-sizing: border-box; width: min(370px, calc(100vw - 32px)); padding: 16px; border: 1px solid #b7c7dd; border-top: 3px solid #24579d; border-radius: 12px; background: #fff; color: #16243b; box-shadow: 0 8px 28px #15263b32; font: 14px/1.45 system-ui, sans-serif; }
       header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
       h2 { margin: 0; font: 700 17px/1.35 system-ui, sans-serif; }
       p { margin: 8px 0; }
+      #summary { font-variant-numeric:tabular-nums; color:#415570; font-size:13px; }
+      #status { background:#eef4fc; border-radius:7px; padding:9px 11px; margin-bottom:0; }
+      #status[data-tone="success"] { color:#16583f; background:#eaf6ef; }
+      #status[data-tone="warning"] { color:#70440a; background:#fff3da; }
+      .actions:not([hidden]), #salary:not([hidden]) { margin-top:10px; }
+      @media (prefers-reduced-motion:no-preference) {
+        section { animation:arrive .16s ease-out; }
+        @keyframes arrive { from { opacity:0; transform:translateY(5px); } }
+      }
       button, a { box-sizing: border-box; border: 1px solid #a6b7cb; border-radius: 7px; padding: 8px 10px; font: inherit; color: #172945; background: #f3f7fc; cursor: pointer; }
       a { display: inline-block; text-decoration: none; }
       #attach { color: #fff; background: #123e80; border-color: #123e80; font-weight: 700; }
@@ -50,7 +59,8 @@
   let busy = false;
   let tracking;
   let lastProgress = "";
-  let progressInFlight = "";
+  let sendingProgress = false;
+  let nextProgress;
   let retryTimer;
   let observer;
   let scanTimer;
@@ -89,7 +99,7 @@
     const panels = new Set();
     const titles = doc.body.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],div,p,span,strong');
     for (const title of titles) {
-      if (normalized(title.textContent) !== "revisa tu planilla antes de importar" || !visible(title)) continue;
+      if (!/^revis[ae] (?:tu|la) planilla antes de importar$/.test(normalized(title.textContent)) || !visible(title)) continue;
       // Use the closest panel containing the title and the importer steps, even without a dialog role.
       for (let panel = title.parentElement; panel && panel !== doc.body; panel = panel.parentElement) {
         const text = normalized(panel.innerText);
@@ -101,19 +111,22 @@
     return [...panels];
   }
 
+  function fileControlVisible(input, panel) {
+    return visible(input) || [...(input.labels || [])].some(label => panel.contains(label) && visible(label) &&
+      /\b(seleccionar|elegir|examinar)\b/.test(normalized(label.innerText)));
+  }
+
   function importerFiles(panel) {
-    return [...panel.querySelectorAll('input[type="file"]')].filter(input => visible(input) && eligible(input));
+    return [...panel.querySelectorAll('input[type="file"]')].filter(input => fileControlVisible(input, panel) && eligible(input));
   }
 
   function portalPatronales(panels) {
     const values = new Set();
     if (!officialDocument(document)) return values;
     // Read the account control, never a patronal number in the salary list.
-    const account = /^usuario\b.*\bcon (?:n(?:ro|umero)\.?|n\.?[°º])\s+patronal\s*:?\s*(\d{1,20})\s*[▾▼⌄▿]?$/;
     for (const control of document.querySelectorAll(controls + ', [data-toggle="dropdown"], [data-bs-toggle="dropdown"]')) {
-      if (!account.test(normalized(control.textContent || control.getAttribute("aria-label"))) || !visible(control)) continue;
-      const match = controlName(control).match(account);
-      if (match) values.add(match[1]);
+      if (!/^usuario\b/.test(normalized(control.textContent || control.getAttribute("aria-label"))) || !visible(control)) continue;
+      for (const number of DigitSalaryList.accountNumbers(controlName(control))) values.add(number);
     }
     for (const panel of panels) {
       for (const match of normalized(panel.innerText).matchAll(/\bpatronal\s*:?\s+(\d{1,20})\s*[·•|–—-]\s*prevalidacion\b/g)) {
@@ -259,25 +272,38 @@
       prevalidated: "Prevalidación completa. Revisá las filas y decidí si las importás en REOP.",
       imported: `REOP importó ${progress.imported} fila(s). Revisá y confirmá las comunicaciones en el portal.`,
     };
+    status.dataset.tone = progress.phase === "corrections" ? "warning"
+      : ["prevalidated", "imported"].includes(progress.phase) ? "success" : "";
     status.textContent = labels[progress.phase];
   }
 
   function reportProgress(progress) {
     const fingerprint = JSON.stringify(progress);
-    if (fingerprint === lastProgress || progressInFlight) return;
-    progressInFlight = fingerprint;
+    if (fingerprint === lastProgress && !sendingProgress) return;
+    nextProgress = progress;
     showProgress(progress);
-    void message("progress", {batchId: pending.batchId, ...progress}).then(() => {
-      lastProgress = fingerprint;
-      progressInFlight = "";
-      if (progress.phase === "imported") stopObservation();
-      else if (tracking) updateView();
-    }).catch(() => {
-      progressInFlight = "";
-      // Do not lose a terminal observation because a message failed once.
-      clearTimeout(retryTimer);
-      retryTimer = setTimeout(() => { if (tracking) updateView(); }, 1500);
-    });
+    if (!sendingProgress) void flushProgress();
+  }
+
+  async function flushProgress() {
+    sendingProgress = true;
+    clearTimeout(retryTimer);
+    while (nextProgress && host.isConnected) {
+      const progress = nextProgress;
+      nextProgress = undefined;
+      const fingerprint = JSON.stringify(progress);
+      if (lastProgress === fingerprint) continue;
+      try {
+        await message("progress", {batchId:pending.batchId, ...progress});
+        lastProgress = fingerprint;
+        if (progress.phase === "imported") stopObservation();
+      } catch (_) {
+        nextProgress ??= progress;
+        if (host.isConnected && Date.now() < pending.expiresAt) retryTimer = setTimeout(flushProgress, 1500);
+        break;
+      }
+    }
+    sendingProgress = false;
   }
 
   function updateView() {
@@ -353,7 +379,7 @@
       const sameFile = input.files?.length === 1 && selected.name === file.name &&
         selected.size === file.size && selected.lastModified === file.lastModified;
       const state = portalState();
-      if (!host.isConnected || host.hidden || state.panel !== panel || !panel.contains(input) || !visible(input) ||
+      if (!host.isConnected || host.hidden || state.panel !== panel || !panel.contains(input) || !fileControlVisible(input, panel) ||
           state.ambiguous || state.patronal !== pending.patronal || !sameFile) return false;
       const result = importerResult(panel, tracking);
       if (result) {
@@ -363,7 +389,7 @@
       if (hasActiveJob(panel)) return false;
       const buttons = [...panel.querySelectorAll('button,input[type="button"],input[type="submit"]')].filter(control =>
         visible(control) && !control.matches(':disabled,[aria-disabled="true"]') &&
-        controlName(control) === "cargar y prevalidar" && samePortalAction(control));
+        /^(?:cargar y prevalidar|prevalidar(?: planilla)?)$/.test(controlName(control)) && samePortalAction(control));
       if (buttons.length === 1) {
         const control = buttons[0];
         control.click();
@@ -426,6 +452,7 @@
       input.dispatchEvent(new Event("change", {bubbles: true}));
       actions.hidden = true;
       tracking = {filename: workbook.filename, rows: pending.rows};
+      pending.expiresAt = workbook.expiresAt;
       reportProgress({phase: "attached"});
       watchPage(workbook.expiresAt);
       if (runPrevalidation && !(await requestPrevalidation(panel, input, file))) {
@@ -553,7 +580,11 @@
       return;
     }
     if (result.ready) {
-      status.textContent = "Pestaña habilitada. Prepará y prevalidá la planilla desde Digit Laboral.";
+      const account = DigitSalaryList.currentAccount();
+      status.dataset.tone = account.state === "ready" ? "success" : "warning";
+      status.textContent = account.state === "ready"
+        ? `Patronal ${account.patronal} habilitada. Podés preparar y prevalidar su planilla desde Digit.`
+        : "Revisá que el número de la patronal se vea en la cuenta de REOP y volvé a pulsar el asistente.";
       return;
     }
     pending = result;

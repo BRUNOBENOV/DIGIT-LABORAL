@@ -4,8 +4,11 @@
   if (!panel) return;
   const status = panel.querySelector('[data-ledger-status]');
   const buttons = [...panel.querySelectorAll('[data-read-ledger]')];
-  const install = 'Actualizá el asistente de Chrome a la versión 1.7.0 desde esta pantalla y habilitá la pestaña Liquidación Salario.';
+  const install = 'Para conectar REOP, instalá o actualizá el asistente de Chrome desde esta pantalla.';
+  const connection = panel.querySelector('[data-reop-connection]');
+  const setupLink = panel.querySelector('[data-reop-setup]');
   let reading = false;
+  let contextRequest = 0;
 
   function askExtension(message, timeout) {
     return new Promise((resolve, reject) => {
@@ -30,15 +33,57 @@
     window.location.reload();
   }
 
-  async function refresh(patronal) {
+  function showContext(context) {
+    if (!connection) return;
+    const actual = context?.state === 'ready' && /^\d{1,20}$/.test(context.patronal) ? context.patronal : '';
+    const matches = actual && buttons.some(button => button.dataset.patronal === actual);
+    const messages = {
+      tab:'En REOP, abrí Liquidación Salario y pulsá el ícono del asistente.',
+      login:'Ingresá a REOP y habilitá la pestaña de Liquidación Salario.',
+      unknown:'Revisá que el número patronal esté visible en tu cuenta de REOP.',
+      ambiguous:'Hay varias patronales visibles en REOP. Verificá qué cuenta está abierta.',
+      extension:'Instalá o actualizá el asistente para ver aquí la patronal abierta.',
+    };
+    const message = actual ? (matches ? 'La patronal de REOP coincide con la planilla.'
+      : 'Las patronales difieren. Revisá el N.º patronal de MTESS en la ficha de la empresa o cambiá de cuenta en REOP.')
+      : messages[context?.state] || messages.unknown;
+    connection.dataset.state = matches ? 'ready' : actual || context?.state === 'ambiguous' ? 'warning' : 'idle';
+    const number = connection.querySelector('[data-reop-account]');
+    number.textContent = actual || 'Por verificar';
+    const notice = connection.querySelector('[data-reop-context]');
+    if (notice.textContent !== message) notice.textContent = message;
+    setupLink.hidden = context?.state !== 'extension';
+  }
+
+  async function refreshContext() {
+    if (!connection) return;
+    const request = ++contextRequest;
+    try {
+      const reply = await askExtension({type:'salary-context', protocol:1}, 7000);
+      if (request === contextRequest) showContext(reply.context);
+    } catch (_) {
+      if (request === contextRequest) showContext({state:'extension'});
+    }
+  }
+
+  setupLink?.addEventListener('click', () => { document.getElementById('asistente-reop').open = true; });
+  if (connection) {
+    void refreshContext();
+    window.addEventListener('focus', refreshContext);
+  }
+
+  async function refresh(patronal, {capabilities, quiet = false} = {}) {
     const button = buttons.find(item => item.dataset.patronal === patronal);
     if (!button) throw new Error('Revisá la patronal y volvé a verificar la planilla.');
     if (reading) throw new Error('Ya hay una consulta del listado en curso.');
     reading = true;
     buttons.forEach(item => { item.disabled = true; });
-    status.textContent = 'Leyendo el listado completo de Liquidación Salario en REOP…';
+    if (!quiet) {
+      status.dataset.state = 'loading';
+      status.textContent = 'Consultando Liquidación Salario en REOP…';
+    }
     try {
-      const capabilities = await askExtension({type:'ping'}, 7000);
+      capabilities ??= await askExtension({type:'ping'}, 7000);
       if (!capabilities.salaryList) throw new Error(install);
       const {period, company, worker, source, category, csrf} = panel.dataset;
       const {snapshot} = await askExtension({type:'read-salary-list', protocol:1, period, patronal}, 120000);
@@ -50,10 +95,19 @@
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.digest) throw new Error(result.detail || 'No se pudo guardar la lectura del listado en Digit Laboral.');
       button.dataset.digest = result.digest;
-      status.textContent = 'Consulta guardada. Faltan ' + result.missing + ' de ' + result.checked_rows + ' trabajadores.';
+      ++contextRequest;
+      showContext({state:'ready', patronal});
+      if (!quiet) {
+        status.dataset.state = 'success';
+        status.textContent = 'Consulta guardada. Filas pendientes de carga: ' + result.missing + ' de ' + result.checked_rows + '.';
+      }
       return result;
     } catch (error) {
-      status.textContent = error.message;
+      void refreshContext();
+      if (!quiet) {
+        status.dataset.state = 'error';
+        status.textContent = error.message;
+      }
       throw error;
     } finally {
       reading = false;

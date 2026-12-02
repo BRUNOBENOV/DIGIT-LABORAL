@@ -32,6 +32,14 @@
   data-company="{{ selected_company.id }}" data-period="{{ period }}" data-source="{{ source_type }}"
   data-worker="{{ employee_id or '' }}" data-category="{{ other_category }}" data-extension="{{ reop_assistant_id }}" data-csrf="{{ csrf_token }}">
   <h2 id="titulo-control-reop">Control de duplicados y conciliación REOP</h2>
+  {% if ledger_patronales %}
+  <div class="reop-connection" data-reop-connection>
+    <dl><div><dt>{{ 'Patronal en Digit' if ledger_patronales|length == 1 else 'Patronales en Digit' }}</dt><dd>{{ ledger_patronales|join(' · ') }}</dd></div>
+      <div><dt>Patronal abierta en REOP</dt><dd data-reop-account>Por verificar</dd></div></dl>
+    <p data-reop-context role="status" aria-live="polite">Habilitá Liquidación Salario con el ícono de la extensión.</p>
+    <a href="#asistente-reop" data-reop-setup hidden>Instalar o actualizar el asistente</a>
+  </div>
+  {% endif %}
   {% for patronal in ledger_patronales %}
   {% set snapshot = ledger_snapshots.get(patronal) %}
   <div class="import-salary-actions">
@@ -43,7 +51,8 @@
   {% if ledger and ledger.rows %}
   {% set counts = ledger.counts %}
   {% if ledger_patronales|select('in', ledger_snapshots)|list %}
-  <p class="import-salary-info"><strong>{{ counts['same'] }} coinciden · {{ counts['missing'] }} faltan · {{ counts['confirmed'] }} confirmadas en REOP</strong></p>
+  <p class="import-salary-info"><strong>Coinciden {{ counts['same'] }} · Faltan {{ counts['missing'] }} · Confirmadas en REOP {{ counts['confirmed'] }}</strong></p>
+  {% if counts['different'] or counts['multiple'] %}<p class="import-salary-errors">Revisá las filas señaladas. Importes distintos ({{ counts['different'] }}) · Posibles duplicados ({{ counts['multiple'] }}).</p>{% endif %}
   {% if counts['awaiting'] %}<p class="import-salary-info">Hay {{ counts['awaiting'] }} ya importada(s) a la espera de aparecer en el listado. Podés volver a consultar REOP para verificar su estado.</p>{% endif %}
   <div class="import-worker-table-wrap"><table class="import-worker-table">
     <thead><tr><th>Cédula</th><th>Total Digit (₲)</th><th>Total REOP (₲)</th><th>Diferencia (REOP − Digit)</th><th>Control</th><th>Comunicación en REOP</th></tr></thead>
@@ -51,12 +60,12 @@
       <td class="import-worker-ci">{{ row.document }}{% if ledger_patronales|length > 1 %}<small>Patronal {{ row.patronal }}</small>{% endif %}</td>
       <td>{{ row.digit|gs if row.digit is not none else '—' }}</td>
       <td>{% for rec in row.records %}<div>{{ rec.income|gs }}</div>{% else %}—{% endfor %}</td>
-      <td>{{ row.difference|gs if row.difference is not none else '—' }}</td><td>{{ row.label }}</td>
+      <td>{{ row.difference|gs if row.difference is not none else '—' }}</td><td>{% if row.state in ['multiple','different'] %}<strong>{{ row.label }}</strong>{% else %}{{ row.label }}{% endif %}</td>
       <td>{% for rec in row.records %}<div>{{ rec.status }} · N.º {{ rec.number }}{% if rec.receipt %} · Constancia {{ rec.receipt }}{% endif %}</div>{% else %}—{% endfor %}</td>
     </tr>{% endfor %}</tbody>
   </table></div>
   {% if only_missing %}<p><a href="{{ request.url.include_query_params(only_missing=0) }}#control-reop">Volver a la planilla completa</a></p>
   {% else %}{% for patronal, quantity in ledger.missing_by_patronal|dictsort %}<p><a class="btn primary" href="{{ request.url.include_query_params(only_missing=1, missing_patronal=patronal) }}#control-reop">Preparar solo los faltantes ({{ quantity }}){% if ledger_patronales|length > 1 %} · Patronal {{ patronal }}{% endif %}</a></p>{% endfor %}{% endif %}
-  {% else %}<p class="import-salary-info">Habilitá la pestaña «Liquidación Salario» con el ícono de la extensión y consultá el listado para verificar las cédulas de este mes.</p>{% endif %}
+  {% endif %}
   {% elif not ledger_patronales %}<p class="import-salary-info">El control requiere una planilla con una patronal identificada.</p>{% endif %}
 </section>
