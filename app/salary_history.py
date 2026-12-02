@@ -84,10 +84,46 @@ def record_salary_change(
     """Append a dated change while the caller holds the employee's row lock."""
     # A closed-period ledger is immutable through ordinary salary maintenance.
     # Future period-specific corrections must have their own audit workflow.
-    from .employment_period_service import periods_for_employee
-    if periods_for_employee(db, employee.id):
-        from fastapi import HTTPException
-        raise HTTPException(409, "El legajo tiene períodos laborales registrados. Revisá el salario por vínculo; no se modifica desde el historial general.")
+    from .employment_period_service import periods_for_employee, period_salary_on
+    from .models import EmploymentPeriodSalary
+    from fastapi import HTTPException
+    periods = periods_for_employee(db, employee.id)
+    link = None
+    if periods:
+        active = [p for p in periods if p.status == "Vigente"]
+        if (len(active) != 1 or employee.status != "Activo"
+                or active[0].admission_date != employee.admission_date
+                or any(p.status == "Preparado" for p in periods)
+                or not active[0].admission_date <= effective_from <= today
+                or (employee.termination_date and effective_from > employee.termination_date)):
+            raise HTTPException(409, "El legajo tiene períodos laborales registrados. Revisá el salario por vínculo; no se modifica un vínculo cerrado.")
+        link = active[0]
+        if type(amount) is not int or not 0 < amount <= 2147483647:
+            raise HTTPException(422, "El salario del vínculo debe ser positivo.")
+        previous = period_salary_on(db, link, effective_from)
+        if previous is None:
+            raise HTTPException(409, "Falta respaldo salarial del vínculo vigente.")
+        same_day = db.scalar(select(EmploymentPeriodSalary).where(
+            EmploymentPeriodSalary.employment_period_id == link.id,
+            EmploymentPeriodSalary.effective_from == effective_from))
+        if same_day:
+            if same_day.amount == amount:
+                return None
+            raise HTTPException(409, "Ya existe un salario fechado para ese día; requiere corrección documentada.")
+        if db.scalar(select(EmploymentPeriodSalary.id).where(
+            EmploymentPeriodSalary.employment_period_id == link.id,
+            EmploymentPeriodSalary.effective_from > effective_from).limit(1)) is not None:
+            raise HTTPException(409, "Hay salarios posteriores en este vínculo; no se altera la secuencia histórica.")
+        from .models import Payroll, PayrollLine, CalculationRecord
+        month = effective_from.strftime("%Y-%m")
+        if db.scalar(select(PayrollLine.id).join(Payroll, Payroll.id == PayrollLine.payroll_id).where(
+            PayrollLine.employee_id == employee.id, Payroll.company_id == employee.company_id,
+            Payroll.period >= month, Payroll.status == "Cerrada").limit(1)) is not None or db.scalar(
+                select(CalculationRecord.id).where(CalculationRecord.employee_id == employee.id,
+                CalculationRecord.company_id == employee.company_id, CalculationRecord.reference_period >= month,
+                CalculationRecord.calculation_type.in_(("salary", "suite_salary")),
+                CalculationRecord.status.in_(("Aprobado", "Validado"))).limit(1)) is not None:
+            raise HTTPException(409, "Hay remuneraciones aprobadas desde esa fecha; requiere rectificación independiente.")
     history = employee_salary_history(db, employee.id)
     existing = _effective_change(history, effective_from)
     if existing and existing.effective_from == effective_from and existing.new_salary == amount:
@@ -95,7 +131,7 @@ def record_salary_change(
     now = datetime.now(UTC)
     change = SalaryHistory(
         employee_id=employee.id,
-        previous_salary=salary_from_history(employee, history, effective_from),
+        previous_salary=previous if link else salary_from_history(employee, history, effective_from),
         new_salary=amount,
         effective_from=effective_from,
         reason=reason,
@@ -104,7 +140,14 @@ def record_salary_change(
     )
     db.add(change)
     db.flush()
-    employee.base_salary = salary_from_history(employee, [*history, change], today)
+    if link:
+        db.add(EmploymentPeriodSalary(employment_period_id=link.id,
+            effective_from=effective_from, amount=amount,
+            source=f"Historial salarial #{change.id}", created_by=user_email))
+        db.flush()
+        employee.base_salary = period_salary_on(db, link, today)
+    else:
+        employee.base_salary = salary_from_history(employee, [*history, change], today)
     employee.updated_by = user_email
     employee.updated_at = now
     return change
