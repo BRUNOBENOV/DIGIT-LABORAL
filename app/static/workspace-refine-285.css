@@ -1,0 +1,60 @@
+/* Digit Laboral — refinamiento visual del espacio de trabajo, solo pantalla. */
+@media screen {
+  .app-body {
+    --dl-refine-line: #dce5f1;
+    --dl-refine-muted: #4b5e77;
+    --dl-refine-accent: #174a9c;
+  }
+  .app-body .modern-topbar { border-bottom-color: #dce5f1; box-shadow: 0 2px 12px rgb(15 35 75 / 5%); }
+  .app-body .main-content .page-header { padding-bottom: 18px; border-bottom-color: var(--dl-refine-line); }
+  .app-body .main-content .page-header h1 { letter-spacing: -.035em; line-height: 1.2; }
+  .app-body .main-content .page-header p { color: var(--dl-refine-muted); }
+  .app-body .main-content :is(.panel,.table-panel,.ui-section-card,.dl-payroll-review) {
+    border-color: var(--dl-refine-line); box-shadow: 0 3px 14px rgb(15 35 75 / 4%);
+  }
+  .app-body .main-content .panel-head { gap: 12px; }
+  .app-body .main-content :is(.panel-head > div > span,.eyebrow,.dl-eyebrow) { letter-spacing: .075em; }
+  .app-body .main-content :is(.field-hint,.table-sub,.dl-caption) { color: var(--dl-refine-muted); }
+  .app-body .main-content :is(.header-actions,.dl-output-actions) { gap: 9px; flex-wrap: wrap; }
+  .app-body .main-content .table-panel .table-wrap > table:not([data-ui-no-enhance]) th {
+    border-bottom: 1px solid #ccd9e9; font-weight: 750; letter-spacing: .015em;
+  }
+  .app-body .main-content .table-panel .table-wrap > table:not([data-ui-no-enhance]) :is(td.money,td.amount,td.numeric) {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .app-body .main-content :is(.btn,.dl-button):not(:disabled):not([aria-disabled=true]) {
+    transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .app-body .main-content :is(.btn,.dl-button):focus-visible { outline: 3px solid #7aa7f0; outline-offset: 3px; }
+  .app-body .main-content :is(.dl-payroll-totals) article { min-width: 0; border-color: var(--dl-refine-line); }
+  .app-body .main-content .dl-payroll-totals article b { font-variant-numeric: tabular-nums lining-nums; overflow-wrap: anywhere; }
+  .app-body .main-content .dl-payroll-totals article:last-child { border-top: 3px solid var(--dl-refine-accent); }
+  .app-body .main-content #payroll-reconciliation { scroll-margin-top: 90px; }
+  .app-body #payroll-reconciliation form[data-reconciliation-preview] { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .app-body #payroll-reconciliation form[data-reconciliation-preview] fieldset {
+    min-width: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr));
+    gap: 12px; padding: 14px; margin: 0; border: 1px solid var(--dl-refine-line);
+    background: #f8fafd; border-radius: 12px;
+  }
+  .app-body #payroll-reconciliation fieldset legend { padding: 0 7px; font-weight: 750; color: #183d77; }
+  .app-body #payroll-reconciliation fieldset label { display: grid; gap: 6px; color: #344863; font-weight: 650; font-size: .84rem; min-width: 0; }
+  .app-body #payroll-reconciliation fieldset input[type=number] { width: 100%; font-variant-numeric: tabular-nums; }
+  .app-body .dl-reconciliation-preview { border: 1px solid var(--dl-refine-line); border-radius: 12px; padding: 14px; background: #fff; }
+  .app-body .dl-reconciliation-preview h4 { margin: 0 0 5px; font-size: 1rem; color: #183d77; }
+  .app-body .dl-reconciliation-preview p { margin: 6px 0; }
+  .app-body .dl-reconciliation-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 9px; margin: 12px 0; }
+  .app-body .dl-reconciliation-metric { padding: 11px; border: 1px solid var(--dl-refine-line); border-radius: 9px; min-width: 0; }
+  .app-body .dl-reconciliation-metric small { display: block; color: var(--dl-refine-muted); font-size: .75rem; }
+  .app-body .dl-reconciliation-metric b { display: block; margin: 4px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: #172033; }
+  .app-body .dl-reconciliation-metric[data-state="match"] { border-color: #9ccab7; }
+  .app-body .dl-reconciliation-metric[data-state="difference"] { border-color: #e5b47b; }
+  .app-body .dl-reconciliation-preview [data-preview-status][data-state="match"] { color: #046746; font-weight: 700; }
+  .app-body .dl-reconciliation-preview [data-preview-status][data-state="difference"] { color: #92400e; font-weight: 700; }
+  @media(max-width:680px) {
+    .app-body .main-content .page-header { gap: 12px; }
+    .app-body #payroll-reconciliation form[data-reconciliation-preview] fieldset { padding: 10px; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .app-body .main-content :is(.btn,.dl-button), .app-body .workspace-sidebar a { transition: none !important; }
+  }
+}
