@@ -16,9 +16,10 @@ def review_payroll(db, payroll, lines, details):
     issues = defaultdict(list)
     conflicts = set()
     sources = {}
+    mixed_links = {}
     ids = [line.employee_id for line in lines]
     if not ids:
-        return dict(issues={}, conflicts=[], sources={}, pending=0)
+        return dict(issues={}, conflicts=[], sources={}, pending=0, mixed_links={})
     selected = select_salary_versions(db.scalars(salary_query(payroll.company_id, payroll.period)))
     # Review only movements that intersect the payroll period. Advances can
     # be assigned to a later month; their explicit deduction period prevails.
@@ -46,13 +47,18 @@ def review_payroll(db, payroll, lines, details):
     vacation_ids = set(db.scalars(select(Vacation.employee_id).where(
         Vacation.employee_id.in_(ids), Vacation.start_date <= end,
         Vacation.end_date >= start, Vacation.status.in_(("Pendiente", "Aprobada", "Completada")))))
-    from .models import EmploymentPeriod
+    from .models import EmploymentPeriod, EmploymentPayrollReconciliation
+    from .payroll_period_reconciliation import payroll_snapshot, validate_saved_allocation
     from .employment_period_service import payroll_period_intersections
     from .partial_month_salary import partial_payroll_issue
     period_groups=defaultdict(list)
-    if payroll.status!="Cerrada":
-        for period in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(ids))):
-            period_groups[period.employee_id].append(period)
+    for period in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(ids))):
+        period_groups[period.employee_id].append(period)
+    reconciliations = {}
+    if payroll.status == "Cerrada":
+        reconciliations = {r.payroll_line_id: r for r in db.scalars(
+            select(EmploymentPayrollReconciliation).where(
+                EmploymentPayrollReconciliation.payroll_line_id.in_([line.id for line in lines])))}
     for line in lines:
         employee = line.employee
         messages = issues[line.id]
@@ -68,7 +74,29 @@ def review_payroll(db, payroll, lines, details):
             messages.append("Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre.")
         item = selected.get(employee.id)
         periods = period_groups.get(employee.id, [])
-        if sum(p.status in {"Vigente","Cerrado"} for p in periods)>1:
+        if payroll.status == "Cerrada":
+            saved = reconciliations.get(line.id)
+            try:
+                intersections = payroll_period_intersections(periods,start,end)
+                if len(intersections)>1 or saved:
+                    state = "Pendiente"
+                    if saved:
+                        snapshot = payroll_snapshot(line,payroll)
+                        if object_json(saved.snapshot_json) != snapshot:
+                            raise ValueError("La nómina original cambió respecto del respaldo.")
+                        import json
+                        validate_saved_allocation(snapshot,json.loads(saved.allocations_json),intersections)
+                        state = "Conciliada"
+                    mixed_links[line.id] = dict(state=state,count=len(intersections))
+                    if state == "Pendiente":
+                        messages.append("Nómina histórica con varios vínculos: falta distribución documental.")
+                    # A person-level receipt cannot verify a multi-link total.
+                    continue
+            except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                mixed_links[line.id] = dict(state="Revisión necesaria",count=0)
+                messages.append("Conciliación de vínculos: "+str(exc))
+                continue
+        if payroll.status!="Cerrada" and sum(p.status in {"Vigente","Cerrado"} for p in periods)>1:
             try:
                 intersections=payroll_period_intersections(periods,start,end)
                 if len(intersections)!=1:
@@ -104,4 +132,4 @@ def review_payroll(db, payroll, lines, details):
         else:
             messages.append("Existe liquidación individual aprobada: no emitir un segundo pago.")
     return dict(issues=dict(issues), conflicts=sorted(conflicts), sources=sources,
-                pending=sum(bool(messages) for messages in issues.values()))
+                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links)
