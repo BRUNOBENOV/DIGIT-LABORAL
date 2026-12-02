@@ -44,7 +44,7 @@
       <details><summary>Datos patronales y contractuales de entrada</summary>
       <p>Datos actuales de la ficha y del vínculo; revisar antes de comunicar. Esta vista no genera altas oficiales.</p>
       {% for issue in p.entry_review.issues %}<p class="alert">{{ issue }}</p>{% endfor %}
-      {% for item in p.entry_review.items %}
+      {% for item in p.entry_review['items'] %}
         <p>{{ item.authority }} · Patronal: {{ item.payload.patronal or 'Pendiente' }} · Fecha: {{ item.payload.admission_date }} · Salario inicial: {{ ('Gs. ' ~ (item.payload.initial_salary|gs)) if item.payload.initial_salary is not none else 'Pendiente' }} · {{ item.payload.contract_type }} · {{ item.payload.payment_frequency }}</p>
       {% endfor %}
       </details>
