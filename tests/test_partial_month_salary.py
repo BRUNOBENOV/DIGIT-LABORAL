@@ -161,3 +161,18 @@ def test_partial_receipt_becomes_payroll_without_recalculating(web_case):
     assert line.gross==1866666 and line.net==1698666 and line.ips_employee==168000
     assert detail.days_worked==12 and detail.period_start==date(2026,2,15)
     assert json.loads(item.result_json)==output and settlement.approved_amount==900000
+
+
+def test_partial_evidence_accepts_numeric_zero_but_rejects_missing_or_boolean_days():
+    from types import SimpleNamespace
+    period = SimpleNamespace(id=1, admission_date=date(2026,2,15), termination_date=None)
+    first,last=date(2026,2,1),date(2026,2,28)
+    data=dict(period_start="2026-02-15",period_end="2026-02-28",pay_basis="monthly",
+              days_paid=0,days_worked=0,partial_link_reviewed="on",
+              partial_link_evidence="Ausencias verificadas documentalmente")
+    evidence=verify_partial_salary(period,first,last,data)
+    assert evidence["days_paid"]==evidence["days_worked"]==0
+    for field in ("days_paid","days_worked"):
+        for value in (None,"",False,True,"NaN"):
+            with pytest.raises(ValueError):
+                verify_partial_salary(period,first,last,data|{field:value})

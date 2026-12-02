@@ -34,7 +34,8 @@ def verify_partial_salary(period, month_start, month_end, data):
     maximum=calendar_days if basis=="daily" else nominal_max
     def explicit_days(key,limit):
         try:
-            value=Decimal(str(data.get(key) or ""))
+            raw=data.get(key)
+            value=Decimal(str(raw)) if raw is not None and not isinstance(raw,bool) else Decimal("NaN")
             if not value.is_finite() or value!=value.to_integral_value() or not 0<=value<=limit:
                 raise ValueError
         except (InvalidOperation,ValueError):
@@ -94,7 +95,8 @@ def partial_payroll_issue(period, month_start, month_end, line, detail, item):
         hours=Decimal(str(inputs.get("hours_worked") or "0"))
         employer=result["employer_contribution"]
         if (not hours.is_finite() or not 0<=hours<=evidence["days_worked"]*24
-                or type(employer) is not int or employer<0):
+                or hours!=hours.quantize(Decimal("0.01"))
+                or type(employer) is not int or not 0<=employer<=2147483647):
             raise ValueError
     except (ValueError,TypeError,ArithmeticError,KeyError):
         return "Mes parcial: asistencia o aporte patronal del recibo inválido."
@@ -128,7 +130,8 @@ def approved_partial_payroll_values(period, employee, first, last, item):
         raise ValueError("La condición IPS del recibo difiere del vínculo vigente.")
     try:
         hours=Decimal(str(inputs.get("hours_worked") or "0"))
-        if not hours.is_finite() or not 0<=hours<=evidence["days_worked"]*24:
+        if (not hours.is_finite() or not 0<=hours<=evidence["days_worked"]*24
+                or hours!=hours.quantize(Decimal("0.01"))):
             raise ValueError
         rate=Decimal(str(line.ips_rate))
         if not rate.is_finite() or not 0<=rate<=100 or rate!=rate.quantize(Decimal("0.01")):
