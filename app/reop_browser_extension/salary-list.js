@@ -5,11 +5,32 @@
   const months = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","setiembre","octubre","noviembre","diciembre"];
   const plain = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim();
   const fold = s => plain(s).toLowerCase();
-  const account = /usuario\b.{0,65}?\bcon\s+(?:nro\.?|n[°º]|numero)\s*patronal\s*:?\s*(\d{1,20})\b/;
+  // Only the signed-in account label identifies the session. Cards contain other numbers.
+  const account = /\busuario\b(?:(?!\busuario\b).){0,80}?\bcon\s+(?:nro\.?|n\.?\s*[°º]|numero)\s*patronal\s*:?\s*(\d{1,20})\b(?![.\/-]\d)/g;
   const num = s => Number(s.replaceAll(".",""));
+  function accountNumbers(text) {
+    return new Set(Array.from(fold(text).matchAll(account), match => match[1]));
+  }
+
+  function currentAccount() {
+    if (location.origin !== origin || location.pathname !== path) return {state:"tab"};
+    if (document.querySelector('input[type="password"]')?.getClientRects().length) return {state:"login"};
+    const numbers = accountNumbers(document.body?.innerText);
+    if (numbers.size !== 1) return {state:numbers.size ? "ambiguous" : "unknown"};
+    return {state:"ready", patronal:[...numbers][0]};
+  }
+
+  function checkAccount(numbers, expected) {
+    if (numbers.size !== 1) throw new Error(numbers.size
+      ? "REOP muestra más de una patronal de sesión. Revisá la cuenta y volvé a abrir Liquidación Salario."
+      : "No se pudo leer la patronal de la sesión. Revisá tu ingreso a REOP y abrí Liquidación Salario.");
+    const [actual] = numbers;
+    if (actual !== expected) throw new Error(`Digit espera la patronal ${expected} y REOP muestra la ${actual}. Revisá el N.º patronal de MTESS de la empresa en Digit o abrí la cuenta correspondiente en REOP. Luego volvé a intentar.`);
+  }
+
   function parsePage(text, patronal, targetPeriod) {
     const raw = plain(text), t = raw.toLowerCase();
-    if (t.match(account)?.[1] !== patronal) throw new Error("La patronal abierta en REOP no coincide.");
+    checkAccount(accountNumbers(t), patronal);
     const range = t.match(/mostrando\s+([\d.]+)\s*[-–a]\s*([\d.]+)\s+de\s+([\d.]+)/);
     const starts = [...t.matchAll(/n(?:[°ºo]|ro)\.?\s*(?:de\s+)?liquidacion salario\s*:\s*(\d+)\b/g)];
     if (!range && !starts.length && /\b(no (?:hay|se encontraron) registros|ningun registro encontrado|sin registros)\b/.test(t)) {
@@ -82,14 +103,25 @@
 
   async function read(patronal, period) {
     if (location.origin !== origin || location.pathname !== path || !/^\d{1,20}$/.test(patronal)
-        || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period) || fold(document.body.innerText).match(account)?.[1] !== patronal) {
-      throw new Error("Abrí Liquidación Salario en la patronal seleccionada.");
+        || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period)) {
+      throw new Error("Abrí Liquidación Salario y verificá la empresa y el mes en Digit.");
     }
+    checkAccount(accountNumbers(document.body?.innerText), patronal);
+    const deadline = Date.now() + 105000;
     let url = new URL(path + "?goto=1", origin);
     return collect(async page => {
-      const response = await fetch(url, {credentials:"same-origin", cache:"no-store", redirect:"error", signal:AbortSignal.timeout(30000)});
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("REOP tardó en devolver el listado completo. Volvé a consultar.");
+      let response, html;
+      try {
+        response = await fetch(url, {credentials:"same-origin", cache:"no-store", redirect:"error",
+          signal:AbortSignal.timeout(Math.min(30000, remaining))});
+        if (response.ok) html = await response.text();
+      } catch (_) {
+        throw new Error("Se interrumpió la lectura del listado. Revisá la sesión en REOP y volvé a intentar.");
+      }
       if (!response.ok) throw new Error("REOP no devolvió el listado. Verificá tu sesión.");
-      const doc = new DOMParser().parseFromString(await response.text(),"text/html");
+      const doc = new DOMParser().parseFromString(html,"text/html");
       const reset = [...doc.querySelectorAll('a[href*="a=showall"],[data-itemtype="search_reset"]')].some(el =>
         !el.closest('[hidden],.rnr-hidden,.r-hidden,[style*="display: none"],[style*="display:none"]') &&
         /mostrar todo|quitar filtro|limpiar busqueda/.test(fold(el.textContent)));
@@ -105,5 +137,5 @@
       return {...data, hasNext:data.last < data.total};
     },patronal,period);
   }
-  globalThis.DigitSalaryList = {read, parsePage, collect};
+  globalThis.DigitSalaryList = {read, parsePage, collect, accountNumbers, currentAccount};
 })();

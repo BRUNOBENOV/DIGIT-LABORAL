@@ -35,7 +35,7 @@ const stage = {
   sha256: createHash('sha256').update(bytes).digest('hex'),
 };
 
-function extension() {
+function extension({beforeList = async () => {}, account = '000123'} = {}) {
   const listeners = {};
   const event = name => ({addListener: handler => { listeners[name] = handler; }});
   const data = {};
@@ -52,12 +52,14 @@ function extension() {
     alarms: {clear: async () => true, create: async () => {}, onAlarm: event('alarm')},
     runtime: {onMessageExternal: event('external'), onMessage: event('internal')},
     action: {onClicked: event('click'), setBadgeText: async () => {}, setTitle: async () => {}},
-    scripting: {executeScript: async ({target, args}) => {
+    scripting: {executeScript: async ({target, args, func}) => {
       injected.push(target.tabId);
       if (args?.length === 2) {
         const [patronal, period] = args;
+        await beforeList();
         return [{result: {snapshot: {source:'REOP', patronal, period, total:0, inspected:0, complete:true, records:[]}}}];
       }
+      if (func && !target.allFrames) return [{result:{state:'ready', patronal:account}}];
       return target.allFrames ? [{result: ipsSnapshot}] : undefined;
     }},
     tabs: {
@@ -106,6 +108,36 @@ test('consulta el listado desde Digit solo en la pestaña habilitada y conserva 
   assert.equal(seen.snapshot.patronal, read.patronal);
   assert.deepEqual(bridge.tabActions, []);
   assert.equal((await bridge.external({type:'ping'})).busy, false);
+});
+
+test('la conexión indica la patronal de la pestaña habilitada sin iniciar una carga', async () => {
+  const bridge = extension();
+  const request = {type:'salary-context', protocol:1};
+  assert.equal((await bridge.external(request)).context.state, 'tab');
+  await bridge.click();
+  const reply = await bridge.external(request);
+  assert.equal(reply.context.patronal, '000123');
+  assert.equal(reply.snapshot, undefined);
+  assert.deepEqual(bridge.tabActions, []);
+  assert.equal((await bridge.external(request, ipsSender)).ok, false);
+  assert.equal((await bridge.external(request, {...source,frameId:1})).ok, false);
+  bridge.revoke(portal.tab.id);
+  assert.equal((await bridge.external(request)).context.state, 'tab');
+  assert.equal((await bridge.external({type:'ping'})).busy, false);
+});
+
+test('el seguimiento de un lote responde mientras REOP sigue paginando el listado', {timeout:3000}, async () => {
+  let started, finish;
+  const reading = new Promise(resolve => { started = resolve; });
+  const network = new Promise(resolve => { finish = resolve; });
+  const bridge = extension({beforeList:() => { started(); return network; }});
+  await bridge.click();
+  const list = bridge.external({type:'read-salary-list', protocol:1, period:stage.period, patronal:stage.patronal});
+  await reading;
+  try {
+    assert.equal((await bridge.external({type:'status', batchId:'7'})).active, false);
+  } finally { finish(); }
+  assert.equal((await list).snapshot.complete, true);
 });
 
 test('la planilla sale a la pestaña REOP activada, incluso en otra ventana, con la patronal correcta', async () => {

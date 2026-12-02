@@ -162,7 +162,7 @@ async function readPortalTab(tabId) {
 }
 
 function injectPortal(tabId) {
-  return chrome.scripting.executeScript({target: {tabId}, files: ["portal.js"]});
+  return chrome.scripting.executeScript({target: {tabId}, files: ["salary-list.js", "portal.js"]});
 }
 
 async function clearPending() {
@@ -227,9 +227,11 @@ function portalProgress(message, rows) {
   return progress;
 }
 
-function reply(operation) {
+function reply(operation, readOnly = () => false) {
   return (message, sender, sendResponse) => {
-    serialize(() => operation(message || {}, sender))
+    const run = () => operation(message || {}, sender);
+    // Reading a long listing must not block progress reports or expiry of other lots.
+    (readOnly(message) ? run() : serialize(run))
       .then(data => sendResponse({ok: true, ...data}))
       .catch(error => sendResponse({ok: false, message: error.message || "La extensión no pudo completar la operación."}));
     return true;
@@ -271,27 +273,43 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
     }
     return {snapshot: await readVisibleIpsSnapshot()};
   }
-  if (message.type === "read-salary-list" && message.protocol === PROTOCOL) {
+  if (["salary-context", "read-salary-list"].includes(message.type) && message.protocol === PROTOCOL) {
+    const contextOnly = message.type === "salary-context";
     const {period, patronal} = message;
-    if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(period) || !/^\d{1,20}$/.test(patronal)) {
+    if (!contextOnly && (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(period) || !/^\d{1,20}$/.test(patronal))) {
       throw new Error("Seleccioná una patronal y un período válidos.");
     }
     const tab = await readPortalTab((await chrome.storage.session.get(PORTAL_TAB))[PORTAL_TAB]);
-    if (!tab || !isSalaryPage(tab.url)) throw new Error("Abrí Liquidación Salario y pulsá el ícono del asistente en esa pestaña.");
-    await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ["salary-list.js"]});
-    const [frame] = await chrome.scripting.executeScript({
-      target: {tabId: tab.id}, args: [patronal, period],
-      func: async (employer, month) => {
-        try { return {snapshot: await globalThis.DigitSalaryList.read(employer, month)}; }
-        catch (error) { return {error: error.message}; }
-      },
-    });
+    const activate = "Abrí Liquidación Salario en REOP y pulsá el ícono del asistente en esa pestaña.";
+    if (!tab || !isSalaryPage(tab.url)) {
+      if (contextOnly) return {context:{state:"tab"}};
+      throw new Error(activate);
+    }
+    let frame;
+    try {
+      const target = {tabId: tab.id};
+      await chrome.scripting.executeScript({target, files:["salary-list.js"]});
+      if (contextOnly) {
+        [frame] = await chrome.scripting.executeScript({target, func:() => globalThis.DigitSalaryList.currentAccount()});
+        return {context:frame?.result || {state:"tab"}};
+      }
+      [frame] = await chrome.scripting.executeScript({
+        target, args:[patronal, period],
+        func:async (employer, month) => {
+          try { return {snapshot:await globalThis.DigitSalaryList.read(employer, month)}; }
+          catch (error) { return {error:error.message}; }
+        },
+      });
+    } catch (_) {
+      if (contextOnly) return {context:{state:"tab"}};
+      throw new Error(activate);
+    }
     if (!frame?.result?.snapshot) throw new Error(frame?.result?.error || "No se pudo leer el listado de REOP.");
     return frame.result;
   }
   const existing = await readPending();
   if (message.type === "ping") {
-    return {protocol: PROTOCOL, busy: Boolean(existing), separateWindows: true, tracking: true, directPrevalidation: true, startFromDigit: true, resume: true, salaryList: true};
+    return {protocol: PROTOCOL, busy: Boolean(existing), separateWindows: true, tracking: true, directPrevalidation: true, startFromDigit: true, resume: true, salaryList: true, salaryContext: true};
   }
   if (message.type === "resume") {
     if (!/^[A-Za-z0-9_-]{32,100}$/.test(message.resumeKey || "")) {
@@ -362,7 +380,7 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
     }
   }
   return {batchId: pending.batchId, autoStarted: false};
-}));
+}, message => ["salary-context", "read-salary-list"].includes(message?.type)));
 
 function openPortal(tab) {
   if (isIpsSheetPage(tab?.url)) return captureIpsWithActiveTab(tab);

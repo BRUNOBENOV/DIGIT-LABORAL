@@ -11140,7 +11140,7 @@ def salary_import_page(
         salary_source_summary, choose_salary_source, approved_salary_records,
         salary_excluded_records, approved_employee_choices, salary_export_employee_eligible,
     )
-    from .reop_assistant import REOP_ASSISTANT_ID, reop_assistant_patronal, reop_assistant_review
+    from .reop_assistant import REOP_ASSISTANT_ID, REOP_ASSISTANT_VERSION, reop_assistant_patronal, reop_assistant_review
     from .salary_import_view import group_import_errors, reviewed_workers
     from .reop_ledger import compare_ledger, doc_key
     from .reop_month import read_month, payment_settings, submitted_documents
@@ -11315,6 +11315,7 @@ def salary_import_page(
         excluded_salary=excluded_salary, approved_choices=approved_choices,
         preview_headers=preview_headers, preview_rows=preview_rows,
         reop_assistant_id=assistant_id, reop_assistant_patronal=assistant_patronal,
+        reop_assistant_version=REOP_ASSISTANT_VERSION,
         reop_assistant_review=review_hash if assistant_patronal else "",
         vacation_links=vacation_links,
         worker_rows=worker_rows, error_groups=group_import_errors(errors, company.id) if company else [],

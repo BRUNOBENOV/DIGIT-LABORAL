@@ -11,6 +11,7 @@ from pathlib import Path
 
 EXTENSION_DIR = Path(__file__).with_name("reop_browser_extension")
 _MANIFEST = json.loads((EXTENSION_DIR / "manifest.json").read_text(encoding="utf-8"))
+REOP_ASSISTANT_VERSION = _MANIFEST["version"]
 REOP_ASSISTANT_ID = sha256(b64decode(_MANIFEST["key"])).hexdigest()[:32].translate(
     str.maketrans("0123456789abcdef", "abcdefghijklmnop")
 )

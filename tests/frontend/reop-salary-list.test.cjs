@@ -13,6 +13,16 @@ function card(id, month = 'Octubre', amount = '1.280') {
 function page(range, cards) {
   return parsePage([account, range, ...cards].join(' '), employer);
 }
+
+test('indica ambas patronales, conserva los ceros y distingue la cuenta de las filas', () => {
+  const label = 'Usuario admin con N.º Patronal 001234';
+  const list = label + ' Mostrando 1 - 1 de 1 ' + card('99');
+  assert.throws(() => parsePage(list, employer, period), /Digit espera la patronal 123456 y REOP muestra la 001234/);
+  assert.throws(() => parsePage(label + ' ' + list, '001234', period), /liquidación 99.*patronal/);
+  assert.throws(() => parsePage(account + ' ' + list, employer, period), /más de una patronal/);
+  assert.throws(() => parsePage(card('99'), employer, period), /leer la patronal de la sesión/);
+  assert.throws(() => parsePage('Usuario admin con Nro. Patronal 123.456 Sin registros', '123'), /leer la patronal/);
+});
 test('reúne todas las páginas y conserva solo las liquidaciones del mes', async () => {
   const one = page('Mostrando 1 - 2 de 3', [card('400'), card('401','Septiembre')]);
   const two = page('Mostrando 3 - 3 de 3', [card('402','Octubre','0')]);
