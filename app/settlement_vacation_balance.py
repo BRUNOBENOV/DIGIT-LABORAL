@@ -161,7 +161,16 @@ def verify_selection(db,employee,data,*,apply=False):
         end=date.fromisoformat(data.get("end_date",""))
         if data.get("start_date")!=employee.admission_date.isoformat():
             raise ValueError("La fecha de ingreso no coincide con el vínculo.")
-        result=proposal(db,employee,end,data.get("reason"))
+        from .employment_period_service import periods_for_employee
+        effective = [p for p in periods_for_employee(db,employee.id) if p.status in {"Cerrado","Vigente"}]
+        selected = None
+        if len(effective) > 1:
+            selected = next((p for p in effective if str(p.id)==str(data.get("employment_period_id"))
+                and p.status=="Cerrado" and str(p.employee_exit_id)==str(data.get("employee_exit_id"))
+                and p.admission_date==employee.admission_date),None)
+            if selected is None:
+                raise ValueError("Falta identificar el vínculo cerrado del saldo vacacional.")
+        result=proposal(db,employee,end,data.get("reason"),review_period_id=selected.id if selected else None)
     except (ValueError,TypeError) as exc:
         raise CalculationError(str(exc),"pending_days") from exc
     if not result["available"] or result["fingerprint"]!=data.get("vacation_balance_fingerprint"):

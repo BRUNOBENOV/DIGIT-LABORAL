@@ -197,7 +197,12 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
     if kind=="settlement" and db is not None and private.get("employee"):
         from .settlement_vacation_balance import proposal
         try:
-            vacation_proposal=proposal(db,private["employee"],date.fromisoformat(ctx["values"]["end_date"]),ctx["values"].get("reason"))
+            from .employment_period_service import periods_for_employee
+            links = periods_for_employee(db, private["employee"].id)
+            exit_id = str(ctx["values"].get("employee_exit_id") or "")
+            closed = next((p for p in links if p.status == "Cerrado" and str(p.employee_exit_id) == exit_id), None)
+            explicit = closed.id if closed and sum(p.status in {"Cerrado","Vigente"} for p in links)>1 else None
+            vacation_proposal=proposal(db,private["employee"],date.fromisoformat(ctx["values"]["end_date"]),ctx["values"].get("reason"),review_period_id=explicit)
         except (ValueError,TypeError):
             pass
     ctx.update(vacation_proposal=vacation_proposal,
@@ -278,7 +283,11 @@ def calculate_scoped(data, db, scoped):
     if scoped.get("employee"):
         from .employment_period_service import validate_professional_period
         try:
-            validate_professional_period(db, scoped["employee"], data)
+            link = validate_professional_period(db, scoped["employee"], data)
+            if link is not None:
+                data["employment_period_id"] = str(link.id)
+            else:
+                data.pop("employment_period_id", None)
         except (ValueError, TypeError) as exc:
             raise CalculationError(str(exc), "month" if data.get("kind") == "salary" else "start_date") from exc
     if data.get("kind") == "salary":
@@ -339,6 +348,9 @@ def calculate_scoped(data, db, scoped):
     from .settlement_vacation_balance import verify_selection
     vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None), proposal), annual), judicial)
+    if data.get("employment_period_id") and scoped.get("employee"):
+        result["employment_period_id"] = int(data["employment_period_id"])
+        result["facts"].append({"label":"Vínculo laboral","value":f"#{data['employment_period_id']}"})
     if vacation:
         result["vacation_provenance"]={k:vacation[k] for k in ("rows","simple","double","fingerprint")}
         result["facts"].append({"label":"Vacaciones causadas conciliadas","value":f"{vacation['simple']} simples · {vacation['double']} dobles"})
@@ -550,10 +562,14 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
             if is_daily and str(values.get("days_worked") or "").strip():
                 values["days_paid"] = str(values["days_worked"])
         if tipo == "settlement":
+            from .employment_period_service import periods_for_employee
+            effective_links = [p for p in periods_for_employee(db, employee.id) if p.status in {"Vigente", "Cerrado"}]
             try:
-                annual = propose_annual_remuneration(db, employee, effective_on)
+                annual = propose_annual_remuneration(db, employee, effective_on) if len(effective_links) <= 1 else None
             except CalculationError:
                 annual = None  # The source panel reports the interval error without blocking the form.
+            if len(effective_links) > 1:
+                values.update(annual_origin="manual", average_origin="manual")
             if annual and annual["is_available"]:
                 values.update(annual_remuneration=str(annual["annual_remuneration"]),
                               annual_origin=annual["origin"], annual_payroll_fingerprint=annual["fingerprint"])
