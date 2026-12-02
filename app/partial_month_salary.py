@@ -56,7 +56,7 @@ def partial_payroll_issue(period, month_start, month_end, line, detail, item):
     if interval is None:
         return None
     if (item is None or item.status not in APPROVED or item.source!="Centro laboral"
-            or item.employee_id!=line.employee_id):
+            or item.employee_id!=line.employee_id or period.employee_id!=line.employee_id):
         return "Mes parcial: primero guardá y aprobá la liquidación salarial del vínculo con respaldo de días."
     inputs=object_json(item.input_json)
     result=object_json(item.result_json)
@@ -79,6 +79,30 @@ def partial_payroll_issue(period, month_start, month_end, line, detail, item):
     if (result["gross"]!=line.gross or result["discounts"]!=line.total_discounts
             or result["net"]!=line.net or item.amount!=line.net):
         return "Mes parcial: los importes de la nómina no coinciden con el recibo aprobado."
+    # Equal totals alone cannot establish equal taxable bases or classifications.
+    # Compare the saved concepts, never recompute the approved receipt.
+    from .approved_salary_import import _professional_line
+    errors=[]
+    expected, complements=_professional_line(item,inputs,result,errors)
+    if errors:
+        return "Mes parcial: conceptos aprobados incompletos o inválidos."
+    fields=("base_salary","overtime","commissions","bonuses","other_income",
+            "absences_discount","advances","other_discount","ips_employee","ips_base","ips_rate")
+    if any(getattr(line,k,None)!=getattr(expected,k) for k in fields):
+        return "Mes parcial: los conceptos o la base y tasa IPS no coinciden con el recibo aprobado."
+    try:
+        hours=Decimal(str(inputs.get("hours_worked") or "0"))
+        employer=result["employer_contribution"]
+        if (not hours.is_finite() or not 0<=hours<=evidence["days_worked"]*24
+                or type(employer) is not int or employer<0):
+            raise ValueError
+    except (ValueError,TypeError,ArithmeticError,KeyError):
+        return "Mes parcial: asistencia o aporte patronal del recibo inválido."
+    if (getattr(detail,"hours_worked",None)!=hours
+            or getattr(detail,"employer_ips",None)!=employer
+            or any(getattr(detail,k,None)!=complements[k] for k in
+                   ("overtime_day","overtime_night","night_surcharge","holidays","family_allowance"))):
+        return "Mes parcial: la asistencia, el aporte patronal o los complementos difieren del recibo aprobado."
     return None
 
 

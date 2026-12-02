@@ -54,20 +54,24 @@ def test_partial_payroll_close_requires_approved_matching_evidence(web_case):
     db.add(payroll)
     db.flush()
     line=PayrollLine(payroll_id=payroll.id,employee_id=worker.id,base_salary=1866666,
-        gross=1866666,ips_employee=168000,total_discounts=168000,net=1698666)
+        gross=1866666,ips_employee=168000,ips_base=1866666,ips_rate=9,
+        total_discounts=168000,net=1698666)
     db.add(line)
     db.flush()
     detail=PayrollComplianceDetail(payroll_line_id=line.id,period_start=date(2026,2,15),
-        period_end=date(2026,2,28),days_worked=12)
+        period_end=date(2026,2,28),days_worked=12,hours_worked=96,employer_ips=308000)
     db.add(detail)
     db.commit()
     inputs=dict(kind="salary",month="2026-02",pay_basis="monthly",
+        apply_ips="on",ips_rate="9",ips_base="1866666",hours_worked="96",
         employment_period_id=str(new.id),period_start="2026-02-15",period_end="2026-02-28",
         days_paid="14",days_worked="12",partial_link_reviewed="on",
         partial_link_evidence="Asistencia y recibo del período verificados")
     evidence=verify_partial_salary(new,date(2026,2,1),date(2026,2,28),inputs)
     output=dict(kind="salary",employment_period_id=new.id,partial_link_provenance=evidence,
-        gross=line.gross,discounts=line.total_discounts,net=line.net)
+        gross=line.gross,discounts=line.total_discounts,net=line.net,employer_contribution=308000,
+        earnings=[{"label":"Salario del período","amount":1866666}],
+        deductions=[{"label":"Aporte IPS del trabajador","amount":168000}])
     path=f"/app/payrolls/{payroll.id}"
     csrf=token(client,path)
     url=path+"/status"
@@ -84,6 +88,21 @@ def test_partial_payroll_close_requires_approved_matching_evidence(web_case):
     assert client.post(url,data=form,follow_redirects=False).status_code==409
     detail.days_worked=12
     db.commit()
+    # Same gross, discounts and net must not hide a changed taxable base,
+    # a reclassified discount, or different attendance / employer contribution.
+    for obj, field, value in ((line,"ips_base",1800000),
+                              (line,"ips_rate",8),
+                              (line,"ips_employee",160000),
+                              (line,"other_discount",8000),
+                              (detail,"hours_worked",95),
+                              (detail,"employer_ips",300000),
+                              (detail,"family_allowance",10000)):
+        original=getattr(obj,field)
+        setattr(obj,field,value)
+        db.commit()
+        assert client.post(url,data=form,follow_redirects=False).status_code==409
+        setattr(obj,field,original)
+        db.commit()
     response=client.post(url,data=form,follow_redirects=False)
     assert response.status_code==303,response.text
     db.expire_all()
