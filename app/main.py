@@ -1972,7 +1972,7 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         from .monthly_dashboard import build_monthly_dashboard
         today=current_paraguay_date()
         work_period=work_period or today.strftime("%Y-%m")
-        if work_filter not in {"all","pending","critical","complete"}:
+        if work_filter not in {"all","pending","critical","complete","reop_done","reop_review","salary_pending"}:
             raise HTTPException(422,"Filtro de trabajo mensual inválido.")
         try:
             monthly_work=build_monthly_dashboard(db,company_ids,work_period,today,PENDING_COMPLIANCE_STATUSES)
@@ -1981,7 +1981,10 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         filtered=[r for r in monthly_work["rows"] if work_filter=="all" or
                   (work_filter=="pending" and r["priority"]<2) or
                   (work_filter=="critical" and r["priority"]==0) or
-                  (work_filter=="complete" and r["priority"]==2 and r["expected"]>0)]
+                  (work_filter=="complete" and r["priority"]==2 and r["expected"]>0) or
+                  (work_filter=="salary_pending" and r["missing"]+r["review"]>0) or
+                  (work_filter=="reop_done" and any(r["reop_progress"][k] for k in ("prevalidated","imported","presented"))) or
+                  (work_filter=="reop_review" and r["reop_progress"]["corrections"]>0)]
         work_q=work_q.strip()[:120]
         if work_q:
             term=work_q.casefold()

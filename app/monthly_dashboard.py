@@ -212,6 +212,13 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         .group_by(IntegrationBatch.company_id,IntegrationBatch.authority,IntegrationBatch.status)):
         batches[r[0]][(r[1],r[2])]=r[3]
     reop_progress = reop_salary_progress(db, ids, period)
+    # Current legajo flags describe operational export eligibility, not proof
+    # of historical affiliation or presentation. Never filter internal salaries.
+    ips_eligible=defaultdict(set)
+    for cid,eid in db.execute(select(Employee.company_id,Employee.id).where(
+        Employee.company_id.in_(ids),Employee.ips_contributor.is_(True))):
+        if eid in expected[cid]:
+            ips_eligible[cid].add(eid)
     rows=[]
     for c in companies:
         cid=c.id
@@ -225,19 +232,26 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         review=len(recorded-complete)
         count=len(workers)
         issues=invalid[cid]
-        priority=0 if overdue or issues else 1 if pending or unpaid or rejected or (count and len(complete)<count) else 2
+        priority=0 if overdue or issues or reop_progress[cid]["corrections"] else 1 if pending or unpaid or rejected or (count and len(complete)<count) else 2
         def evidence(authority):
             return sum(n for (a,s),n in batches[cid].items() if a==authority and s in {"Presentado","Aceptado"})
         rows.append(dict(id=cid,name=c.legal_name,code=c.company_code,expected=count,complete=len(complete),
             missing=missing,review=review,progress=round(100*len(complete)/count) if count else None,
             pending=pending,overdue=overdue,unpaid=unpaid,issues=issues,rejected=rejected,
-            mixed_pending=len(mixed_pending[cid]),
+            mixed_pending=len(mixed_pending[cid]),ips_expected=len(ips_eligible[cid]),
             reop=evidence("REOP"),rei=evidence("REI"),priority=priority,
             reop_progress={k:reop_progress[cid][k] for k in ("prevalidated","imported","presented","processing","corrections","pending")},
-            payroll_id=payrolls[cid].id if cid in payrolls else None))
+            payroll_id=payrolls[cid].id if cid in payrolls else None,
+            payroll_status=payrolls[cid].status if cid in payrolls else None))
     rows.sort(key=lambda r:(r["priority"],-r["overdue"],-r["issues"],-r["missing"],-r["review"],r["name"].casefold(),r["id"]))
     totals_all={k:sum(r[k] for r in rows) for k in ("expected","complete","missing","review","pending","overdue","unpaid","issues","rejected","mixed_pending")}
     totals_all["progress"]=round(100*totals_all["complete"]/totals_all["expected"]) if totals_all["expected"] else None
-    return dict(rows=rows,totals=totals_all,company_count=len(rows),
+    reop_totals={key:sum(r["reop_progress"][key] for r in rows)
+                 for key in ("prevalidated","imported","presented","processing","corrections","pending")}
+    return dict(rows=rows,totals=totals_all,company_count=len(rows),reop_totals=reop_totals,
+        salary_complete_companies=sum(r["expected"]>0 and r["complete"]==r["expected"] for r in rows),
+        ips_expected=sum(r["ips_expected"] for r in rows),
+        reop_done_companies=sum(bool(r["reop_progress"]["prevalidated"] or r["reop_progress"]["imported"] or r["reop_progress"]["presented"]) for r in rows),
+        reop_review_companies=sum(bool(r["reop_progress"]["corrections"]) for r in rows),
         pending_companies=sum(r["priority"]<2 for r in rows),critical_companies=sum(r["priority"]==0 for r in rows),
         period=period,cutoff=cutoff)
