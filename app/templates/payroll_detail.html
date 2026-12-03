@@ -10,6 +10,14 @@
 .dl-payroll-person[hidden]{display:none!important}
 .dl-payroll-review-issue{font-size:.78rem;color:#755322;background:#fffaf0;border-left:3px solid #bf954e;padding:8px 10px;margin:6px 0}
 .dl-payroll-review-issue ul{margin:0;padding-left:17px}
+ .dl-payroll-docs{border:1px solid #dbe3ef;background:#fff;border-radius:12px;padding:16px;margin:14px 0}
+.dl-payroll-docs h2{font-size:1.05rem;margin:0 0 6px;color:#19365e}
+.dl-payroll-docs p{font-size:.8rem;margin:6px 0}
+.dl-payroll-doc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.dl-payroll-doc-item{border:1px solid #dce5f0;border-radius:9px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dl-payroll-doc-item strong{flex:1 1 100%;font-size:.83rem}
+.dl-payroll-doc-item a{font-size:.78rem}
+@media(max-width:650px){.dl-payroll-doc-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="dl"><a class="dl-textlink" href="/app/payrolls">← Volver a nóminas</a>
 <header class="dl-workbench-head" style="margin-top:24px"><p class="dl-eyebrow">NÓMINA · {{ payroll.period }}</p><h1>{{ payroll.company.legal_name }}</h1><p>{{ payroll.status }} · Creada por {{ payroll.created_by }}</p></header>
@@ -18,6 +26,20 @@
 {% if user.role in ['administrador','contador'] %}{% if payroll.status == 'Cerrada' %}<p class="dl-caption" role="status">Nómina cerrada. El estado y los importes quedan bloqueados; no se puede reabrir desde este formulario.</p>{% else %}<form method="post" action="/app/payrolls/{{ payroll.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="payroll-status">Estado</label><select id="payroll-status" name="status">{% for state in ['Borrador','En revisión','Cerrada'] %}<option {% if payroll.status == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select><button class="dl-button dl-outline" type="submit">Actualizar</button></form>{% endif %}{% endif %}</div>
 <p class="dl-alert" data-payroll-bulk-dirty hidden role="status">Hay cambios sin guardar. Guardá cada funcionario modificado antes de descargar los recibos.</p>
 <div class="dl-payroll-totals">{% for label,value in [('Haberes',payroll.total_gross),('IPS trabajador',payroll.total_ips_employee),('Descuentos',payroll.total_discounts),('Neto',payroll.total_net)] %}<article><small>{{ label }}</small><b>Gs. {{ value|gs }}</b></article>{% endfor %}</div>
+<section class="dl-payroll-docs" aria-label="Documentación de la empresa">
+<h2>Documentación de la empresa</h2>
+{% set reop_count = lines|selectattr('employee.ips_contributor')|list|length %}
+{% set rei_count = lines|selectattr('employee.ips_contributor')|selectattr('employee.status','equalto','Activo')|list|length %}
+<p><b>{{ lines|length }} funcionarios en documentos internos</b> · <b data-reop-count="{{ reop_count }}">{{ reop_count }} IPS Sí para REOP</b> · {{ lines|length - reop_count }} IPS No excluidos de REOP · {{ rei_count }} activos IPS Sí para REI.</p>
+<p class="dl-caption">Los informes internos incluyen todos los funcionarios. REOP y REI conservan sus controles de elegibilidad; estas cantidades no equivalen a una prevalidación ni presentación oficial.</p>
+{% if payroll.status == 'Cerrada' %}
+<div class="dl-payroll-doc-grid">{% for key,label in [('planilla-de-pago','Planilla general de salarios'),('orden-pago-salarial','Planilla de pago simplificada'),('costo-laboral-mensual','Resumen de costo laboral'),('asistencia-nomina','Planilla de días y horas')] %}
+<div class="dl-payroll-doc-item"><strong>{{ label }}</strong><a class="dl-button dl-outline" href="/app/reports/{{ key }}/export?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;status=Cerrada&amp;format=pdf">PDF</a><a class="dl-button dl-outline" href="/app/reports/{{ key }}/export?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;status=Cerrada&amp;format=xlsx">Excel</a></div>
+{% endfor %}</div>
+<a class="dl-button" href="/app/payrolls/{{ payroll.id }}/documentacion.zip">Descargar paquete salarial completo · ZIP</a>
+<p>Incluye los informes PDF y Excel más los recibos individuales. No incluye archivos de comunicación oficial.</p>
+{% else %}<p>Al cerrar la nómina se habilitan las planillas definitivas y el paquete salarial completo para entregar a la empresa.</p>{% endif %}
+</section>
 <section class="dl-payroll-review" aria-label="Control de revisión">
 <h2>Control previo al cierre</h2>
 <p>{{ lines|length }} funcionarios · {{ payroll_review.pending }} con datos para revisar · {{ payroll_review.conflicts|length }} discrepancias con cálculos aprobados o legajos.</p>
