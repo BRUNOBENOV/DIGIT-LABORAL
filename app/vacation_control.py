@@ -107,3 +107,37 @@ def duplicate_go(db, employee_id, start, end, status, exclude_id=None):
     if exclude_id is not None:
         query = query.where(Vacation.id != exclude_id)
     return db.scalar(query.limit(1)) is not None
+
+
+def record_period_context(db, record):
+    """Resolve the earned interval from its documented contract, not the current legajo.
+
+    A single candidate is advisory until confirmed. No changes to the record
+    or assumptions about accrued rights, recognized continuity or payments.
+    """
+    from .employment_period_service import periods_for_employee
+    from .employment_period_review import vacation_candidates
+    from .models import EmploymentVacationLink
+    from .unified_labor_history import vacation_period_dates
+    employee=record.employee
+    periods=periods_for_employee(db,employee.id)
+    link=db.scalar(select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id==record.id))
+    context=dict(period_from=None,period_to=None,period_id=None,state="Pendiente",issue="")
+    if not periods and not link:
+        start,end=vacation_period_dates(employee,record.period_year)
+        return dict(context,period_from=start,period_to=end,state="Ficha histórica",
+                    issue="Referencia de la fecha de ingreso del legajo; no equivale a saldo verificado.")
+    candidates=vacation_candidates(periods,record)
+    if link is None:
+        return dict(context,issue="Atribución al vínculo pendiente; no se utiliza la fecha del reingreso.")
+    period=next((p for p in periods if p.id==link.employment_period_id),None)
+    if period is None or candidates!=[period.id]:
+        return dict(context,state="Revisión necesaria",issue="La atribución guardada no coincide con las fechas o el funcionario.")
+    if period.seniority_from is not None and period.seniority_from!=period.admission_date:
+        return dict(context,period_id=period.id,state="Revisión necesaria",
+                    issue="Antigüedad reconocida distinta del ingreso; requiere determinar el período devengado.")
+    start,end=vacation_period_dates(period,record.period_year)
+    if start is None or end is None:
+        return dict(context,period_id=period.id,state="Revisión necesaria",issue="Año vacacional fuera del vínculo.")
+    return dict(context,period_from=start,period_to=end,period_id=period.id,state="Vínculo confirmado",
+                issue="" if period.seniority_from is not None else "Fechas del vínculo verificadas; antigüedad jurídica aún por determinar.")
