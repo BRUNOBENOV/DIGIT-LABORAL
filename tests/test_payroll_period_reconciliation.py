@@ -121,3 +121,49 @@ def test_saved_allocation_rechecks_amounts_dates_duplicates_and_json(web_case):
     assert reconciliation_state(db,worker,line,payroll)["valid"]
     assert line.net==910000 and settlement.approved_amount==900000
     db.rollback()
+
+
+def test_verified_mixed_payroll_closes_with_immutable_source_distribution(web_case):
+    from app.models import CalculationRecord, PayrollComplianceDetail
+    from app.mixed_payroll_draft import verified_mixed_values
+    from tests.test_mixed_payroll_sources import receipt
+    client,*_=web_case
+    db,company,worker,_,settlement=closed_worker(web_case)
+    exit_record=db.get(EmployeeExit,settlement.employee_exit_id)
+    exit_record.effective_date=date(2026,1,10)
+    worker.termination_date=exit_record.effective_date
+    db.commit()
+    proposal(db,company,worker,new_admission=date(2026,1,20))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.status="Vigente"
+    new.seniority_from=new.admission_date
+    worker.status="Activo"
+    worker.admission_date=new.admission_date
+    worker.termination_date=None
+    worker.ips_contributor=True
+    for link in (old,new):
+        sample=receipt(link,1)
+        db.add(CalculationRecord(company_id=company.id,employee_id=worker.id,
+            calculation_type="suite_salary",reference_period="2026-01",source="Centro laboral",
+            status="Aprobado",amount=sample.amount,input_json=sample.input_json,result_json=sample.result_json))
+    db.commit()
+    values,detail,rows,signature=verified_mixed_values(db,worker,[old,new],date(2026,1,1),date(2026,1,31))
+    p=Payroll(company_id=company.id,period="2026-01",status="Borrador")
+    db.add(p);db.flush()
+    line=PayrollLine(payroll_id=p.id,**values)
+    db.add(line);db.flush()
+    db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
+    db.commit()
+    path=f"/app/payrolls/{p.id}"
+    form=dict(csrf_token=token(client,path),status="Cerrada")
+    assert "Lista para cierre" in client.get(path).text
+    response=client.post(path+"/status",data=form,follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    assert p.status=="Cerrada" and p.total_net==1820000
+    record=db.scalar(select(EmploymentPayrollReconciliation).where(EmploymentPayrollReconciliation.payroll_line_id==line.id))
+    assert record and reconciliation_state(db,worker,line,p)["valid"]
+    assert all(row["receipt_id"] and len(row["source_fingerprint"])==64 for row in json.loads(record.allocations_json))
+    assert settlement.approved_amount==900000
+    assert client.post(path+"/status",data=form,follow_redirects=False).status_code==303

@@ -17,9 +17,10 @@ def review_payroll(db, payroll, lines, details):
     conflicts = set()
     sources = {}
     mixed_links = {}
+    mixed_close = {}
     ids = [line.employee_id for line in lines]
     if not ids:
-        return dict(issues={}, conflicts=[], sources={}, pending=0, mixed_links={})
+        return dict(issues={}, conflicts=[], sources={}, pending=0, mixed_links={}, mixed_close={})
     selected = select_salary_versions(db.scalars(salary_query(payroll.company_id, payroll.period)))
     # Review only movements that intersect the payroll period. Advances can
     # be assigned to a later month; their explicit deduction period prevails.
@@ -99,6 +100,14 @@ def review_payroll(db, payroll, lines, details):
         if payroll.status!="Cerrada" and sum(p.status in {"Vigente","Cerrado"} for p in periods)>1:
             try:
                 intersections=payroll_period_intersections(periods,start,end)
+                if len(intersections)>1:
+                    from .mixed_payroll_draft import validate_mixed_line
+                    mixed_links[line.id]=dict(state="Revisión necesaria",count=len(intersections))
+                    allocations,signature=validate_mixed_line(db,employee,periods,start,end,line,details.get(line.id))
+                    mixed_close[line.id]=(allocations,signature)
+                    mixed_links[line.id]=dict(state="Lista para cierre",count=len(intersections))
+                    messages.append("Recibos por vínculo verificados. El cierre conserva la distribución y no implica un segundo pago.")
+                    continue
                 if len(intersections)!=1:
                     raise ValueError("La línea requiere conciliación de múltiples vínculos.")
                 period=next(p for p in periods if p.id==intersections[0]["employment_period_id"])
@@ -111,6 +120,8 @@ def review_payroll(db, payroll, lines, details):
             except ValueError as exc:
                 conflicts.add(line.id)
                 messages.append(str(exc))
+                if line.id in mixed_links:
+                    continue
         if item is None or item.status not in APPROVED:
             continue
         result = object_json(item.result_json)
@@ -132,4 +143,4 @@ def review_payroll(db, payroll, lines, details):
         else:
             messages.append("Existe liquidación individual aprobada: no emitir un segundo pago.")
     return dict(issues=dict(issues), conflicts=sorted(conflicts), sources=sources,
-                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links)
+                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links, mixed_close=mixed_close)

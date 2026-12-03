@@ -181,6 +181,15 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         err: list[str] = []
         # Payroll detail has no independent paid-day count or complete
         # classification. Partial rehire exports must use the approved source.
+        # Both sources are person-level official formats. Never declare only
+        # the latest approved receipt when the month has multiple contracts.
+        if effective_source == "approved":
+            from .employment_period_service import periods_for_employee, payroll_period_intersections
+            try:
+                if len(payroll_period_intersections(periods_for_employee(db,employee.id),start,end))>1:
+                    err.append("mes con múltiples vínculos: requiere rectificación o comunicación específica por contrato")
+            except ValueError as exc:
+                err.append(str(exc))
         if effective_source == "payroll":
             from .employment_period_service import periods_for_employee, payroll_period_intersections
             from .partial_month_salary import partial_interval
