@@ -22,13 +22,13 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
     env = dict(os.environ, DATABASE_URL=raw, MIGRATION_DATABASE_URL=raw, ENVIRONMENT="development")
 
     def startup():
-        result = subprocess.run([sys.executable, "-c", "from app.migration_service import run_migrations; run_migrations()"],
+        result = subprocess.run([sys.executable, "-c", "from app.migration_service import run_migrations, migration_engine; from app.tenant_security import apply_postgres_rls; run_migrations(); apply_postgres_rls(migration_engine)"],
                                 env=env, capture_output=True, text=True, timeout=90)
         assert result.returncode == 0, (result.stdout + result.stderr)[-6000:]
 
     def verify():
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0031_payroll_reconciliation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0032_external_rectifications"
             assert connection.scalar(text("""
                 SELECT count(*) FROM information_schema.tables
                 WHERE table_schema='public' AND table_name IN ('employment_periods','employment_period_salaries','employment_vacation_links')
@@ -42,6 +42,8 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
                 SELECT is_nullable FROM information_schema.columns
                 WHERE table_schema='public' AND table_name='aguinaldos' AND column_name='total_remunerations'
             """)) == "YES"
+            assert connection.scalar(text("SELECT count(*) FROM pg_class WHERE relname='external_salary_rectifications' AND relrowsecurity")) == 1
+            assert connection.scalar(text("SELECT count(*) FROM pg_constraint WHERE conname='uq_external_rectification_batch'")) == 1
             assert connection.scalar(text("SELECT count(*) FROM notice_rule_sets")) == 1
             assert list(connection.execute(text("SELECT max_service_months,notice_days FROM notice_rule_bands ORDER BY position"))) == [(12,30),(60,45),(120,60),(None,90)]
             assert connection.scalar(text("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('notice_rule_sets','notice_rule_bands') AND c.relrowsecurity")) == 2
@@ -49,6 +51,7 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
     startup()  # Fresh metadata + stamp must also install seeds and policies.
     verify()
     with engine.begin() as connection:
+        connection.execute(text("DROP TABLE external_salary_rectifications"))
         connection.execute(text("DROP TABLE employment_payroll_reconciliations"))
         connection.execute(text("DROP TABLE employment_vacation_links"))
         connection.execute(text("DROP TABLE employment_period_salaries"))

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Rectificaciones externas | Digit Laboral{% endblock %}
+{% block page_name %}Rectificaciones externas{% endblock %}
+{% block content %}
+<a class="back-link dark" href="/app/reports/liquidaciones-salarios/{{ item.id }}">← Volver al recibo</a>
+<section class="panel">
+  <div class="panel-head"><div><span>REOP / IPS · TRAZABILIDAD</span><h2>Rectificaciones externas</h2><p>{{ company.legal_name }} · {{ employee.full_name }} · {{ item.reference_period }} · Recibo #{{ item.id }}</p></div></div>
+  <p class="alert">Registro documental interno. El trámite se realiza ante el organismo correspondiente. Registrar una respuesta no modifica ni sustituye el recibo, la nómina o la declaración original. Verificá los importes efectivamente declarados antes de confirmar.</p>
+  {% if original and batches %}
+  <h3>Nuevo expediente</h3>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Presentación original<select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.authority }} · Lote #{{ batch.id }} · {{ batch.external_reference }}</option>{% endfor %}</select></label>
+    {% for key,label in [('gross','Bruto'),('ips_base','Base IPS'),('ips_employee','IPS obrero'),('net','Neto')] %}
+    <label>{{ label }} propuesto (Gs.) · Original {{ original[key]|gs }}<input type="number" name="{{ key }}" min="0" max="2147483647" value="{{ original[key] }}" required></label>
+    {% endfor %}
+    <label>Fundamento documental<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+    <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo haber contrastado el recibo con la declaración original. No implica presentación externa.</label>
+    <button class="btn primary" type="submit">Guardar expediente</button>
+  </form>
+  {% else %}<p>No hay una presentación individual elegible sin expediente. Se exige un recibo aprobado y un lote original identificado con comprobante; no se incluyen lotes mensuales colectivos sin atribución individual.</p>{% endif %}
+</section>
+{% for row in cases %}
+{% set case = row.case %}
+<section class="panel">
+  <div class="panel-head"><div><h3>Expediente #{{ case.id }} · {{ case.authority }}</h3><p>Lote original #{{ case.original_batch_id }} · {{ case.period }}</p></div><strong>{{ case.status }}</strong></div>
+  <p>{{ case.reason }}</p>
+  <div class="table-wrap"><table><thead><tr><th>Concepto</th><th>Original</th><th>Propuesto</th><th>Diferencia</th></tr></thead><tbody>
+  {% for key,label in [('gross','Bruto'),('ips_base','Base IPS'),('ips_employee','IPS obrero'),('net','Neto')] %}
+  <tr><th scope="row">{{ label }}</th><td>{{ row.original[key]|gs }}</td><td>{{ row.proposed[key]|gs }}</td><td>{{ (row.proposed[key]-row.original[key])|gs }}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% if case.status == 'Pendiente' %}
+  <form method="post" enctype="multipart/form-data" class="form-grid" action="/app/reports/liquidaciones-salarios/{{ item.id }}/external-rectifications/{{ case.id }}/outcome">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Resultado informado<select name="outcome" required><option value="Aceptada">Aceptada</option><option value="Rechazada">Rechazada</option></select></label>
+    <label>Referencia oficial<input name="reference" minlength="3" maxlength="160" required></label>
+    <label>Fecha oficial<input type="date" name="official_date" max="{{ today.isoformat() }}" required></label>
+    <label>Comprobante PDF (hasta 5 MB)<input type="file" name="receipt" accept="application/pdf,.pdf" required></label>
+    <label><input type="checkbox" name="acknowledgment" value="confirm" required> Verifiqué que la respuesta corresponde a este organismo, lote y rectificación propuesta.</label>
+    <button class="btn outline" type="submit">Registrar resultado</button>
+  </form>
+  {% else %}
+  <p>Resultado registrado por {{ case.reviewed_by }} · {{ case.official_date|fecha }} · Referencia {{ case.external_reference }}</p>
+  <a class="btn outline" href="/app/reports/liquidaciones-salarios/{{ item.id }}/external-rectifications/{{ case.id }}/receipt">Descargar comprobante</a>
+  <p>Huella SHA-256: {{ case.receipt_sha256 }}</p>
+  {% endif %}
+</section>
+{% else %}<p>Sin expedientes registrados.</p>{% endfor %}
+{% endblock %}

@@ -808,7 +808,9 @@ async def save_calculation(request: Request,
             raise HTTPException(409, "El cálculo de origen no pertenece a esta empresa y funcionario o ya fue sustituido.")
         from .salary_data import validate_rectification_scope
         try:
-            validate_rectification_scope(db,correction_origin,result["period"][:20],data,result)
+            external_evidence=validate_rectification_scope(db,correction_origin,result["period"][:20],data,result)
+            if external_evidence:
+                result["external_rectification_provenance"]=external_evidence
         except ValueError as exc:
             raise HTTPException(409,str(exc)) from None
         if correction_origin.reference_period != result["period"][:20]:
@@ -957,7 +959,7 @@ def rectify_saved_calculation(
         kind="salary",
         company_id=item.company_id, employee_id=item.employee_id or 0,
         month=item.reference_period,
-        rectifies_record_id=str(item.id), rectification_reason="",
+        rectifies_record_id=str(item.id), rectification_reason="", external_rectification_confirmed="",
         attendance_source_id="", attendance_source_sha256="", attendance_override="on",
         prepared_by=user.full_name,
     )
@@ -973,6 +975,7 @@ def copy_saved_calculation(request: Request, record_id: int, user: User = Depend
     # rectificación ni reutiliza por accidente un motivo anterior.
     values.pop("rectifies_record_id", None)
     values.pop("rectification_reason", None)
+    values.pop("external_rectification_confirmed", None)
     if values.get("kind") == "salary":
         # Copying a historical snapshot is explicit; it is not a live source link.
         values.update(attendance_source_id="", attendance_source_sha256="", attendance_override="on")
