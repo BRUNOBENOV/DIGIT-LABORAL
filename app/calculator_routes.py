@@ -287,7 +287,7 @@ def calculate_scoped(data, db, scoped):
             link = validate_professional_period(db, scoped["employee"], data)
             if link is not None:
                 data["employment_period_id"] = str(link.id)
-                if data.get("kind")=="settlement" and link.seniority_from!=link.admission_date:
+                if data.get("kind")=="settlement" and link.seniority_from is not None and link.seniority_from!=link.admission_date:
                     from .recognized_seniority import verify_monetary_seniority
                     from .employment_period_service import periods_for_employee
                     seniority_evidence=verify_monetary_seniority(db,scoped["employee"],link,
