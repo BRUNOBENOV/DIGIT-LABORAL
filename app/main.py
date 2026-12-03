@@ -6295,7 +6295,23 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             vacation = verify_selection(db,db.get(Employee,item.employee_id),saved_inputs)
             if vacation and saved_results.get("vacation_provenance")!={k:vacation[k] for k in ("rows","simple","double","fingerprint")}:
                 raise ValueError("El respaldo vacacional cambió.")
-            current = annotate_annual(professional_calculate(saved_inputs, judicial_evidence_verified=judicial is not None), annual)
+            recognized_start = None
+            if saved_results.get("seniority_provenance") is not None:
+                from .recognized_seniority import verify_monetary_seniority
+                from .employment_period_service import periods_for_employee, validate_professional_period
+                worker = db.get(Employee,item.employee_id)
+                if not worker or worker.company_id!=item.company_id or saved_inputs.get("kind")!="settlement":
+                    raise ValueError("La antigüedad reconocida no corresponde al cálculo.")
+                link = validate_professional_period(db,worker,saved_inputs)
+                if not link:
+                    raise ValueError("Falta vínculo de antigüedad reconocida.")
+                evidence = verify_monetary_seniority(db,worker,link,periods_for_employee(db,worker.id),saved_inputs)
+                if not evidence or evidence!=saved_results["seniority_provenance"]:
+                    raise ValueError("La evidencia de antigüedad o pagos previos cambió.")
+                recognized_start=date.fromisoformat(evidence["recognized_start"])
+            elif item.status not in {"Aprobado","Validado"} and saved_inputs.get("kind")=="settlement" and saved_inputs.get("seniority_reviewed")=="on":
+                raise ValueError("Falta respaldo de la antigüedad reconocida en el resultado; volvé a calcular.")
+            current = annotate_annual(professional_calculate(saved_inputs, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), annual)
         except (ProfessionalCalculationError, ValueError, TypeError) as exc:
             raise HTTPException(409, "No se pudo volver a validar la liquidación con sus entradas guardadas.") from exc
         if saved_inputs.get("kind") == "settlement" and current.get("partial"):
