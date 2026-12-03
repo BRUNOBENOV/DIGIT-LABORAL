@@ -35,6 +35,7 @@ def review_payroll(db, payroll, lines, details):
             LaborOperation.end_date >= start,
             LaborOperation.end_date.is_(None) & (LaborOperation.effective_date >= start))))
     counts = defaultdict(int)
+    attendance_operations = set()
     for op in operations:
         if op.operation_type == "advance":
             payload = object_json(op.payload_json)
@@ -45,6 +46,8 @@ def review_payroll(db, payroll, lines, details):
             if op.status != "Pendiente":
                 continue
         counts[op.employee_id] += 1
+        if op.operation_type != 'advance':
+            attendance_operations.add(op.employee_id)
     vacation_ids = set(db.scalars(select(Vacation.employee_id).where(
         Vacation.employee_id.in_(ids), Vacation.start_date <= end,
         Vacation.end_date >= start, Vacation.status.in_(("Pendiente", "Aprobada", "Completada")))))
@@ -145,4 +148,5 @@ def review_payroll(db, payroll, lines, details):
         else:
             messages.append("Existe liquidación individual aprobada: no emitir un segundo pago.")
     return dict(issues=dict(issues), conflicts=sorted(conflicts), sources=sources,
-                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links, mixed_allocations=mixed_allocations)
+                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links, mixed_allocations=mixed_allocations,
+                attendance_review=attendance_operations | vacation_ids)

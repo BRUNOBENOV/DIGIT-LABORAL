@@ -110,7 +110,12 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
         if worker.admission_date > start or (worker.termination_date and worker.termination_date < end):
             reasons[line.id] = "Ingreso o egreso dentro del mes; revisar tramo."
             continue
-        if line.absences_discount or line.overtime or line.other_discount or set(review["issues"].get(line.id, [])) - {"Sin datos complementarios de asistencia y pago registrados."}:
+        messages = set(review["issues"].get(line.id, [])) - {"Sin datos complementarios de asistencia y pago registrados."}
+        # Advances alone do not change ordinary attendance. Keep the financial
+        # review warning and all closing controls; only decouple its calendar.
+        if "attendance_review" in review and worker.id not in review["attendance_review"]:
+            messages.discard("Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre.")
+        if line.absences_discount or line.other_discount or messages:
             reasons[line.id] = "Novedades o descuentos que requieren revisar asistencia."
             continue
         profile = profiles.get(worker.id)
@@ -132,10 +137,18 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
             common = schedule_choice != "legajo" and (not profile or unknown_profile_value(shift))
             if common:
                 daily, weekly = 8, int(schedule_choice)
-            proposal = calendar_proposal(payroll.period, daily, weekly)
+            try:
+                proposal = calendar_proposal(payroll.period, daily, weekly)
+            except (ValueError, TypeError):
+                # An explicitly chosen common schedule can fill invalid/missing
+                # hours for a daytime worker, not override a valid schedule.
+                if schedule_choice == "legajo" or common:
+                    raise
+                common = True
+                proposal = calendar_proposal(payroll.period, 8, int(schedule_choice))
         except (ValueError, TypeError):
             reasons[line.id] = ("Horario o calendario fuera de la cobertura automática. "
-                                "Si el turno no está confirmado, podés seleccionar una jornada de referencia.")
+                                "Podés seleccionar una jornada de referencia si faltan horas válidas.")
             continue
         proposal["assumed_profile"] = assumed or common
         proposal["schedule_source"] = ("Referencia común seleccionada: confirmar horario y modalidad" if common else
@@ -146,3 +159,47 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
 
 def proposal_digest(proposals):
     return sha256(json.dumps(proposals, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice="legajo"):
+    """Independent, editable date/schedule references for rows not bulk-eligible.
+
+    Never fills protected, approved, mixed or already saved attendance. A partial
+    reference is not a proposal for automatic confirmation or official export.
+    """
+    if payroll.status == "Cerrada":
+        return {}
+    try:
+        first = date.fromisoformat(payroll.period + "-01")
+        last = date(first.year, first.month, monthrange(first.year, first.month)[1])
+    except ValueError:
+        return {}
+    schedule_choice = normalize_schedule_choice(schedule_choice)
+    profiles = {p.employee_id: p for p in db.scalars(select(EmployeeComplianceProfile).where(
+        EmployeeComplianceProfile.employee_id.in_([line.employee_id for line in lines])))}
+    references = {}
+    for line in lines:
+        worker = line.employee
+        if (line.id in proposals or line.id in details or line.id in review["sources"]
+                or line.id in review["conflicts"] or line.id in review.get("mixed_links", {})
+                or worker.company_id != payroll.company_id):
+            continue
+        start = max(first, worker.admission_date)
+        end = min(last, worker.termination_date or last)
+        if start > end:
+            continue
+        ref = dict(start=start.isoformat(), end=end.isoformat(), paid="", days="", hours="")
+        profile = profiles.get(worker.id)
+        full_month = start == first and end == last
+        monthly = monthly_profile_candidate(worker, profile) and "parcial" not in str(worker.contract_type or "").casefold()
+        shift = str(profile.shift or "").strip().casefold() if profile else ""
+        if full_month and monthly and not line.absences_discount and not line.other_discount and worker.id not in review.get("attendance_review", set()):
+            ref["paid"] = 30
+            if (unknown_profile_value(shift) or shift in {"diurno", "diurna"}) and not (profile and has_night_schedule(profile.work_schedule)):
+                try:
+                    p = calendar_proposal(payroll.period, profile.daily_hours if profile else 8, profile.weekly_hours if profile else 48)
+                    ref.update(days=p["days"], hours=p["hours"])
+                except (ValueError, TypeError):
+                    pass
+        references[line.id] = ref
+    return references

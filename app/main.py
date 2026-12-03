@@ -8975,12 +8975,13 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     from .payroll_review import review_payroll
     review = review_payroll(db, payroll, lines, details)
-    from .payroll_calendar import proposals_for_payroll, proposal_digest, normalize_schedule_choice
+    from .payroll_calendar import proposals_for_payroll, proposal_digest, normalize_schedule_choice, calendar_reference_fields
     schedule_choice = normalize_schedule_choice(request.query_params.get("schedule_choice", "legajo"))
     calendar_reasons = {}
     proposals = proposals_for_payroll(db, payroll, lines, details, review, reasons=calendar_reasons, schedule_choice=schedule_choice)
+    references = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice)
     return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
-                  calendar_proposals=proposals, calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
+                  calendar_proposals=proposals, calendar_references=references, calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
 
 
 @app.post("/app/payrolls/{payroll_id}/confirm-calendar")
