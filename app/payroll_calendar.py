@@ -55,7 +55,19 @@ def monthly_salary_type(value):
     return str(value or "").strip().casefold() in {"mensual", "mensualero", "mensualizado", "sueldo mensual"}
 
 
-def proposals_for_payroll(db, payroll, lines, details, review):
+def unknown_profile_value(value):
+    return str(value or "").strip().casefold() in {"", "no especificado", "no especificada", "no informado", "no informada", "sin dato", "sin especificar", "-"}
+
+
+def monthly_profile_candidate(worker, profile):
+    # Unknown DOS values may be proposed, never silently classified as verified.
+    values = [worker.payment_frequency]
+    if profile:
+        values.append(profile.salary_type)
+    return all(monthly_salary_type(value) or unknown_profile_value(value) for value in values)
+
+
+def proposals_for_payroll(db, payroll, lines, details, review, reasons=None):
     if payroll.status == "Cerrada" or not lines:
         return {}
     try:
@@ -66,29 +78,41 @@ def proposals_for_payroll(db, payroll, lines, details, review):
     profiles = {p.employee_id: p for p in db.scalars(select(EmployeeComplianceProfile).where(
         EmployeeComplianceProfile.employee_id.in_([line.employee_id for line in lines])))}
     proposals = {}
+    if reasons is None:
+        reasons = {}
     for line in lines:
         worker = line.employee
-        if (line.id in details or line.id in review["sources"] or line.id in review["conflicts"]
-                or line.id in review.get("mixed_links", {})
-                or worker.company_id != payroll.company_id or worker.admission_date > start
-                or (worker.termination_date and worker.termination_date < end)
-                or line.absences_discount or line.overtime or line.other_discount):
+        if line.id in details:
+            reasons[line.id] = "Ya tiene datos guardados; no se sobrescriben."
             continue
-        if set(review["issues"].get(line.id, [])) - {"Sin datos complementarios de asistencia y pago registrados."}:
+        if (line.id in review["sources"] or line.id in review["conflicts"] or line.id in review.get("mixed_links", {})
+                or worker.company_id != payroll.company_id):
+            reasons[line.id] = "Recibo aprobado o vínculo que requiere conciliación."
+            continue
+        if worker.admission_date > start or (worker.termination_date and worker.termination_date < end):
+            reasons[line.id] = "Ingreso o egreso dentro del mes; revisar tramo."
+            continue
+        if line.absences_discount or line.overtime or line.other_discount or set(review["issues"].get(line.id, [])) - {"Sin datos complementarios de asistencia y pago registrados."}:
+            reasons[line.id] = "Novedades o descuentos que requieren revisar asistencia."
             continue
         profile = profiles.get(worker.id)
-        if not monthly_salary_type(profile.salary_type if profile else worker.payment_frequency):
+        if not monthly_profile_candidate(worker, profile) or "parcial" in str(worker.contract_type or "").casefold():
+            reasons[line.id] = "Modalidad no mensual o contrato parcial."
             continue
-        if "parcial" in str(worker.contract_type or "").casefold():
-            continue
-        if profile and str(profile.shift or "").strip().casefold() not in {"diurno", "diurna"}:
+        shift = str(profile.shift or "").strip().casefold() if profile else ""
+        if (not unknown_profile_value(shift) and shift not in {"diurno", "diurna"}) or (profile and "noche:" in str(profile.work_schedule or "").casefold()):
+            reasons[line.id] = "Turno especial o nocturno; revisar horario."
             continue
         try:
             proposal = calendar_proposal(payroll.period, profile.daily_hours if profile else 8,
                                          profile.weekly_hours if profile else 48)
         except (ValueError, TypeError):
+            reasons[line.id] = "Horario o calendario fuera de la cobertura automática."
             continue
-        proposal["schedule_source"] = "Legajo: jornada diurna" if profile else "Referencia: 8 h, lunes a sábado"
+        assumed = (not profile or unknown_profile_value(worker.payment_frequency)
+                   or unknown_profile_value(profile.salary_type) or unknown_profile_value(shift))
+        proposal["assumed_profile"] = assumed
+        proposal["schedule_source"] = "Referencia provisional: confirmar modalidad mensual y horario" if assumed else "Legajo: jornada diurna"
         proposals[line.id] = proposal
     return proposals
 
