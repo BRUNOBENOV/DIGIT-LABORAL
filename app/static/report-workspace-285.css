@@ -1,0 +1,26 @@
+/* Report workspace improvements; preserve printed output and saved amounts. */
+@media screen {
+  .app-body .reports-search .report-search-label {display:block;margin-bottom:5px;font-size:.78rem;font-weight:700;color:#344863}
+  .app-body .reports-toolbar {align-items:flex-end}
+  .app-body #reportSearchClear[hidden],.app-body [data-report-dirty][hidden] {display:none!important}
+  .app-body .report-module-card:focus-visible {outline:3px solid #6d99e2;outline-offset:3px}
+  .app-body .report-module-card h3 {font-size:.96rem;line-height:1.35}
+  .app-body .report-module-card p {font-size:.8rem;color:#4b5e77}
+  .app-body .report-detail-filters label {font-size:.77rem;color:#425674}
+  .app-body .report-detail-filters :is(input,select) {min-height:38px}
+  .app-body .report-applied {display:grid;gap:8px;padding:12px 14px;border:1px solid #dce5f1;border-radius:11px;background:#fff;margin:12px 0;color:#344863;font-size:.8rem}
+  .app-body .report-applied-items {display:flex;flex-wrap:wrap;gap:7px}
+  .app-body .report-applied-items span {background:#f1f5fb;border:1px solid #e0e8f3;border-radius:6px;padding:4px 8px;overflow-wrap:anywhere}
+  .app-body [data-report-dirty] {margin:0;color:#87460d;font-weight:700}
+  .app-body .report-detail-actions [aria-disabled="true"] {opacity:.55;cursor:not-allowed}
+  .app-body .report-total-panel {margin:12px 0}
+  .app-body .report-total-panel h2 {font-size:1rem}
+  .app-body .report-total-panel p {font-size:.8rem;color:#4b5e77}
+  .app-body .report-total-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:10px}
+  .app-body .report-total-item {border:1px solid #dce5f1;border-radius:9px;padding:11px;min-width:0;background:#f8fafd}
+  .app-body .report-total-item small {display:block;color:#4b5e77;font-size:.76rem}
+  .app-body .report-total-item strong {display:block;margin-top:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;color:#17304f}
+  .app-body .report-data-table td {font-size:.8rem}
+  @media(prefers-reduced-motion:reduce) {.app-body .report-module-card {transition:none!important}.app-body .report-module-card:hover {transform:none}}
+}
+@media print {.report-applied [data-report-dirty]{display:none!important}.report-applied-items{display:flex;flex-wrap:wrap;gap:6px}.report-total-grid{display:flex;flex-wrap:wrap;gap:14px}.report-total-item strong{display:block;font-variant-numeric:tabular-nums}}
