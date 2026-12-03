@@ -107,7 +107,7 @@ def record_outcome(db, *, case_id, item_id, allowed_company_ids, outcome, refere
     batch = db.get(IntegrationBatch, case.original_batch_id)
     if not item or item.company_id != case.company_id or calculation_fingerprint(item)!=case.original_fingerprint:
         raise ValueError("La evidencia original cambió; requiere revisión.")
-    if not eligible_batch(batch,item) and (not case.original_batch_fingerprint or collective_hash(db,batch,item)!=case.original_batch_fingerprint):
+    if (case.original_batch_fingerprint and collective_hash(db,batch,item)!=case.original_batch_fingerprint) or (not case.original_batch_fingerprint and not eligible_batch(batch,item)):
         raise ValueError("La evidencia original cambió; requiere revisión.")
     if outcome not in ("Aceptada", "Rechazada"):
         raise ValueError("Resultado externo inválido.")
@@ -130,9 +130,9 @@ def record_outcome(db, *, case_id, item_id, allowed_company_ids, outcome, refere
 
 
 def verify_external_replacement(db, origin, target_inputs, target_result):
-    """Authorize only the exact accepted same-month correction of individual declarations.
+    """Authorize the exact accepted same-month correction of attributed declarations.
 
-    Collective batches and existing payroll lines require separate reconciliation;
+    Unattributed collective batches and existing payroll lines require separate reconciliation;
     evidence is never treated as permission to submit a second declaration.
     """
     from types import SimpleNamespace
@@ -187,7 +187,8 @@ def verify_external_replacement(db, origin, target_inputs, target_result):
                 or sha256(case.receipt_bytes).hexdigest()!=case.receipt_sha256):
             raise ValueError("Falta rectificación externa aceptada con importes coincidentes para "+batch.authority+".")
         evidence.append(dict(case_id=case.id,batch_id=batch.id,authority=case.authority,
-            receipt_sha256=case.receipt_sha256,reference=case.external_reference))
+            receipt_sha256=case.receipt_sha256,reference=case.external_reference,
+            **({"original_batch_fingerprint":collective_fingerprint} if collective_fingerprint else {})))
     if not evidence:
         raise ValueError("No se encontró evidencia de rectificación externa aceptada.")
     return sorted(evidence,key=lambda row:row["batch_id"])
