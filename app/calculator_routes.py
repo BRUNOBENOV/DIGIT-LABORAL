@@ -1258,6 +1258,7 @@ def payroll_result(payroll, line, detail=None):
         earnings=earnings, deductions=deductions, gross=gross, discounts=total, net=line.net,
         net_label="Neto a percibir", partial=False, employer_cost=None, copies=2,
         facts=([dict(label="Jornadas trabajadas", value=str(detail.days_worked)),
+                *([dict(label="Días remunerados", value=str(detail.days_paid))] if getattr(detail,"days_paid",None) is not None else []),
                 dict(label="Horas ordinarias registradas", value=str(detail.hours_worked)),
                 *([dict(label="Período de asistencia", value=f"{detail.period_start:%d/%m/%Y} al {detail.period_end:%d/%m/%Y}")] if detail.period_start and detail.period_end else [])] if detail else []),
         warnings=(["Completá las jornadas trabajadas antes de firmar el recibo (art. 235)."] if not detail else
