@@ -120,3 +120,22 @@ def test_mixed_draft_preserves_rounding_difference_instead_of_recalculating():
     assert not draft["ready"]
     assert draft["totals"]["ips_employee"]==180002
     assert any("redondeada" in err for err in draft["errors"])
+
+
+def test_receipt_backed_allocation_rejects_changed_sources_and_amounts():
+    import pytest
+    from app.mixed_payroll_sources import matching_allocation_proposal, verify_allocation_proposal
+    from app.mixed_payroll_draft import prepare_mixed_payroll
+    report=inventory(receipt(old,1),receipt(new,2))
+    allocation=dict(can_confirm=True,snapshot=dict(report["totals"]),
+        intervals=[{k:r[k] for k in ("employment_period_id","start","end")} for r in report["rows"]])
+    rows=list(matching_allocation_proposal(report,allocation).values())
+    fingerprint=prepare_mixed_payroll(report)["fingerprint"]
+    assert verify_allocation_proposal(report,allocation,rows,fingerprint)==fingerprint
+    changed=inventory(receipt(old,3),receipt(new,2))
+    with pytest.raises(ValueError,match="cambiaron"):
+        verify_allocation_proposal(changed,allocation,rows,fingerprint)
+    with pytest.raises(ValueError,match="no coincide"):
+        verify_allocation_proposal(report,allocation,[rows[0]|{"gross":999999},rows[1]],fingerprint)
+    with pytest.raises(ValueError,match="no coincide"):
+        verify_allocation_proposal(report,allocation,[rows[0],rows[0]],fingerprint)
