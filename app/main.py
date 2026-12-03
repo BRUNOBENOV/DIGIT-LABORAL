@@ -6402,6 +6402,19 @@ def calculation_status(
                 old_id = int(stored_inputs.get("rectifies_record_id") or 0)
             except (ValueError, TypeError):
                 raise HTTPException(409, "El enlace al cálculo original es inválido.") from None
+            if stored_inputs.get("mixed_link_mode")=="on" and item.status not in {"Aprobado","Validado"}:
+                from .salary_data import salary_query, object_json, APPROVED
+                db.scalar(select(Employee).where(Employee.id==item.employee_id).with_for_update())
+                selected=str(stored_inputs.get("employment_period_id") or "")
+                for prior in db.scalars(salary_query(item.company_id,item.reference_period,item.employee_id)):
+                    if prior.id==item.id or prior.status not in APPROVED:
+                        continue
+                    pid=object_json(prior.input_json).get("employment_period_id")
+                    saved=object_json(prior.result_json).get("employment_period_id")
+                    if type(saved) is not int or str(pid)!=str(saved):
+                        raise HTTPException(409,"Existe un recibo aprobado sin vínculo inequívoco.")
+                    if str(pid)==selected and prior.id!=old_id:
+                        raise HTTPException(409,"Este vínculo ya tiene un recibo aprobado. Rectificá desde el original.")
             if old_id:
                 origin = db.get(CalculationRecord, old_id)
                 if (

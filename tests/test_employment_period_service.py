@@ -242,3 +242,33 @@ def test_dossier_shows_saved_periods_and_blocks_legacy_salary_and_admission_edit
     db.expire_all()
     assert worker.admission_date == date(2018, 1, 1)
     assert settlement.approved_amount == 900000
+
+
+def test_explicit_mixed_salary_requires_documented_salary_and_independent_attendance(web_case):
+    from app.employment_period_service import validate_professional_period
+    from app.models import EmploymentPeriodSalary, EmployeeExit
+    db,company,worker,_,settlement=closed_worker(web_case)
+    exit_record=db.get(EmployeeExit,settlement.employee_exit_id)
+    exit_record.effective_date=date(2026,1,10)
+    worker.termination_date=exit_record.effective_date
+    db.commit()
+    proposal(db,company,worker,new_admission=date(2026,1,20))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    old.seniority_from=old.admission_date
+    new.status="Vigente";new.seniority_from=new.admission_date
+    worker.status="Activo";worker.admission_date=new.admission_date;worker.termination_date=None
+    db.add(EmploymentPeriodSalary(employment_period_id=old.id,effective_from=old.admission_date,
+        amount=3500000,source="Recibo original",created_by="qa@example.invalid"))
+    db.commit()
+    data=dict(kind="salary",month="2026-01",mixed_link_mode="on",employment_period_id=str(old.id),
+        pay_basis="monthly",salary="3500000",mixed_regime_confirmed="on",
+        period_start="2026-01-01",period_end="2026-01-10",days_paid="10",days_worked="8",
+        partial_link_reviewed="on",partial_link_evidence="Contrato y marcaciones originales")
+    assert validate_professional_period(db,worker,data).id==old.id
+    for change in (dict(salary="4000000"),dict(attendance_source_id="1"),
+                   dict(advances_confirmed="on"),dict(period_end="2026-01-31"),
+                   dict(mixed_regime_confirmed=""),dict(employment_period_id=str(new.id))):
+        with pytest.raises(ValueError):
+            validate_professional_period(db,worker,data|change)
+    assert worker.admission_date==date(2026,1,20) and settlement.approved_amount==900000

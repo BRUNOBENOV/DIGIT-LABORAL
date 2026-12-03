@@ -105,7 +105,9 @@ def private_context(db, user, data, *, include_ui=True):
         data.update(employer=company.legal_name, ruc=company.ruc)
     salary_history = employee_salary_history(db, employee.id) if employee else []
     if employee:
-        data.update(employee=employee.full_name, ci=employee.document_number, position=employee.position)
+        data.update(employee=employee.full_name, ci=employee.document_number)
+        if data.get("mixed_link_mode")!="on":
+            data["position"]=employee.position
     judicial_documents = judicial_document_choices(db, employee, data.get("judicial_document_id")) if include_ui and employee and data.get("kind") == "settlement" else []
     return dict(private=True, companies=companies, employees=employees, company=company,
                 employee=employee, company_id=company_id, employee_id=employee_id, history=history,
@@ -119,6 +121,9 @@ def add_salary_period_warnings(result, db, scoped, data):
     represent only one base amount, so the result must remain subject to review.
     """
     if result.get("kind") != "salary" or not scoped.get("employee"):
+        return result
+    if data.get("mixed_link_mode")=="on":
+        result.setdefault("warnings",[]).append("Recibo por vínculo: conciliá pagos de egreso, anticipos y novedades de este tramo. No acredita un nuevo pago ni una declaración oficial.")
         return result
     try:
         period_start = date.fromisoformat(str(result.get("period", "")) + "-01")
@@ -286,6 +291,8 @@ def calculate_scoped(data, db, scoped):
             link = validate_professional_period(db, scoped["employee"], data)
             if link is not None:
                 data["employment_period_id"] = str(link.id)
+                if data.get("mixed_link_mode")=="on":
+                    data["position"]=link.position
             else:
                 data.pop("employment_period_id", None)
         except (ValueError, TypeError) as exc:
@@ -298,7 +305,7 @@ def calculate_scoped(data, db, scoped):
         data["salary_legal_rule"] = "2026-11-30"
     novelties = None
     advance_proposal = None
-    if data.get("kind") == "salary" and scoped.get("employee"):
+    if data.get("kind") == "salary" and scoped.get("employee") and data.get("mixed_link_mode")!="on":
         advance_proposal = verify_advance_proposal(db, scoped["employee"].company_id, scoped["employee"].id, data)
         try:
             novelties = salary_novelties(
@@ -498,7 +505,7 @@ async def accounting_salary_audit_upload(
 
 @router.get("/app/liquidaciones")
 def professional_page(request: Request, tipo: str = "settlement", company_id: OptionalQueryId = None, employee_id: OptionalQueryId = None, exit_id: OptionalQueryId = None,
-                      month: str = "", calculation_id: OptionalQueryId = None,
+                      month: str = "", calculation_id: OptionalQueryId = None, employment_period_id: OptionalQueryId = None,
                       user: User = Depends(core.require_user), db: Session = Depends(core.get_db)):
     allowed_company_ids = core.company_ids_for_user(db, user)
     company_id, employee_id = core.default_labor_context(
@@ -509,6 +516,8 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
         if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", month):
             raise HTTPException(422, "Seleccioná un mes válido.")
         values["month"] = month
+    if employment_period_id and (tipo!="salary" or not month or calculation_id or not employee_id):
+        raise HTTPException(422,"Seleccioná funcionario, mes y vínculo para el cálculo salarial independiente.")
     if calculation_id:
         if user.role not in {"administrador", "contador", "auxiliar"}:
             raise HTTPException(403, "No tenés permiso para cargar un cálculo salarial de origen.")
@@ -584,7 +593,20 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                             days_paid="",days_worked="")
                 except (ValueError,TypeError):
                     pass
-        if tipo == "salary" and user.role in {"administrador", "contador", "auxiliar"}:
+        if tipo=="salary" and employment_period_id:
+            if user.role not in {"administrador","contador","auxiliar"}:
+                raise HTTPException(403,"Sin permiso para preparar recibos por vínculo.")
+            from .employment_period_service import mixed_salary_context
+            try:
+                link,interval,base=mixed_salary_context(db,employee,month,employment_period_id)
+            except (ValueError,TypeError) as exc:
+                raise HTTPException(409,str(exc)) from None
+            values.update(mixed_link_mode="on",employment_period_id=str(link.id),
+                position=link.position,salary=str(base),pay_basis="monthly",apply_ips="",
+                days_paid="",days_worked="",hours_worked="",payment_method="",
+                period_start=interval["start"].isoformat(),period_end=interval["end"].isoformat(),
+                attendance_source_id="",attendance_source_sha256="")
+        if tipo == "salary" and not employment_period_id and user.role in {"administrador", "contador", "auxiliar"}:
             try:
                 attendance = attendance_proposal(db, employee.company_id, employee.id, values["month"])
             except ValueError as exc:

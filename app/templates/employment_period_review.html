@@ -133,6 +133,9 @@
       <div><div><b>Vínculo #{{ row.employment_period_id }} · {{ row.start|fecha }} a {{ row.end|fecha }}</b>
       <small>{{ row.status }}{% if row.receipt_id %} · Recibo #{{ row.receipt_id }}{% endif %}</small>
       {% if row.issue %}<small>{{ row.issue }}</small>{% endif %}
+      {% if row.receipt_id %}<a class="btn outline" href="/app/liquidaciones/{{ row.receipt_id }}">Abrir recibo guardado</a>{% endif %}
+      {% if row.status != 'Verificado' and user.role in ['administrador','contador','auxiliar'] and review.payroll_status != 'Cerrada' %}
+      <a class="btn outline" href="/app/liquidaciones?tipo=salary&amp;company_id={{ review.employee.company_id }}&amp;employee_id={{ review.employee.id }}&amp;month={{ selected_month }}&amp;employment_period_id={{ row.employment_period_id }}">Calcular recibo de este vínculo</a>{% endif %}
       {% if row.amounts %}<small>Bruto Gs. {{ row.amounts.gross|gs }} · IPS Gs. {{ row.amounts.ips_employee|gs }} · Neto Gs. {{ row.amounts.net|gs }}</small>{% endif %}
       </div></div>
     {% endfor %}

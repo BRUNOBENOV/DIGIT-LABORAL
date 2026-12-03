@@ -195,6 +195,9 @@ def validate_rectification_scope(db, origin, target_period, target_inputs, targe
         last=first.replace(day=monthrange(first.year,first.month)[1])
         matches=payroll_period_intersections(effective,first,last)
         if len(matches)!=1:
+            if (len(matches)>1 and month==origin.reference_period
+                    and type(saved) is int and any(r["employment_period_id"]==saved for r in matches)):
+                return saved
             raise ValueError("La rectificación requiere un único vínculo efectivo en cada mes.")
         pid=matches[0]["employment_period_id"]
         if saved is not None and saved!=pid:

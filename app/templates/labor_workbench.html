@@ -44,7 +44,12 @@
 <form id="labor-form" method="post" action="{{ '/app/liquidaciones/calcular' if private else '/herramientas/calcular' }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if private and kind == 'salary' %}
-      <details class="panel" {% if values.partial_link_reviewed %}open{% endif %}>
+      {% if values.mixed_link_mode == 'on' %}
+      <input type="hidden" name="mixed_link_mode" value="on"><input type="hidden" name="employment_period_id" value="{{ values.employment_period_id }}">
+      <p class="dl-alert">Recibo independiente · Vínculo #{{ values.employment_period_id }}. No se arrastran novedades de otro tramo.</p>
+      <label><input type="checkbox" name="mixed_regime_confirmed" {% if values.mixed_regime_confirmed == 'on' %}checked{% endif %} required> Confirmo modalidad mensual, condición IPS y conceptos de este vínculo según respaldo; revisé que no duplique importes de egreso ni pagos previos.</label>
+      {% endif %}
+      <details class="panel" {% if values.partial_link_reviewed or values.mixed_link_mode == 'on' %}open{% endif %}>
         <summary>Respaldo de salario en vínculo parcial</summary>
         <p>Solo para el mes parcial de un vínculo laboral registrado. Verificá fechas, días remunerados y jornadas reales; no se presumen días automáticamente.</p>
         <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo el tramo y los días con respaldo documental.</label>
@@ -401,7 +406,7 @@
 })();
 </script>
 {% endif %}
-{% if private and kind == 'salary' %}<script src="{{ url_for('static', path='salary-attendance.js') }}?v={{ app_version }}" defer></script><script src="{{ url_for('static', path='salary-novelties.js') }}?v={{ app_version }}-novedades2" defer></script>{% endif %}
+{% if private and kind == 'salary' and values.mixed_link_mode != 'on' %}<script src="{{ url_for('static', path='salary-attendance.js') }}?v={{ app_version }}" defer></script><script src="{{ url_for('static', path='salary-novelties.js') }}?v={{ app_version }}-novedades2" defer></script>{% endif %}
 {% endmacro %}
 {% block content %}{{ workbench() }}{% endblock %}
 {% block public_content %}{% include "labor_public_nav.html" %}{{ workbench() }}{% include "labor_public_footer.html" %}{% endblock %}
