@@ -1858,7 +1858,7 @@ def logout(request: Request):
 
 @app.get("/app", response_class=HTMLResponse)
 def dashboard(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db),
-              work_period: str = "", work_filter: str = "pending", work_page: int = 1):
+              work_period: str = "", work_filter: str = "pending", work_page: int = 1, work_q: str = ""):
     if user.role == "superadmin":
         return RedirectResponse("/admin", status_code=303)
     company_ids = company_ids_for_user(db, user)
@@ -1982,10 +1982,14 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
                   (work_filter=="pending" and r["priority"]<2) or
                   (work_filter=="critical" and r["priority"]==0) or
                   (work_filter=="complete" and r["priority"]==2 and r["expected"]>0)]
+        work_q=work_q.strip()[:120]
+        if work_q:
+            term=work_q.casefold()
+            filtered=[r for r in filtered if term in r["name"].casefold() or term in str(r["code"] or "").casefold()]
         pages=max(1,(len(filtered)+19)//20)
         work_page=max(1,min(work_page,pages))
         monthly_work.update(visible=filtered[(work_page-1)*20:work_page*20],filtered_count=len(filtered),
-                            page=work_page,pages=pages,filter=work_filter,today=today)
+                            page=work_page,pages=pages,filter=work_filter,today=today,query=work_q)
     return render(
         request,
         "dashboard.html",
@@ -9599,20 +9603,12 @@ def create_vacation(
         raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
     item = Vacation(employee_id=employee_id, period_year=period_year, entitled_days=entitled_days, used_days=used_days, start_date=start_date, end_date=end_date, status=status_value, notes=notes.strip(),
                     paid_amount=int(paid_amount.strip()) if paid_amount.strip() else None, payment_date=paid_on)
-    from .employment_period_service import periods_for_employee
-    from .employment_period_review import vacation_candidates
     from .models import EmploymentVacationLink
-    from .vacation_control import INACTIVE
-    period_rows = periods_for_employee(db, employee.id)
-    vacation_link_id = None
-    if period_rows and status_value not in INACTIVE:
-        active = [p for p in period_rows if p.status=="Vigente"]
-        if (len(active)!=1 or employee.status!="Activo"
-                or active[0].admission_date!=employee.admission_date
-                or active[0].seniority_from!=active[0].admission_date
-                or vacation_candidates(period_rows,item)!=[active[0].id]):
-            raise HTTPException(409, "El nuevo movimiento requiere un único vínculo vigente y un aniversario inequívoco.")
-        vacation_link_id=active[0].id
+    from .vacation_control import current_vacation_link
+    try:
+        vacation_link_id=current_vacation_link(db,employee,item)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
     db.add(item)
     db.flush()
     if vacation_link_id is not None:
@@ -12709,6 +12705,10 @@ async def api_create_vacation(
     if not isinstance(payload, dict):
         raise HTTPException(422, "El cuerpo debe ser un objeto JSON.")
     employee = _employee_in_user_scope(db, user, _api_int(payload.get("employee_id"), "employee_id", minimum=1))
+    employee = db.scalar(select(Employee).where(Employee.id==employee.id,
+        Employee.company_id.in_(company_ids_for_user(db,user))).with_for_update().execution_options(populate_existing=True))
+    if employee is None:
+        raise HTTPException(404,"Funcionario no encontrado.")
     today = current_paraguay_date()
     year = _api_int(payload.get("period_year", today.year), "period_year", minimum=1990, maximum=today.year + 2)
     entitled = _api_int(payload.get("entitled_days", 0), "entitled_days", maximum=365)
@@ -12739,14 +12739,24 @@ async def api_create_vacation(
     item = Vacation(employee_id=employee.id, period_year=year, entitled_days=entitled, used_days=used,
                     start_date=start, end_date=end, status=status_value, notes=notes,
                     paid_amount=payment_amount, payment_date=payment_on)
+    from .models import EmploymentVacationLink
+    from .vacation_control import current_vacation_link
+    try:
+        vacation_link_id=current_vacation_link(db,employee,item)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
     db.add(item)
     db.flush()
+    if vacation_link_id is not None:
+        db.add(EmploymentVacationLink(employment_period_id=vacation_link_id,vacation_id=item.id,
+            reason="Movimiento nuevo registrado en el vínculo vigente por API",created_by=user.email))
     if start:
         ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id,
             authority="REOP", event_type="Vacaciones", event_date=start, due_date=None,
             payload={"vacation_id": item.id, "period_year": year, "end_date": end.isoformat() if end else "",
-                     "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else ""},
+                     "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else "",
+                     **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
         )
     write_audit(db, user, "crear_api", "vacaciones", str(item.id), employee.full_name)
@@ -12788,17 +12798,25 @@ async def api_update_vacation(
     notes = str(payload.get("notes", item.notes or "")).strip()
     if len(notes) > 3000:
         raise HTTPException(422, "Las observaciones superan el máximo de 3.000 caracteres.")
+    paid_amount=item.paid_amount
+    payment_date=item.payment_date
     if "paid_amount" in payload:
         amount_value = payload["paid_amount"]
-        item.paid_amount = (_api_int(amount_value, "paid_amount", maximum=1000000000000)
+        paid_amount = (_api_int(amount_value, "paid_amount", maximum=1000000000000)
                             if amount_value is not None else None)
     if "payment_date" in payload:
-        item.payment_date = _api_date(payload["payment_date"], "payment_date")
-    if item.paid_amount and not item.payment_date:
+        payment_date = _api_date(payload["payment_date"], "payment_date")
+    if paid_amount and not payment_date:
         raise HTTPException(422, "La fecha de pago es obligatoria cuando hay pago vacacional.")
-    from .vacation_control import duplicate_go
+    from types import SimpleNamespace
+    from .vacation_control import duplicate_go, validate_vacation_api_change
+    try:
+        validate_vacation_api_change(db,item,SimpleNamespace(period_year=year,start_date=start,end_date=end,status=status_value))
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
     if duplicate_go(db, item.employee_id, start, end, status_value, exclude_id=item.id):
         raise HTTPException(409, "Ya existe otro goce aprobado o completado con las mismas fechas.")
+    item.paid_amount,item.payment_date=paid_amount,payment_date
     item.period_year, item.entitled_days, item.used_days = year, entitled, used
     item.start_date, item.end_date, item.status, item.notes = start, end, status_value, notes
     from .vacation_salary_link import synchronize_vacation_draft
@@ -12820,6 +12838,11 @@ def api_cancel_vacation(
         raise HTTPException(404, "Registro de vacaciones no encontrado.")
     if item.status == "Completada":
         raise HTTPException(409, "No se puede cancelar un periodo completado; conservá la trazabilidad.")
+    from .vacation_control import validate_vacation_api_change
+    try:
+        validate_vacation_api_change(db,item,item)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
     item.status = "Cancelada"
     write_audit(db, user, "cancelar_api", "vacaciones", str(item.id), item.employee.full_name)
     db.commit()
