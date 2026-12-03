@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0032_external_salary_rectifications"
+revision = "0032_external_rectifications"
 down_revision = "0031_payroll_reconciliation"
 branch_labels = None
 depends_on = None
