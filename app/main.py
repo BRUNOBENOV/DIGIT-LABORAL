@@ -8874,6 +8874,80 @@ def create_payroll(
     return RedirectResponse(f"/app/payrolls/{payroll.id}", status_code=303)
 
 
+@app.post("/app/payrolls/{payroll_id}/delete")
+def delete_payroll_draft(
+    payroll_id: int,
+    reason: Annotated[str, Form()],
+    confirmed: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador")),
+    db: Session = Depends(get_db),
+):
+    """Discard an unpublished working draft, not an approved salary or official record."""
+    from .models import EmploymentPayrollReconciliation
+    from .salary_data import official_salary_period_submitted, object_json
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404, "Nómina no encontrada.")
+    def blocked(code):
+        db.rollback()
+        return RedirectResponse(f"/app/payrolls?delete_error={code}", status_code=303)
+    reason = clean_text(reason or "", max_length=500).strip()
+    if confirmed != "si" or len(reason) < 8:
+        return blocked("confirmation")
+    if payroll.status != "Borrador" or payroll.closed_at is not None:
+        return blocked("state")
+    if official_salary_period_submitted(db, payroll.company_id, payroll.period):
+        return blocked("external")
+    # A prepared or validated salary batch may already exist outside Digit.
+    # Conservatively protect the period until the batch is resolved.
+    if db.scalar(select(IntegrationBatch.id).where(
+        IntegrationBatch.company_id == payroll.company_id,
+        IntegrationBatch.period == payroll.period,
+        IntegrationBatch.authority.in_(("REOP", "REI")),
+        IntegrationBatch.batch_type == "Importación de salarios",
+        or_(IntegrationBatch.status.notin_(("Anulado", "Cancelado")),
+            IntegrationBatch.external_reference != "",
+            IntegrationBatch.receipt_storage_key != "",
+            IntegrationBatch.receipt_bytes.is_not(None),
+            IntegrationBatch.submitted_at.is_not(None)),
+    ).limit(1)) is not None:
+        return blocked("external")
+    # Identify automatic events by exact payroll provenance, not by worker/month.
+    candidates = list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.company_id == payroll.company_id,
+        or_(ComplianceEvent.source_key.startswith(f"payroll:{payroll.id}:"),
+            ComplianceEvent.event_type.in_(("Liquidación salarial", "Declaración salarial"))),
+    ).with_for_update()))
+    events = [event for event in candidates if
+        (event.source_key or "").startswith(f"payroll:{payroll.id}:")
+        or (object_json(event.payload_json).get("generated_automatically") is True
+            and str(object_json(event.payload_json).get("payroll_id")) == str(payroll.id))]
+    if any(event.status != "Borrador" or event.batch_id is not None
+           or event.external_reference or event.receipt_storage_key or event.submitted_at
+           or event.approved_by for event in events):
+        return blocked("external")
+    line_ids = select(PayrollLine.id).where(PayrollLine.payroll_id == payroll.id)
+    if db.scalar(select(EmploymentPayrollReconciliation.id).where(
+        EmploymentPayrollReconciliation.payroll_line_id.in_(line_ids)).limit(1)) is not None:
+        return blocked("reconciliation")
+    details = list(db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_(line_ids))))
+    lines = list(payroll.lines)
+    snapshot = (f"Empresa={payroll.company_id}; período={payroll.period}; funcionarios={len(lines)}; "
+                f"bruto={payroll.total_gross}; IPS={payroll.total_ips_employee}; "
+                f"descuentos={payroll.total_discounts}; neto={payroll.total_net}; "
+                f"comunicaciones borrador retiradas={len(events)}; motivo={reason}")
+    for event in events:
+        db.delete(event)
+    for detail in details:
+        db.delete(detail)
+    db.flush()
+    write_audit(db, user, "eliminar", "liquidacion_mensual", str(payroll.id), snapshot)
+    db.delete(payroll)  # ORM cascade removes only its own draft lines.
+    db.commit()
+    return RedirectResponse("/app/payrolls?payroll_deleted=1", status_code=303)
+
+
 @app.get("/app/payrolls/{payroll_id}", response_class=HTMLResponse)
 def payroll_detail(request: Request, payroll_id: int, user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa")), db: Session = Depends(get_db)):
     payroll = db.get(Payroll, payroll_id)
