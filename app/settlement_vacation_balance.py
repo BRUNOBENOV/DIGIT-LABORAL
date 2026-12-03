@@ -13,6 +13,43 @@ from .vacation_integration import INACTIVE, is_integrated
 from .unified_labor_history import vacation_period_dates
 
 
+def match_legacy_vacation_sources(events, records, period_contexts):
+    """Associate DOS evidence only with an exact, uniquely confirmed movement.
+
+    Compare the recorded period, actual dates and days. Do not infer payment
+    or attribute an unmatched source to the latest contract.
+    """
+    matched = {}
+    errors = []
+    claimed = set()
+    for event in events:
+        data = event_legacy_data(event) or {}
+        matches = []
+        for record in records:
+            context = period_contexts.get(record.id, {})
+            if context.get("state") != "Vínculo confirmado" or not context.get("period_id"):
+                continue
+            start, end = context.get("period_from"), context.get("period_to")
+            if (start and end and record.status == "Completada"
+                    and record.start_date and record.end_date and record.used_days > 0
+                    and event.effective_date == record.start_date
+                    and data.get("period_from") == start.isoformat()
+                    and data.get("period_to") == end.isoformat()
+                    and data.get("vacation_start") == record.start_date.isoformat()
+                    and data.get("vacation_end") == record.end_date.isoformat()
+                    and type(data.get("days")) is int and data["days"] == record.used_days):
+                matches.append(record)
+        if len(matches) != 1:
+            errors.append(f"Respaldo DOS #{event.id} sin movimiento atribuido único; revisar antes de calcular.")
+        elif matches[0].id in claimed:
+            errors.append(f"Respaldo DOS #{event.id} duplica otro antecedente del mismo movimiento.")
+        else:
+            row = matches[0]
+            claimed.add(row.id)
+            matched[event.id] = (row.id, period_contexts[row.id]["period_id"])
+    return matched, errors
+
+
 def proposal(db, employee, end, reason, *, review_period_id=None):
     from .employment_period_service import require_legacy_period_scope, periods_for_employee
     # Explicit period selection is used only by the documentary review screen;
@@ -40,6 +77,7 @@ def proposal(db, employee, end, reason, *, review_period_id=None):
         FinalSettlement.company_id==employee.company_id,FinalSettlement.status=="Pagada")))
     errors=[]
     period_evidence=None
+    scoped_legacy=None
     if period is not None:
         from .models import EmploymentVacationLink
         from .employment_period_review import vacation_candidates
@@ -64,13 +102,21 @@ def proposal(db, employee, end, reason, *, review_period_id=None):
                 period_evidence[2].append((link.id,link.vacation_id,link.employment_period_id,link.reason))
                 selected_records.append(r)
         if review_period_id is not None:
+            if events:
+                from .vacation_control import record_period_contexts
+                active_records=[r for r in records if r.status not in INACTIVE]
+                contexts=record_period_contexts(db,active_records)
+                matched,source_errors=match_legacy_vacation_sources(events,active_records,contexts)
+                errors.extend(source_errors)
+                scoped_legacy=matched
+                # Include every attribution used to distinguish another
+                # contract, so changes invalidate the reviewed proposal.
+                period_evidence.append(sorted((eid,rid,pid,
+                    links[rid].id,links[rid].reason,contexts[rid]["period_from"],
+                    contexts[rid]["period_to"]) for eid,(rid,pid) in matched.items()))
             records=selected_records
             if period.seniority_from != admission:
                 errors.append("La antigüedad reconocida difiere del ingreso o falta determinarla; revisar el régimen de vacaciones.")
-            # Imported evidence is not yet attributed to links. Never omit
-            # ambiguous antecedents or present them as a verified balance.
-            if events:
-                errors.append("Existen antecedentes DOS sin atribución documental por vínculo.")
             paid=list(db.scalars(select(FinalSettlement.id).where(
                 FinalSettlement.employee_id==employee.id, FinalSettlement.company_id==employee.company_id,
                 FinalSettlement.employee_exit_id==period.employee_exit_id, FinalSettlement.status=="Pagada")))
@@ -82,6 +128,10 @@ def proposal(db, employee, end, reason, *, review_period_id=None):
         groups[r.period_year].append(r)
     matched_operational=set()
     for event in events:
+        if scoped_legacy is not None:
+            # Scoped matching has already validated all events against
+            # confirmed records of this employee, including other links.
+            continue
         data=event_legacy_data(event) or {}
         marker=f"[vacation-source:{event.id}]"
         matches=[r for r in active if r.status=="Completada" and r.start_date and r.end_date

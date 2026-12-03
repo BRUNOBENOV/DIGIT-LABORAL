@@ -28,3 +28,26 @@ def test_verified_vacations_and_stale_snapshot():
         v.used_days=7;db.commit()
         with pytest.raises(CalculationError):verify_selection(db,e,data)
     engine.dispose()
+
+
+def test_scoped_dos_source_requires_exact_unique_confirmed_movement():
+    import json
+    from types import SimpleNamespace as Row
+    from app.legacy_vacation_import import EVENT_TYPE, MARKER
+    from app.settlement_vacation_balance import match_legacy_vacation_sources
+    start,end=date(2024,1,1),date(2025,1,1)
+    goce,finish=date(2025,2,1),date(2025,2,12)
+    record=Row(id=1,status="Completada",start_date=goce,end_date=finish,used_days=12,paid_amount=None)
+    context={1:dict(state="Vínculo confirmado",period_id=10,period_from=start,period_to=end)}
+    data=dict(period_from=start.isoformat(),period_to=end.isoformat(),vacation_start=goce.isoformat(),
+              vacation_end=finish.isoformat(),days=12)
+    event=Row(id=5,effective_date=goce,event_type=EVENT_TYPE,detail=MARKER+json.dumps(data))
+    matched,errors=match_legacy_vacation_sources([event],[record],context)
+    assert matched=={5:(1,10)} and not errors and record.paid_amount is None
+    assert match_legacy_vacation_sources([event],[record],{})[1]
+    bad=Row(**(vars(event)|{"id":6,"detail":MARKER+json.dumps(data|{"days":11})}))
+    assert match_legacy_vacation_sources([bad],[record],context)[1]
+    duplicate=Row(**(vars(event)|{"id":7}))
+    assert match_legacy_vacation_sources([event,duplicate],[record],context)[1]
+    other=Row(**(vars(record)|{"id":2}))
+    assert match_legacy_vacation_sources([event],[record,other],context|{2:context[1]})[1]
