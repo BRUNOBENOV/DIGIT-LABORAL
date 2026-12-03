@@ -150,3 +150,35 @@ def test_verified_activation_route_rechecks_and_audits(web_case):
         ComplianceEvent.source_key.like(f"employee:{worker.id}:period:{proposed.id}:entry:%")))))==2
     assert db.scalar(select(AuditLog).where(AuditLog.action=="activar_reingreso")) is not None
     assert client.post(url,data=form,follow_redirects=False).status_code==409
+
+
+def test_same_month_rehire_activation_requires_prior_salary_and_recognized_seniority(web_case):
+    from app.models import EmployeeExit
+    from app.rehire_activation import activate_verified_rehire, operational_issues
+    db,company,worker,_,settlement=closed_worker(web_case)
+    exit_record=db.get(EmployeeExit,settlement.employee_exit_id)
+    exit_record.effective_date=date(2026,1,10)
+    worker.termination_date=exit_record.effective_date
+    worker.payment_frequency="Mensual"
+    worker.branch_id=None
+    worker.ips_contributor=True
+    company.mtess_employer_number="654321";company.ips_employer_number="123456"
+    db.add(SalaryHistory(employee_id=worker.id,previous_salary=0,new_salary=3500000,
+        effective_from=worker.admission_date))
+    db.commit()
+    proposal(db,company,worker,new_admission=date(2026,1,20))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.seniority_from=new.admission_date
+    cut=date(2026,12,2)
+    assert any("antigüedad reconocida" in e for e in operational_issues(db,worker,[old,new],new,cut))
+    old.seniority_from=old.admission_date
+    db.commit()
+    assert not operational_issues(db,worker,[old,new],new,cut)
+    result=activate_verified_rehire(db,employee_id=worker.id,allowed_company_ids=[company.id],
+        period_id=new.id,today=cut,actor="qa@example.invalid",
+        expected_admission=worker.admission_date,expected_termination=worker.termination_date,
+        reason="Reingreso del mismo mes documentado")
+    db.commit()
+    assert worker.status=="Activo" and new.status=="Vigente" and old.status=="Cerrado"
+    assert len(result["draft_ids"])==2 and settlement.approved_amount==900000

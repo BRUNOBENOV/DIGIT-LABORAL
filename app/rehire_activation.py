@@ -95,8 +95,30 @@ def operational_issues(db, employee, periods, proposed, today):
         issues.append("La antigüedad reconocida debe coincidir con el ingreso para este flujo. Los casos de continuidad requieren revisión jurídica y un motor específico.")
     earlier = [p for p in periods if p.id != proposed.id]
     month = proposed.admission_date.strftime("%Y-%m")
-    if any(p.termination_date and p.termination_date.strftime("%Y-%m") >= month for p in earlier):
-        issues.append("El egreso y el nuevo ingreso coinciden en un mes; requiere conciliación de nómina mixta antes del alta.")
+    same_month=[p for p in earlier if p.termination_date and p.termination_date.strftime("%Y-%m")==month]
+    if same_month:
+        # Only the supported monthly, single-salary-per-link scenario. Earlier
+        # wages stay documentary sources, not another payment authorization.
+        from .employment_period_service import period_salary_on
+        from .salary_data import official_salary_period_submitted
+        from datetime import date
+        first=date.fromisoformat(month+"-01")
+        frequency=(employee.payment_frequency or "").strip().casefold()
+        if len(same_month)!=1 or frequency!="mensual":
+            issues.append("El reingreso en el mismo mes requiere dos vínculos efectivos y modalidad mensual documentada.")
+        for old in same_month:
+            if old.seniority_from is None:
+                issues.append(f"Vínculo #{old.id}: falta antigüedad reconocida para el recibo independiente.")
+            first_day=max(first,old.admission_date)
+            if not period_salary_on(db,old,first_day):
+                issues.append(f"Vínculo #{old.id}: falta salario fechado para preparar el recibo del egreso.")
+            if db.scalar(select(EmploymentPeriodSalary.id).where(
+                EmploymentPeriodSalary.employment_period_id==old.id,
+                EmploymentPeriodSalary.effective_from>first_day,
+                EmploymentPeriodSalary.effective_from<=old.termination_date).limit(1)):
+                issues.append(f"Vínculo #{old.id}: cambios salariales internos; requiere cálculo segmentado.")
+        if official_salary_period_submitted(db,employee.company_id,month):
+            issues.append("El mes del reingreso ya fue presentado; requiere rectificación oficial.")
     for p in earlier:
         previous = db.scalar(select(FinalSettlement).where(
             FinalSettlement.employee_exit_id==p.employee_exit_id,

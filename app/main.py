@@ -6405,6 +6405,8 @@ def calculation_status(
             if stored_inputs.get("mixed_link_mode")=="on" and item.status not in {"Aprobado","Validado"}:
                 from .salary_data import salary_query, object_json, APPROVED
                 db.scalar(select(Employee).where(Employee.id==item.employee_id).with_for_update())
+                db.refresh(item)
+                _revalidate_calculation_before_approval(item,db)
                 selected=str(stored_inputs.get("employment_period_id") or "")
                 for prior in db.scalars(salary_query(item.company_id,item.reference_period,item.employee_id)):
                     if prior.id==item.id or prior.status not in APPROVED:
@@ -6432,6 +6434,10 @@ def calculation_status(
                             stored_inputs,json_dict(item.result_json))
                     except ValueError as exc:
                         raise HTTPException(409,str(exc)) from None
+                if stored_inputs.get("mixed_link_mode")=="on" and item.status not in {"Aprobado","Validado"} and origin.reference_period==item.reference_period:
+                    if origin.status not in {"Aprobado","Validado"}:
+                        raise HTTPException(409,"El recibo original del vínculo ya no está aprobado.")
+                    replaced_origin=origin
                 if origin.reference_period != item.reference_period:
                     if origin.status in {"Anulado", "Rectificado"}:
                         raise HTTPException(409, "La liquidación del mes original ya fue anulada o sustituida.")

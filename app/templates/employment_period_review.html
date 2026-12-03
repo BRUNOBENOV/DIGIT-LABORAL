@@ -60,7 +60,7 @@
           <input type="hidden" name="expected_admission" value="{{ review.employee.admission_date.isoformat() }}">
           <input type="hidden" name="expected_termination" value="{{ review.employee.termination_date.isoformat() }}">
           <label>Fundamento del alta<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
-          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
+          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Si el mes contiene varios vínculos, revisaré los recibos independientes y los pagos de egreso sin duplicarlos. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
           <button class="btn primary" type="submit">Activar nuevo vínculo</button>
         </form>
       {% endif %}

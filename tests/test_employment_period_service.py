@@ -262,7 +262,7 @@ def test_explicit_mixed_salary_requires_documented_salary_and_independent_attend
         amount=3500000,source="Recibo original",created_by="qa@example.invalid"))
     db.commit()
     data=dict(kind="salary",month="2026-01",mixed_link_mode="on",employment_period_id=str(old.id),
-        pay_basis="monthly",salary="3500000",mixed_regime_confirmed="on",
+        pay_basis="monthly",salary="3500000",mixed_regime_confirmed="on",apply_ips="on",
         period_start="2026-01-01",period_end="2026-01-10",days_paid="10",days_worked="8",
         partial_link_reviewed="on",partial_link_evidence="Contrato y marcaciones originales")
     assert validate_professional_period(db,worker,data).id==old.id

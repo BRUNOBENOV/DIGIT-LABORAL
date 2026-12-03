@@ -241,6 +241,8 @@ def validate_professional_period(db: Session, employee: Employee, data):
         return None
     periods = periods_for_employee(db, employee.id)
     if not periods:
+        if data.get("mixed_link_mode")=="on":
+            raise ValueError("No existen vínculos efectivos para el recibo independiente.")
         return None
     from calendar import monthrange
     kind = data.get("kind")
@@ -262,6 +264,8 @@ def validate_professional_period(db: Session, employee: Employee, data):
                 raise ValueError("El salario mensual no coincide con el historial fechado del vínculo.") from None
             if data.get("mixed_regime_confirmed")!="on":
                 raise ValueError("Confirmá el régimen IPS, modalidad mensual y respaldo independiente del tramo.")
+            if data.get("apply_ips") not in ("","on","off","true","false","1","0",True,False):
+                raise ValueError("Indicá expresamente la condición IPS del vínculo.")
             if (data.get("attendance_source_id") or any(data.get(k)=="on" for k in
                     ("novelties_applied","novelties_attendance_confirmed","advances_confirmed"))):
                 raise ValueError("No se importan automáticamente asistencia, anticipos ni novedades de otro vínculo.")
