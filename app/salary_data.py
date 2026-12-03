@@ -209,6 +209,11 @@ def validate_rectification_scope(db, origin, target_period, target_inputs, targe
     # Until an evidenced external rectification workflow exists, neither
     # source nor destination may have an official submission.
     if official_salary_period_submitted(db,origin.company_id,origin.reference_period):
+        if target_period==origin.reference_period and target_inputs.get("external_rectification_confirmed")=="on":
+            from .external_salary_rectification import verify_external_replacement
+            return verify_external_replacement(db,origin,target_inputs,target_result)
         raise ValueError("El mes original ya fue presentado en REOP/REI; requiere rectificación oficial.")
+    if target_inputs.get("external_rectification_confirmed")=="on":
+        raise ValueError("No existe una presentación oficial para esta sustitución.")
     if target_period!=origin.reference_period and official_salary_period_submitted(db,origin.company_id,target_period):
         raise ValueError("El mes de destino ya fue presentado en REOP/REI; requiere rectificación oficial.")
