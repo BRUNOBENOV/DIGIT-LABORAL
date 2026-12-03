@@ -5,6 +5,7 @@ import pytest
 
 from app.models import Base, Studio, Company, Employee, CalculationRecord, Payroll, PayrollLine, EmploymentPeriod, EmploymentPayrollReconciliation
 from app.monthly_dashboard import build_monthly_dashboard, period_bounds
+from tests.test_labor_suite import web_case
 
 def test_monthly_coverage_deduplicates_and_excludes_foreign_workers():
     engine=create_engine("sqlite://")
@@ -15,8 +16,8 @@ def test_monthly_coverage_deduplicates_and_excludes_foreign_workers():
         a=Company(studio_id=studio.id,legal_name="A",ruc="1")
         b=Company(studio_id=studio.id,legal_name="B",ruc="2")
         db.add_all([a,b]);db.flush()
-        x=Employee(company_id=a.id,full_name="One",document_number="1",admission_date=date(2025,1,1))
-        y=Employee(company_id=a.id,full_name="Two",document_number="2",admission_date=date(2025,1,1))
+        x=Employee(company_id=a.id,full_name="One",document_number="1",admission_date=date(2025,1,1),ips_contributor=True)
+        y=Employee(company_id=a.id,full_name="Two",document_number="2",admission_date=date(2025,1,1),ips_contributor=False)
         z=Employee(company_id=b.id,full_name="Foreign",document_number="3",admission_date=date(2025,1,1))
         db.add_all([x,y,z]);db.flush()
         p=Payroll(company_id=a.id,period="2026-11",status="Cerrada",total_gross=100,total_net=100)
@@ -34,6 +35,9 @@ def test_monthly_coverage_deduplicates_and_excludes_foreign_workers():
         assert result["totals"]["missing"]==1
         assert result["totals"]["progress"]==50
         assert result["pending_companies"]==1
+        assert result["ips_expected"]==1
+        assert result["salary_complete_companies"]==0
+        assert result["rows"][0]["payroll_status"]=="Cerrada"
         assert not db.dirty
         p.total_net=101
         db.commit()
@@ -146,3 +150,28 @@ def test_reop_dashboard_counts_only_observed_success_and_keeps_official_separate
         assert row()["reop_progress"]["prevalidated"]==1
         assert row()["reop_progress"]["corrections"]==0
     engine.dispose()
+
+
+def test_home_filters_operational_reop_without_hiding_ips_no_from_salary(web_case):
+    from datetime import date
+    from app.models import IntegrationBatch
+    import json
+    client, db, _, company, employee, outsider = web_case
+    employee.admission_date = date(2025,1,1)
+    employee.ips_contributor = False
+    db.add(IntegrationBatch(studio_id=company.studio_id,company_id=company.id,authority="REOP",
+        batch_type="Importación de salarios",period="2026-11",status="Generado",item_count=1,
+        payload_json=json.dumps({"reop_documents":[["100","123"]],"assistant_progress":{"phase":"prevalidated","rows":1,"valid":1,"errors":0,"imported":0}})))
+    db.commit()
+    result=build_monthly_dashboard(db,[company.id],"2026-11",date(2026,12,3),["Pendiente"])
+    assert result["totals"]["expected"]==1 and result["ips_expected"]==0
+    assert result["reop_totals"]["prevalidated"]==1 and result["reop_done_companies"]==1
+    assert result["rows"][0]["reop"]==0
+    from app import main
+    # Historical month is valid independently of the wall-clock CI date.
+    if main.current_paraguay_date() >= date(2026,11,1):
+        page=client.get("/app?work_period=2026-11&work_filter=reop_done")
+        assert page.status_code==200,page.text
+        assert "Hecho · prevalidado" in page.text
+        assert "Nóminas mensuales" in page.text
+        assert "0 IPS Sí de 1 esperados" in page.text

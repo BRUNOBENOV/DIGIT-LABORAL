@@ -20,3 +20,24 @@
 @media(max-width:850px){.work-center-header .work-filter{justify-content:flex-start}.work-filter .work-search{max-width:none}}
 @media(prefers-reduced-motion:reduce){.work-center *{transition:none!important}}
 }
+
+/* Home operating workspace — only accounting roles and screen layout. */
+@media screen {
+.home-operational .home-welcome{padding:16px 20px;gap:14px}
+.home-operational .home-welcome h1{font-size:clamp(1.35rem,2.5vw,1.9rem);margin:5px 0}
+.home-operational .home-welcome p{font-size:.86rem;line-height:1.45}
+.home-quick-work{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.home-quick-work a{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:12px 14px;border:1px solid #d7e2f2;border-radius:11px;background:#fff;text-decoration:none;color:#123565;min-width:0}
+.home-quick-work a b{font-size:.87rem;overflow-wrap:anywhere}.home-quick-work a small{grid-column:1;color:#53657d;font-size:.72rem}.home-quick-work a span{grid-column:2;grid-row:1/3;font-size:1.15rem;color:#245cb3}.home-quick-work a:hover{background:#eef5ff;border-color:#9db9e6}
+.home-operational .work-center{gap:12px;padding:clamp(12px,1.8vw,20px);scroll-margin-top:80px}
+.home-operational .work-center-header{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.home-operational .work-center-header .work-filter{display:grid;grid-template-columns:minmax(125px,1fr) minmax(150px,1.2fr) minmax(150px,1.5fr) auto;gap:8px;justify-content:stretch}
+.home-operational .work-filter label{min-width:0}.home-operational .work-filter .work-search{max-width:none;min-width:0}.home-operational .work-filter :is(input,select){width:100%;min-width:0}.work-reset{grid-column:1/-1;font-size:.76rem;color:#24528d;justify-self:end}
+.home-operational .work-overview{grid-template-columns:repeat(4,minmax(0,1fr))}.home-operational .work-kpi{padding:12px;align-content:start;min-height:106px}.home-operational .work-kpi small{font-weight:700;color:#324b69}.home-operational .work-kpi strong{font-size:clamp(1.45rem,2.8vw,2rem)}
+.work-reop-summary{border:1px solid #dce5f0;border-radius:12px;padding:13px;background:#f8faff}.work-reop-heading h3{font-size:1rem}.work-reop-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}.work-reop-metrics a{display:grid;gap:4px;padding:9px 10px;border:1px solid #dce5f0;border-radius:9px;background:#fff;color:#123565;text-decoration:none;min-width:0}.work-reop-metrics a b{font-size:1.35rem;font-variant-numeric:tabular-nums}.work-reop-metrics a small{font-size:.73rem;color:#4b607b;overflow-wrap:anywhere}.work-reop-metrics a:hover{border-color:#8cafe1}
+.home-operational .work-priorities{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:0}.home-operational .work-priorities>div{grid-column:1/-1}.home-operational .work-priorities>a{min-width:0;padding:8px 10px;line-height:1.35}
+.work-filter-tabs{display:flex;gap:6px;flex-wrap:wrap}.work-filter-tabs a{font-size:.75rem;font-weight:700;text-decoration:none;border:1px solid #d4e0ef;border-radius:8px;padding:7px 10px;background:#fff;color:#244e89}.work-filter-tabs a[aria-current="page"]{background:#0b2865;color:#fff;border-color:#0b2865}
+.home-operational .work-table-wrap table{min-width:0;table-layout:fixed;font-size:.77rem}.home-operational .work-table-wrap th{white-space:normal}.home-operational .work-table-wrap :is(th,td){padding:10px 8px;overflow-wrap:anywhere}.home-operational .work-table-wrap th:nth-child(1){width:23%}.home-operational .work-table-wrap th:nth-child(2){width:20%}.home-operational .work-table-wrap th:nth-child(3){width:20%}.home-operational .work-table-wrap th:nth-child(4){width:21%}.home-operational .work-table-wrap th:nth-child(5){width:16%}.work-primary-action{display:block;border:1px solid #c4d6f1;background:#eff5ff;border-radius:7px;padding:6px 8px;text-decoration:none}.work-reop-done{display:block;font-size:.75rem}
+@media(max-width:1050px){.home-quick-work,.home-operational .work-overview{grid-template-columns:repeat(2,minmax(0,1fr))}.home-operational .work-center-header .work-filter{grid-template-columns:repeat(2,minmax(0,1fr))}.home-operational .work-table-wrap table{min-width:630px}}
+@media(max-width:650px){.home-operational .work-priorities,.work-reop-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.home-quick-work a{padding:10px}.home-operational .work-table-wrap table{min-width:630px}}
+@media(max-width:380px){.home-operational .work-center-header .work-filter{grid-template-columns:minmax(0,1fr)}}
+}

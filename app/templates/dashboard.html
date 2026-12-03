@@ -3,7 +3,7 @@
 {% block content %}
 {% set is_company = user.role == 'empresa' %}
 {% set is_lawyer = user.role == 'abogado' %}
-<div class="home-dashboard">
+<div class="home-dashboard{{ ' home-operational' if monthly_work is not none else '' }}">
   <section class="home-welcome">
     <div class="home-welcome-copy"><span class="eyebrow">PANEL DE TRABAJO</span>
       <h1>{% if is_company %}Tu empresa, sin vueltas{% elif is_lawyer %}Tu trabajo jurídico-laboral, ordenado{% else %}Centro de operaciones laborales{% endif %}</h1>
@@ -18,6 +18,15 @@
   <section class="home-onboarding"><div class="home-onboarding-number">01</div><div class="home-onboarding-copy"><span class="eyebrow">CONFIGURACIÓN INICIAL</span><h2>{% if user.role in ['administrador', 'contador'] %}Empezá por registrar una empresa{% else %}Todavía no hay expedientes vinculados{% endif %}</h2><p>{% if user.role in ['administrador', 'contador'] %}Después podrás cargar funcionarios, registrar operaciones, emitir certificados y preparar informes.{% else %}Solicitá al administrador del estudio que registre o vincule una empresa antes de comenzar tu trabajo.{% endif %}</p></div>{% if user.role in ['administrador', 'contador'] %}<a class="btn primary" href="/app/companies?open=companyModal">Registrar empresa</a>{% endif %}</section>
   {% endif %}
 
+  {% if monthly_work is not none %}
+  <nav class="home-quick-work" aria-label="Accesos de trabajo diario">
+    <a href="/app/payrolls?period={{ monthly_work.period }}"><b>Nóminas mensuales</b><small>Generar, revisar y cerrar</small><span aria-hidden="true">→</span></a>
+    <a href="/app/reports/liquidaciones-salarios?period={{ monthly_work.period }}"><b>Salarios</b><small>Consultar liquidaciones</small><span aria-hidden="true">→</span></a>
+    {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ monthly_work.period }}"><b>REOP mensual</b><small>Preparar y prevalidar</small><span aria-hidden="true">→</span></a>{% endif %}
+    <a href="/app/reports"><b>Informes</b><small>Documentación empresarial</small><span aria-hidden="true">→</span></a>
+  </nav>
+  {% include 'monthly_dashboard.html' %}
+  {% endif %}
   <section class="home-stat-grid" aria-label="Resumen del espacio">
     {% if is_company %}
       <a class="home-stat" href="/app/companies"><span>Mi empresa</span><b>{{ companies_count }}</b><small>Expediente vinculado</small><i>↗</i></a>
@@ -37,7 +46,6 @@
     {% endif %}
   </section>
 
-  {% if monthly_work is not none %}{% include 'monthly_dashboard.html' %}{% endif %}
   <section class="home-areas" aria-label="Áreas de trabajo">
     <div class="home-section-heading"><div><span class="eyebrow">NAVEGACIÓN PRINCIPAL</span><h2>Áreas de trabajo</h2></div><p>Elegí un área para ver sus funciones y subsecciones.</p></div>
     <div class="home-module-grid">
