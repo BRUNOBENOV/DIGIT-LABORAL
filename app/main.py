@@ -6120,17 +6120,32 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             try:
                 link = validate_professional_period(db, worker, saved_inputs)
                 from .employment_period_service import periods_for_employee
-                effective = [p for p in periods_for_employee(db,worker.id) if p.status in {"Vigente","Cerrado"}]
+                all_periods = periods_for_employee(db,worker.id)
+                effective = [p for p in all_periods if p.status in {"Vigente","Cerrado"}]
                 if len(effective)>1 and (link is None or str(saved_inputs.get("employment_period_id"))!=str(link.id)
                         or saved_results.get("employment_period_id")!=link.id):
                     raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
-                if len(effective)>1 and saved_inputs.get("kind")=="salary" and link:
+                if saved_inputs.get("kind")=="salary" and link:
                     from .partial_month_salary import verify_partial_salary
+                    from .same_month_rehire import needs_partial_evidence, mixed_month_context
                     first=date.fromisoformat(saved_inputs["month"]+"-01")
                     last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
-                    partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
-                    if partial_evidence and saved_results.get("partial_link_provenance")!=partial_evidence:
-                        raise ValueError("El respaldo de días del vínculo parcial no coincide.")
+                    if mixed_month_context(all_periods,first,last):
+                        # Serialize approvals for the same employee; different
+                        # approved links are independent, but never duplicate one.
+                        db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
+                        from .salary_data import salary_query, object_json, APPROVED
+                        for other in db.scalars(salary_query(worker.company_id,saved_inputs["month"],worker.id)):
+                            if other.id==item.id or other.status not in APPROVED:
+                                continue
+                            identity=object_json(other.result_json).get("employment_period_id")
+                            if identity is None or identity==link.id:
+                                raise ValueError("Ya existe un recibo aprobado de este tramo o sin vínculo identificado; requiere conciliación.")
+                    if needs_partial_evidence(all_periods,link,first,last):
+                        partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
+                        if partial_evidence and (saved_results.get("partial_link_provenance")!=partial_evidence
+                                or saved_results.get("employment_period_id")!=link.id):
+                            raise ValueError("El respaldo de días del vínculo parcial no coincide.")
             except (ValueError, TypeError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
@@ -8872,6 +8887,80 @@ def create_payroll(
     write_audit(db, user, "crear", "liquidacion_mensual", str(payroll.id), f"{company_id} / {period}")
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll.id}", status_code=303)
+
+
+@app.post("/app/payrolls/{payroll_id}/delete")
+def delete_payroll_draft(
+    payroll_id: int,
+    reason: Annotated[str, Form()],
+    confirmed: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador")),
+    db: Session = Depends(get_db),
+):
+    """Discard an unpublished working draft, not an approved salary or official record."""
+    from .models import EmploymentPayrollReconciliation
+    from .salary_data import official_salary_period_submitted, object_json
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404, "Nómina no encontrada.")
+    def blocked(code):
+        db.rollback()
+        return RedirectResponse(f"/app/payrolls?delete_error={code}", status_code=303)
+    reason = clean_text(reason or "", max_length=500).strip()
+    if confirmed != "si" or len(reason) < 8:
+        return blocked("confirmation")
+    if payroll.status != "Borrador" or payroll.closed_at is not None:
+        return blocked("state")
+    if official_salary_period_submitted(db, payroll.company_id, payroll.period):
+        return blocked("external")
+    # A prepared or validated salary batch may already exist outside Digit.
+    # Conservatively protect the period until the batch is resolved.
+    if db.scalar(select(IntegrationBatch.id).where(
+        IntegrationBatch.company_id == payroll.company_id,
+        IntegrationBatch.period == payroll.period,
+        IntegrationBatch.authority.in_(("REOP", "REI")),
+        IntegrationBatch.batch_type == "Importación de salarios",
+        or_(IntegrationBatch.status.notin_(("Anulado", "Cancelado")),
+            IntegrationBatch.external_reference != "",
+            IntegrationBatch.receipt_storage_key != "",
+            IntegrationBatch.receipt_bytes.is_not(None),
+            IntegrationBatch.submitted_at.is_not(None)),
+    ).limit(1)) is not None:
+        return blocked("external")
+    # Identify automatic events by exact payroll provenance, not by worker/month.
+    candidates = list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.company_id == payroll.company_id,
+        or_(ComplianceEvent.source_key.startswith(f"payroll:{payroll.id}:"),
+            ComplianceEvent.event_type.in_(("Liquidación salarial", "Declaración salarial"))),
+    ).with_for_update()))
+    events = [event for event in candidates if
+        (event.source_key or "").startswith(f"payroll:{payroll.id}:")
+        or (object_json(event.payload_json).get("generated_automatically") is True
+            and str(object_json(event.payload_json).get("payroll_id")) == str(payroll.id))]
+    if any(event.status != "Borrador" or event.batch_id is not None
+           or event.external_reference or event.receipt_storage_key or event.submitted_at
+           or event.approved_by for event in events):
+        return blocked("external")
+    line_ids = select(PayrollLine.id).where(PayrollLine.payroll_id == payroll.id)
+    if db.scalar(select(EmploymentPayrollReconciliation.id).where(
+        EmploymentPayrollReconciliation.payroll_line_id.in_(line_ids)).limit(1)) is not None:
+        return blocked("reconciliation")
+    details = list(db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_(line_ids))))
+    lines = list(payroll.lines)
+    snapshot = (f"Empresa={payroll.company_id}; período={payroll.period}; funcionarios={len(lines)}; "
+                f"bruto={payroll.total_gross}; IPS={payroll.total_ips_employee}; "
+                f"descuentos={payroll.total_discounts}; neto={payroll.total_net}; "
+                f"comunicaciones borrador retiradas={len(events)}; motivo={reason}")
+    for event in events:
+        db.delete(event)
+    for detail in details:
+        db.delete(detail)
+    db.flush()
+    write_audit(db, user, "eliminar", "liquidacion_mensual", str(payroll.id), snapshot)
+    db.delete(payroll)  # ORM cascade removes only its own draft lines.
+    db.commit()
+    return RedirectResponse("/app/payrolls?payroll_deleted=1", status_code=303)
 
 
 @app.get("/app/payrolls/{payroll_id}", response_class=HTMLResponse)

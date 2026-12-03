@@ -221,6 +221,40 @@ def validate_professional_period(db: Session, employee: Employee, data):
         start = date.fromisoformat(str(data.get("month") or "") + "-01")
         end = start.replace(day=monthrange(start.year, start.month)[1])
         effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
+        from .same_month_rehire import mixed_month_context
+        if mixed_month_context(periods,start,end):
+            from decimal import Decimal
+            from .partial_month_salary import verify_partial_salary
+            from .salary_data import official_salary_period_submitted
+            matches=payroll_period_intersections(periods,start,end)
+            selected=next((p for p in effective if p.admission_date==employee.admission_date
+                and p.termination_date==employee.termination_date
+                and p.id in {m["employment_period_id"] for m in matches}),None)
+            if not selected or selected.status not in {"Vigente","Cerrado"}:
+                raise ValueError("El tramo salarial no corresponde al vínculo actual de la ficha.")
+            if selected.status=="Cerrado":
+                require_legacy_period_scope(db,employee,start,end,periods=periods)
+            elif employee.status!="Activo" or sum(p.status=="Vigente" for p in effective)!=1:
+                raise ValueError("El nuevo vínculo aún no está activo.")
+            if official_salary_period_submitted(db,employee.company_id,start.strftime("%Y-%m")):
+                raise ValueError("El mes mixto ya tiene presentación oficial; requiere conciliación externa.")
+            if any(data.get(k) for k in ("attendance_source_id","rectifies_record_id")) or any(
+                    data.get(k)=="on" for k in ("advances_confirmed","novelties_applied","novelties_attendance_confirmed")):
+                raise ValueError("Mes mixto: registrá conceptos y asistencia de este tramo sin reutilizar fuentes mensuales.")
+            if data.get("pay_basis","monthly")!="monthly":
+                raise ValueError("Mes mixto: el jornalero requiere conciliación separada de su régimen.")
+            ledger=period_salary_on(db,selected,max(start,selected.admission_date))
+            try:
+                if ledger is None or Decimal(str(data.get("salary")))!=ledger:
+                    raise ValueError
+            except (ValueError,ArithmeticError,TypeError):
+                raise ValueError("El salario debe coincidir con el historial fechado del vínculo.")
+            from .approved_salary_import import _saved_no_ips
+            if bool(employee.ips_contributor)==_saved_no_ips(data):
+                raise ValueError("La condición IPS no coincide con la ficha del vínculo.")
+            verify_partial_salary(selected,start,end,data)
+            validate_period_identity(selected,data)
+            return selected
         if len(effective) > 1:
             selected = payroll_scope(db, employee, start, end, periods=periods)
             from .partial_month_salary import verify_partial_salary

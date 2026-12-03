@@ -95,8 +95,12 @@ def operational_issues(db, employee, periods, proposed, today):
         issues.append("La antigüedad reconocida debe coincidir con el ingreso para este flujo. Los casos de continuidad requieren revisión jurídica y un motor específico.")
     earlier = [p for p in periods if p.id != proposed.id]
     month = proposed.admission_date.strftime("%Y-%m")
+    from .same_month_rehire import verified_prior_receipt
     if any(p.termination_date and p.termination_date.strftime("%Y-%m") >= month for p in earlier):
-        issues.append("El egreso y el nuevo ingreso coinciden en un mes; requiere conciliación de nómina mixta antes del alta.")
+        try:
+            verified_prior_receipt(db,employee,periods,proposed)
+        except (ValueError,TypeError,ArithmeticError,KeyError) as exc:
+            issues.append("Reingreso en el mismo mes: "+str(exc))
     for p in earlier:
         previous = db.scalar(select(FinalSettlement).where(
             FinalSettlement.employee_exit_id==p.employee_exit_id,
