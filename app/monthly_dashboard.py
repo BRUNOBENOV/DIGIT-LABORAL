@@ -3,11 +3,13 @@ from collections import defaultdict, Counter
 from datetime import date
 from calendar import monthrange
 import re
+import json
 
 from sqlalchemy import select, or_, func, case
 
 from .models import (Company, Employee, Payroll, PayrollLine, CalculationRecord,
-                     ComplianceEvent, IntegrationBatch, FinalSettlement, EmployeeExit)
+                     ComplianceEvent, IntegrationBatch, FinalSettlement, EmployeeExit,
+                     EmploymentPeriod, EmploymentPayrollReconciliation)
 from .salary_data import SALARY_TYPES, APPROVED, select_salary_versions
 
 
@@ -27,12 +29,30 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         .where(Company.id.in_(company_ids),Company.status=="Activa")).all()
     ids=[c.id for c in companies]
     expected=defaultdict(set)
-    # Only documented employment overlap, never infer a missing termination date.
+    # Legacy legajos are used only when no effective contractual ledger exists.
+    has_effective = select(EmploymentPeriod.id).where(
+        EmploymentPeriod.employee_id==Employee.id,
+        EmploymentPeriod.status.in_(("Vigente","Cerrado"))).exists()
     for cid,eid in db.execute(select(Employee.company_id,Employee.id).where(
         Employee.company_id.in_(ids),Employee.admission_date<=cutoff,
-        Employee.status!="Archivado",or_(Employee.termination_date>=first,
+        Employee.status!="Archivado",~has_effective,or_(Employee.termination_date>=first,
         (Employee.termination_date.is_(None) & (Employee.status=="Activo"))))):
         expected[cid].add(eid)
+    period_groups=defaultdict(list)
+    for period in db.scalars(select(EmploymentPeriod).join(Employee,Employee.id==EmploymentPeriod.employee_id)
+        .where(Employee.company_id.in_(ids),Employee.status!="Archivado",
+            EmploymentPeriod.status.in_(("Vigente","Cerrado")),
+            EmploymentPeriod.admission_date<=cutoff,
+            or_(EmploymentPeriod.termination_date.is_(None),EmploymentPeriod.termination_date>=first))):
+        period_groups[period.employee_id].append(period)
+    employee_company=dict(db.execute(select(Employee.id,Employee.company_id).where(
+        Employee.company_id.in_(ids),Employee.status!="Archivado")).all())
+    for eid in period_groups:
+        expected[employee_company[eid]].add(eid)
+    mixed={eid:parts for eid,parts in period_groups.items() if len(parts)>1}
+    mixed_pending=defaultdict(set)
+    for eid in mixed:
+        mixed_pending[employee_company[eid]].add(eid)
 
     payrolls={r.company_id:r for r in db.execute(select(Payroll.company_id,Payroll.id,Payroll.status,
         Payroll.total_gross,Payroll.total_discounts,Payroll.total_net,Payroll.total_ips_employee)
@@ -84,6 +104,40 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
             if row.status in APPROVED:
                 approved[cid].add(eid)
 
+    # A single person-level receipt cannot certify several contracts. Only
+    # a closed, arithmetically sound payroll with valid exact allocation may
+    # count as covered. Use a single query for mixed lines and their evidence.
+    from .employment_period_service import payroll_period_intersections
+    from .payroll_period_reconciliation import payroll_snapshot, validate_saved_allocation
+    for offset in range(0,len(mixed),500):
+        chunk=list(mixed)[offset:offset+500]
+        for line,payroll,record in db.execute(select(PayrollLine,Payroll,EmploymentPayrollReconciliation)
+            .join(Payroll,Payroll.id==PayrollLine.payroll_id)
+            .outerjoin(EmploymentPayrollReconciliation,
+                EmploymentPayrollReconciliation.payroll_line_id==PayrollLine.id)
+            .where(Payroll.company_id.in_(ids),Payroll.period==period,
+                   PayrollLine.employee_id.in_(chunk))):
+            eid,cid=line.employee_id,payroll.company_id
+            if employee_company[eid]!=cid or eid not in closed[cid] or record is None:
+                continue
+            try:
+                # Stored allocations represent the full month. For a running
+                # month, never certify future contractual dates by inference.
+                if cutoff.day!=monthrange(first.year,first.month)[1]:
+                    continue
+                intervals=payroll_period_intersections(mixed[eid],first,cutoff)
+                snapshot=payroll_snapshot(line,payroll)
+                if json.loads(record.snapshot_json)!=snapshot:
+                    raise ValueError("La nómina original cambió.")
+                validate_saved_allocation(snapshot,json.loads(record.allocations_json),intervals)
+            except (ValueError,TypeError,KeyError,OverflowError):
+                invalid[cid]+=1
+                continue
+            mixed_pending[cid].discard(eid)
+    for cid,eids in mixed_pending.items():
+        closed[cid].difference_update(eids)
+        approved[cid].difference_update(eids)
+
     due={r.company_id:(int(r.pending),int(r.overdue)) for r in db.execute(
         select(ComplianceEvent.company_id,func.count().label("pending"),
             func.count(case((ComplianceEvent.due_date<today,1))).label("overdue"))
@@ -121,10 +175,11 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         rows.append(dict(id=cid,name=c.legal_name,code=c.company_code,expected=count,complete=len(complete),
             missing=missing,review=review,progress=round(100*len(complete)/count) if count else None,
             pending=pending,overdue=overdue,unpaid=unpaid,issues=issues,rejected=rejected,
+            mixed_pending=len(mixed_pending[cid]),
             reop=evidence("REOP"),rei=evidence("REI"),priority=priority,
             payroll_id=payrolls[cid].id if cid in payrolls else None))
     rows.sort(key=lambda r:(r["priority"],-r["overdue"],-r["issues"],-r["missing"],-r["review"],r["name"].casefold(),r["id"]))
-    totals_all={k:sum(r[k] for r in rows) for k in ("expected","complete","missing","review","pending","overdue","unpaid","issues","rejected")}
+    totals_all={k:sum(r[k] for r in rows) for k in ("expected","complete","missing","review","pending","overdue","unpaid","issues","rejected","mixed_pending")}
     totals_all["progress"]=round(100*totals_all["complete"]/totals_all["expected"]) if totals_all["expected"] else None
     return dict(rows=rows,totals=totals_all,company_count=len(rows),
         pending_companies=sum(r["priority"]<2 for r in rows),critical_companies=sum(r["priority"]==0 for r in rows),

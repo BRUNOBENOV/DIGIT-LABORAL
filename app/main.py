@@ -1858,7 +1858,7 @@ def logout(request: Request):
 
 @app.get("/app", response_class=HTMLResponse)
 def dashboard(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db),
-              work_period: str = "", work_filter: str = "pending", work_page: int = 1):
+              work_period: str = "", work_filter: str = "pending", work_page: int = 1, work_q: str = ""):
     if user.role == "superadmin":
         return RedirectResponse("/admin", status_code=303)
     company_ids = company_ids_for_user(db, user)
@@ -1982,10 +1982,14 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
                   (work_filter=="pending" and r["priority"]<2) or
                   (work_filter=="critical" and r["priority"]==0) or
                   (work_filter=="complete" and r["priority"]==2 and r["expected"]>0)]
+        work_q=work_q.strip()[:120]
+        if work_q:
+            term=work_q.casefold()
+            filtered=[r for r in filtered if term in r["name"].casefold() or term in str(r["code"] or "").casefold()]
         pages=max(1,(len(filtered)+19)//20)
         work_page=max(1,min(work_page,pages))
         monthly_work.update(visible=filtered[(work_page-1)*20:work_page*20],filtered_count=len(filtered),
-                            page=work_page,pages=pages,filter=work_filter,today=today)
+                            page=work_page,pages=pages,filter=work_filter,today=today,query=work_q)
     return render(
         request,
         "dashboard.html",
