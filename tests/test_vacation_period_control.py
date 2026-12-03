@@ -33,3 +33,42 @@ def test_current_vacation_control_and_attribution_exclude_previous_link(web_case
     assert len(view["periods"])==1 and view["periods"][0]["year"]==2027
     assert view["periods"][0]["used"]==0
     assert historical.used_days==12 and settlement.approved_amount==900000
+
+
+def test_vacation_api_obeys_current_employment_link_and_preserves_history(web_case):
+    import json
+    from app.models import ComplianceEvent
+    client,*_=web_case
+    db,company,worker,_,settlement=closed_worker(web_case)
+    proposal(db,company,worker,new_admission=date(2026,2,1))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.status="Vigente"
+    new.seniority_from=new.admission_date
+    worker.status="Activo"
+    worker.admission_date=new.admission_date
+    worker.termination_date=None
+    db.commit()
+    headers={"X-CSRF-Token":token(client,"/app/vacations")}
+    data=dict(employee_id=worker.id,period_year=2027,entitled_days=12,used_days=0,
+        start_date="2027-02-01",end_date="2027-02-12",status="Aprobada")
+    invalid=client.post("/api/vacations",json=data|{"period_year":2025,
+        "start_date":"2025-02-01","end_date":"2025-02-12"},headers=headers)
+    assert invalid.status_code==409,invalid.text
+    response=client.post("/api/vacations",json=data,headers=headers)
+    assert response.status_code==201,response.text
+    vid=response.json()["id"]
+    db.expire_all()
+    link=db.scalar(select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id==vid))
+    assert link.employment_period_id==new.id
+    event=db.scalar(select(ComplianceEvent).where(ComplianceEvent.source_key==f"vacation:{vid}:reop"))
+    assert json.loads(event.payload_json)["employment_period_id"]==new.id
+    invalid=client.patch(f"/api/vacations/{vid}",json={"period_year":2025,
+        "start_date":"2025-02-01","end_date":"2025-02-12"},headers=headers)
+    assert invalid.status_code==409,invalid.text
+    event.status="Validado"
+    db.commit()
+    assert client.patch(f"/api/vacations/{vid}",json={"notes":"Cambio posterior"},headers=headers).status_code==409
+    db.expire_all()
+    assert db.get(Vacation,vid).period_year==2027
+    assert settlement.approved_amount==900000

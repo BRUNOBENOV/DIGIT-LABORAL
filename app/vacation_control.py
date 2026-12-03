@@ -107,3 +107,46 @@ def duplicate_go(db, employee_id, start, end, status, exclude_id=None):
     if exclude_id is not None:
         query = query.where(Vacation.id != exclude_id)
     return db.scalar(query.limit(1)) is not None
+
+
+def current_vacation_link(db, employee, record):
+    """Resolve the same new-movement scope for the HTML form and API."""
+    from .employment_period_service import periods_for_employee
+    from .employment_period_review import vacation_candidates
+    periods=periods_for_employee(db,employee.id)
+    if not periods or record.status in INACTIVE:
+        return None
+    active=[p for p in periods if p.status=="Vigente"]
+    if (len(active)!=1 or employee.status!="Activo"
+            or active[0].admission_date!=employee.admission_date
+            or active[0].seniority_from!=active[0].admission_date
+            or vacation_candidates(periods,record)!=[active[0].id]):
+        raise ValueError("El nuevo movimiento requiere un único vínculo vigente y un aniversario inequívoco.")
+    return active[0].id
+
+
+def validate_vacation_api_change(db, item, proposed):
+    """Never relocate an attributed movement or change a historical contract through CRUD."""
+    from .employment_period_service import periods_for_employee
+    from .employment_period_review import vacation_candidates
+    from .models import EmploymentVacationLink, ComplianceEvent
+    periods=periods_for_employee(db,item.employee_id)
+    link=db.scalar(select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id==item.id))
+    if not periods and not link:
+        return
+    active=[p for p in periods if p.status=="Vigente"]
+    if (not link or len(active)!=1 or item.employee.status!="Activo"
+            or active[0].id!=link.employment_period_id
+            or active[0].admission_date!=item.employee.admission_date
+            or active[0].seniority_from!=active[0].admission_date
+            or vacation_candidates(periods,item)!=[link.employment_period_id]
+            or vacation_candidates(periods,proposed)!=[link.employment_period_id]):
+        raise ValueError("El movimiento pertenece a un vínculo histórico o no conciliado. Revisalo desde el expediente; no se modifica por API.")
+    sent=db.scalar(select(ComplianceEvent.id).where(
+        ComplianceEvent.company_id==item.employee.company_id,
+        ComplianceEvent.employee_id==item.employee_id,
+        ComplianceEvent.authority=="REOP",
+        ComplianceEvent.source_key==f"vacation:{item.id}:reop",
+        ComplianceEvent.status!="Borrador").limit(1))
+    if sent is not None:
+        raise ValueError("La comunicación ya no está en borrador. Requiere revisión o rectificación documentada.")

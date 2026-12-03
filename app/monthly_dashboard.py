@@ -112,7 +112,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
     for offset in range(0,len(mixed),500):
         chunk=list(mixed)[offset:offset+500]
         for line,payroll,record in db.execute(select(PayrollLine,Payroll,EmploymentPayrollReconciliation)
-            .join(Payroll,Payroll.id==PayrollLine.payroll_id)
+            .select_from(PayrollLine).join(Payroll,Payroll.id==PayrollLine.payroll_id)
             .outerjoin(EmploymentPayrollReconciliation,
                 EmploymentPayrollReconciliation.payroll_line_id==PayrollLine.id)
             .where(Payroll.company_id.in_(ids),Payroll.period==period,
