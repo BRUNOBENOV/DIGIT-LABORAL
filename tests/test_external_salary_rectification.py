@@ -71,3 +71,45 @@ def test_external_rectification_end_to_end_preserves_original(web_case):
         record_outcome(db,case_id=case_id,item_id=item.id,allowed_company_ids=[company.id],
             outcome="Rechazada",reference="RECT-2",official_date=date(2026,11,3),evidence=b"%PDF-1.4\nsegunda",
             actor="test",today=date(2026,12,3))
+
+
+def test_accepted_external_replacement_is_exact_and_preserves_original(web_case):
+    client,db,_,company,employee,*_=web_case
+    assert _save_salary(client,company,employee).status_code==303
+    original=_saved(db,employee)[0]
+    original.status="Aprobado"
+    db.commit()
+    initial=(original.input_json,original.result_json,original.amount)
+    # A separate unapproved calculation establishes the proposed amounts.
+    assert _save_salary(client,company,employee,salary_value="3600000").status_code==303
+    proposal=_saved(db,employee)[-1]
+    proposed=original_snapshot(proposal)
+    batch=IntegrationBatch(studio_id=company.studio_id,company_id=company.id,calculation_record_id=original.id,
+        authority="REOP",batch_type="Liquidación salarial individual",period=original.reference_period,
+        status="Presentado",submitted_at=datetime(2026,11,1),external_reference="ORIG-2",
+        receipt_bytes=b"%PDF-1.4\\noriginal")
+    db.add(batch)
+    db.commit()
+    case=create_case(db,item_id=original.id,batch_id=batch.id,allowed_company_ids=[company.id],
+        proposed=proposed,reason="Rectificación documentada de la base salarial",actor="test")
+    db.commit()
+    extras=dict(rectifies_record_id=str(original.id),
+        rectification_reason="Rectificación documentada de la base salarial",external_rectification_confirmed="on")
+    assert _save_salary(client,company,employee,salary_value="3600000",**extras).status_code==409
+    record_outcome(db,case_id=case.id,item_id=original.id,allowed_company_ids=[company.id],
+        outcome="Aceptada",reference="RECT-2",official_date=date(2026,11,2),evidence=b"%PDF-1.4\\naceptada",
+        actor="test",today=date(2026,12,3))
+    db.commit()
+    assert _save_salary(client,company,employee,salary_value="3700000",**extras).status_code==409
+    response=_save_salary(client,company,employee,salary_value="3600000",**extras)
+    assert response.status_code==303,response.text[:400]
+    correction=_saved(db,employee)[-1]
+    csrf=token(client,f"/app/liquidaciones/{correction.id}")
+    response=client.post(f"/app/calculations/{correction.id}/status",data={"csrf_token":csrf,"status":"Aprobado"},follow_redirects=False)
+    assert response.status_code==303,response.text[:400]
+    db.expire_all()
+    assert original.status=="Rectificado" and correction.status=="Aprobado"
+    assert (original.input_json,original.result_json,original.amount)==initial
+    assert batch.status=="Presentado"
+    assert client.post(f"/app/reports/liquidaciones-salarios/{correction.id}/reop/prepare",
+        data={"csrf_token":csrf},follow_redirects=False).status_code==409
