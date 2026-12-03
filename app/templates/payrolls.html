@@ -3,23 +3,69 @@
 {% block title %}Liquidaciones | Digit Laboral{% endblock %}
 {% block page_name %}Liquidaciones{% endblock %}
 {% block content %}
-<div class="dl"><a class="dl-button dl-payroll-link" href="/app/liquidaciones">Calcular y emitir una liquidación →</a></div>
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0"><a class="btn ghost" href="/app/reports/liquidaciones-salarios">Consultar liquidaciones y remuneraciones históricas</a></div>
-<div class="page-header"><div><span class="eyebrow">CÁLCULOS MENSUALES</span><h1>Liquidaciones de salarios</h1><p>Creá borradores por empresa y periodo. El cierre queda reservado al administrador o contador.</p></div>{% if user.role in ['administrador','contador','auxiliar'] %}<button class="btn primary" type="button" data-modal-open="payrollModal">+ Nueva liquidación</button>{% endif %}</div>
+<style>
+.payroll-workspace{display:grid;gap:14px;min-width:0}
+.payroll-workspace .payroll-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:22px;background:#0b245c;color:white;border-radius:14px}
+.payroll-hero h1{margin:5px 0;color:white;font-size:clamp(1.4rem,2.4vw,1.9rem)}
+.payroll-hero p{margin:0;color:#d9e5ff;max-width:620px;line-height:1.5}
+.payroll-hero .eyebrow{color:#c4d5ff}
+.payroll-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.payroll-actions a{white-space:normal}
+.payroll-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.payroll-kpi{min-width:0;border:1px solid #dce5f2;background:#fff;padding:13px;border-radius:11px}
+.payroll-kpi small{display:block;color:#4b5d75;font-weight:700;font-size:.72rem}
+.payroll-kpi strong{display:block;color:#102c59;font-size:clamp(.95rem,1.55vw,1.25rem);margin-top:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.payroll-summary-note{font-size:.76rem;color:#53647b;margin:0}
+.payroll-state-line{display:flex;gap:8px 15px;flex-wrap:wrap;font-size:.78rem;color:#334b6a}
+.payroll-state-line strong{color:#112f60}
+.payroll-workspace #payrollFilters{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;margin:0;padding:15px}
+.payroll-workspace #payrollFilters label{min-width:0;max-width:none;width:100%}
+.payroll-workspace #payrollFilters input,.payroll-workspace #payrollFilters select{min-width:0;max-width:100%}
+.payroll-filter-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.payroll-workspace .legal-warning{margin:0}
+.payroll-workspace .table-panel{margin:0}
+.payroll-workspace #payrollTable{min-width:790px}
+.payroll-workspace #payrollTable td:nth-child(n+3):nth-child(-n+6){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.payroll-workspace #payrollTable th:last-child{white-space:nowrap}
+.payroll-workspace #payrollTable tbody tr:nth-child(even){background:#f8faff}
+.payroll-workspace #payrollTable tbody tr:hover{background:#eff5ff}
+.payroll-workspace .payroll-empty{padding:30px 16px!important;text-align:center;white-space:normal}
+.payroll-empty h2{margin:0 0 6px;font-size:1rem;color:#19385f}
+.payroll-empty p{margin:0 auto 12px;max-width:500px;color:#52647b;line-height:1.5}
+.payroll-empty .payroll-actions{justify-content:center}
+.payroll-workspace .app-pagination[data-total="0"] .app-pagination-nav,.payroll-workspace .app-pagination[data-total="0"] .app-pagination-options{display:none}
+@media(max-width:900px){.payroll-workspace #payrollFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.payroll-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.payroll-workspace #payrollFilters{grid-template-columns:minmax(0,1fr)}.payroll-filter-actions{justify-content:flex-start}}
+</style>
+<div class="payroll-workspace">
+<header class="payroll-hero"><div><span class="eyebrow">CÁLCULO · NÓMINAS MENSUALES</span><h1>Nóminas mensuales</h1><p>Administrá las liquidaciones colectivas de cada empresa y período, desde el borrador hasta el cierre.</p></div>{% if user.role in ['administrador','contador','auxiliar'] %}<button class="btn primary" type="button" data-modal-open="payrollModal">+ Nueva nómina</button>{% endif %}</header>
+<div class="payroll-actions"><a class="btn ghost" href="/app/liquidaciones">Calcular liquidación individual →</a><a class="btn ghost" href="/app/reports/liquidaciones-salarios">Consultar remuneraciones e historial →</a></div>
+<section aria-label="Resumen de nóminas encontradas">
+  <div class="payroll-kpis" data-payroll-summary data-count="{{ payroll_summary.count }}">
+  <article class="payroll-kpi"><small>Nóminas encontradas</small><strong>{{ payroll_summary.count }}</strong></article>
+  <article class="payroll-kpi"><small>Bruto registrado</small><strong>Gs. {{ payroll_summary.gross|gs }}</strong></article>
+  <article class="payroll-kpi"><small>IPS trabajador</small><strong>Gs. {{ payroll_summary.ips|gs }}</strong></article>
+  <article class="payroll-kpi"><small>Neto registrado</small><strong>Gs. {{ payroll_summary.net|gs }}</strong></article>
+  </div>
+  <p class="payroll-summary-note">Totales guardados de todas las nóminas que coinciden con los filtros, incluidas las de otras páginas y los borradores. No acreditan pago ni presentación oficial.</p>
+  <div class="payroll-state-line">{% for state in ['Borrador','En revisión','Cerrada'] %}<span>{{ state }}: <strong data-payroll-state="{{ state }}">{{ payroll_summary.states.get(state,0) }}</strong></span>{% endfor %}</div>
+</section>
 <div class="legal-warning"><b>Control profesional obligatorio:</b> los importes son borradores operativos. Antes de cerrar, verificá actividad, jornada, conceptos imponibles, IPS y normativa aplicable.</div>
 <form method="get" action="/app/payrolls" id="payrollFilters" data-paginated-filters class="module-selection-form panel" data-module-selection>
 <input type="hidden" name="direction" value="{{ sort_direction }}">
     <label>Buscar<input type="search" name="q" value="{{ q }}" placeholder="Empresa, funcionario o período"></label>
   <label>Empresa<select name="company_id" data-module-company data-searchable-entity="company" data-entity-scope="all"><option value="">Todas las empresas</option>{% for company in filter_companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label>
   <label>Funcionario<select name="employee_id" data-module-employee data-searchable-entity="employee" data-entity-scope="all"><option value="">Todos los funcionarios</option>{% for employee in filter_employees|entity_choices %}<option value="{{ employee.id }}" data-company="{{ employee.company_id }}" {{ 'selected' if selected_employee_id == employee.id }}>{{ employee.employee_code if employee.employee_code is not none else 'Sin legajo' }} - {{ employee.full_name }}</option>{% endfor %}</select></label>
+  <label>Período<input type="month" name="period" value="{{ selected_period }}"></label>
   <label>Estado<select name="status"><option value="">Todos</option>{% for value in ['Borrador','En revisión','Cerrada'] %}<option value="{{ value }}" {{ 'selected' if selected_status == value }}>{{ value }}</option>{% endfor %}</select></label>
   <label>Ordenar por<select id="payrollSort" name="sort" data-sort-control data-sort-server="true" data-sort-direction="{{ sort_direction }}">{% for key, label in [('period','Período'),('company','Empresa'),('employees','Funcionarios'),('gross','Bruto'),('ips','IPS trabajador'),('net','Neto'),('status','Estado')] %}<option value="{{ key }}" {{ 'selected' if selected_sort == key }}>{{ label }}</option>{% endfor %}</select></label>
-  <button class="btn ghost" type="submit">Aplicar filtro</button>
+  <div class="payroll-filter-actions"><button class="btn primary" type="submit">Aplicar filtros</button><a class="btn ghost" href="/app/payrolls">Limpiar filtros</a></div>
 </form>
-<section class="panel table-panel"><div class="table-wrap"><table id="payrollTable" data-server-paginated data-sort-selector="payrollSort">
-  <thead><tr><th data-sort-key="period">Periodo</th><th data-sort-key="company">Empresa</th><th data-sort-key="employees">Funcionarios</th><th data-sort-key="gross">Bruto</th><th data-sort-key="ips">IPS trabajador</th><th data-sort-key="net">Neto</th><th data-sort-key="status">Estado</th><th></th></tr></thead>
-  <tbody>{% for item in payrolls %}<tr><td><b>{{ item.period }}</b></td><td>{{ item.company.legal_name }}</td><td>{{ line_counts.get(item.id, 0) }}</td><td>Gs. {{ item.total_gross|gs }}</td><td>Gs. {{ item.total_ips_employee|gs }}</td><td><b>Gs. {{ item.total_net|gs }}</b></td><td><span class="status-pill {{ item.status|lower }}">{{ item.status }}</span></td><td><a class="card-link" href="/app/payrolls/{{ item.id }}">Abrir →</a></td></tr>{% else %}<tr><td colspan="8" class="empty-state">No hay liquidaciones creadas.</td></tr>{% endfor %}</tbody>
+<section class="panel table-panel" aria-label="Listado de nóminas mensuales"><div class="table-wrap"><table id="payrollTable" data-server-paginated data-sort-selector="payrollSort">
+  <thead><tr><th data-sort-key="period">Periodo</th><th data-sort-key="company">Empresa</th><th data-sort-key="employees">Funcionarios</th><th data-sort-key="gross">Bruto</th><th data-sort-key="ips">IPS trabajador</th><th data-sort-key="net">Neto</th><th data-sort-key="status">Estado</th><th data-no-sort>Acción</th></tr></thead>
+  <tbody>{% for item in payrolls %}<tr><td><b>{{ item.period }}</b></td><td>{{ item.company.legal_name }}</td><td>{{ line_counts.get(item.id, 0) }}</td><td>Gs. {{ item.total_gross|gs }}</td><td>Gs. {{ item.total_ips_employee|gs }}</td><td><b>Gs. {{ item.total_net|gs }}</b></td><td><span class="status-pill {{ item.status|lower }}">{{ item.status }}</span></td><td><a class="card-link" href="/app/payrolls/{{ item.id }}">Abrir →</a></td></tr>{% else %}<tr><td colspan="8" class="empty-state payroll-empty">{% if has_filters %}<h2>No se encontraron nóminas con estos filtros.</h2><p>Probá con otro período, empresa o estado.</p><div class="payroll-actions"><a class="btn ghost" href="/app/payrolls">Limpiar filtros</a></div>{% else %}<h2>No hay liquidaciones creadas.</h2><p>Las nóminas colectivas se crean por empresa y período. Los recibos individuales e históricos se consultan por separado.</p><div class="payroll-actions">{% if user.role in ['administrador','contador','auxiliar'] %}<button class="btn primary" type="button" data-modal-open="payrollModal">Crear primera nómina</button>{% endif %}<a class="btn ghost" href="/app/reports/liquidaciones-salarios">Consultar historial</a></div>{% endif %}</td></tr>{% endfor %}</tbody>
 </table></div></section>
-{{ render_pagination(pager, 'payrollFilters', 'payrollTable', 'liquidaciones') }}
-{% if user.role in ['administrador','contador','auxiliar'] %}<div class="modal" id="payrollModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close>×</button><span class="eyebrow">NUEVO PERIODO</span><h2>Crear liquidación mensual</h2><form method="post" action="/app/payrolls" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="span-2">Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="active"><option value="" disabled {{ 'selected' if not selected_company_id }}>Seleccioná una empresa</option>{% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label><label>Periodo<input type="month" name="period" required></label><label>Estado inicial<input value="Borrador" disabled></label><label class="span-2">Observaciones<textarea name="notes" rows="4"></textarea></label><div class="form-actions span-2"><button class="btn ghost" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit">Crear borrador</button></div></form></section></div>{% endif %}
+{{ render_pagination(pager, 'payrollFilters', 'payrollTable', 'nóminas') }}
+</div>
+{% if user.role in ['administrador','contador','auxiliar'] %}<div class="modal" id="payrollModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close>×</button><span class="eyebrow">NUEVO PERIODO</span><h2>Crear nómina mensual</h2><p>Si ya existe una nómina para esta empresa y período, se abrirá la existente.</p><form method="post" action="/app/payrolls" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="span-2">Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="active"><option value="" disabled {{ 'selected' if not selected_company_id }}>Seleccioná una empresa</option>{% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label><label>Período<input type="month" name="period" value="{{ selected_period }}" required></label><label>Estado inicial<input value="Borrador" disabled></label><label class="span-2">Observaciones<textarea name="notes" rows="4"></textarea></label><div class="form-actions span-2"><button class="btn ghost" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit">Crear borrador</button></div></form></section></div>{% endif %}
 {% endblock %}
