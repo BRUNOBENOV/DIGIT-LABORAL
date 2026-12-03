@@ -161,8 +161,8 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
 
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         _write_csv(archive, "datos/rectificaciones_externas_salarios.csv",
-            ["id", "empresa_id", "recibo_id", "lote_original", "autoridad", "periodo", "huella_original", "original_json", "propuesto_json", "motivo", "estado", "referencia", "fecha_oficial", "sha256", "creado_por", "revisado_por", "creado", "revisado"],
-            ((x.id,x.company_id,x.calculation_record_id,x.original_batch_id,x.authority,x.period,x.original_fingerprint,x.original_json,x.proposed_json,x.reason,x.status,x.external_reference,x.official_date,x.receipt_sha256,x.created_by,x.reviewed_by,x.created_at,x.reviewed_at) for x in external_rectifications))
+            ["id", "empresa_id", "recibo_id", "lote_original", "autoridad", "periodo", "huella_original", "huella_lote_original", "original_json", "propuesto_json", "motivo", "estado", "referencia", "fecha_oficial", "sha256", "creado_por", "revisado_por", "creado", "revisado"],
+            ((x.id,x.company_id,x.calculation_record_id,x.original_batch_id,x.authority,x.period,x.original_fingerprint,x.original_batch_fingerprint,x.original_json,x.proposed_json,x.reason,x.status,x.external_reference,x.official_date,x.receipt_sha256,x.created_by,x.reviewed_by,x.created_at,x.reviewed_at) for x in external_rectifications))
         for case in external_rectifications:
             if case.receipt_bytes:
                 archive.writestr(f"comprobantes/rectificacion_externa_{case.id}.pdf",case.receipt_bytes)
