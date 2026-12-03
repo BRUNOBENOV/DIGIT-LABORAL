@@ -5,12 +5,12 @@
 <a class="back-link dark" href="/app/reports/liquidaciones-salarios/{{ item.id }}">← Volver al recibo</a>
 <section class="panel">
   <div class="panel-head"><div><span>REOP / IPS · TRAZABILIDAD</span><h2>Rectificaciones externas</h2><p>{{ company.legal_name }} · {{ employee.full_name }} · {{ item.reference_period }} · Recibo #{{ item.id }}</p></div></div>
-  <p class="alert">Registro documental interno. El trámite se realiza ante el organismo correspondiente. Registrar una respuesta no modifica ni sustituye el recibo, la nómina o la declaración original. Verificá los importes efectivamente declarados antes de confirmar.</p>
+  <p class="alert">Registro documental interno. El trámite se realiza ante el organismo correspondiente. Registrar una respuesta no modifica ni sustituye el recibo, la nómina o la declaración original. Verificá los importes efectivamente declarados antes de confirmar. REOP no acredita la base IPS; REI no acredita el aporte obrero ni el neto. Contrastá esos conceptos con el recibo original.</p>
   {% if original and batches %}
   <h3>Nuevo expediente</h3>
   <form method="post" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Presentación original<select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.authority }} · Lote #{{ batch.id }} · {{ batch.external_reference }}</option>{% endfor %}</select></label>
+    <label>Presentación original<select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.authority }} · {% if batch.calculation_record_id is none %}Colectivo verificado{% else %}Individual{% endif %} · Lote #{{ batch.id }} · {{ batch.external_reference }}</option>{% endfor %}</select></label>
     {% for key,label in [('gross','Bruto'),('ips_base','Base IPS'),('ips_employee','IPS obrero'),('net','Neto')] %}
     <label>{{ label }} propuesto (Gs.) · Original {{ original[key]|gs }}<input type="number" name="{{ key }}" min="0" max="2147483647" value="{{ original[key] }}" required></label>
     {% endfor %}
@@ -18,7 +18,7 @@
     <label><input type="checkbox" name="acknowledgment" value="confirm" required> Confirmo haber contrastado el recibo con la declaración original. No implica presentación externa.</label>
     <button class="btn primary" type="submit">Guardar expediente</button>
   </form>
-  {% else %}<p>No hay una presentación individual elegible sin expediente. Se exige un recibo aprobado y un lote original identificado con comprobante; no se incluyen lotes mensuales colectivos sin atribución individual.</p>{% endif %}
+  {% else %}<p>No hay una presentación elegible sin expediente. Los lotes colectivos requieren archivo original con huella verificada, documento y patronal únicos, e importes declarados coincidentes. Los lotes de nómina requieren conciliación independiente.</p>{% endif %}
 </section>
 {% for row in cases %}
 {% set case = row.case %}
