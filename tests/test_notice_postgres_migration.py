@@ -22,7 +22,7 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
     env = dict(os.environ, DATABASE_URL=raw, MIGRATION_DATABASE_URL=raw, ENVIRONMENT="development")
 
     def startup():
-        result = subprocess.run([sys.executable, "-c", "from app.migration_service import run_migrations; run_migrations()"],
+        result = subprocess.run([sys.executable, "-c", "from app.migration_service import run_migrations, migration_engine; from app.tenant_security import apply_postgres_rls; run_migrations(); apply_postgres_rls(migration_engine)"],
                                 env=env, capture_output=True, text=True, timeout=90)
         assert result.returncode == 0, (result.stdout + result.stderr)[-6000:]
 
