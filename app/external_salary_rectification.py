@@ -100,3 +100,61 @@ def record_outcome(db, *, case_id, item_id, allowed_company_ids, outcome, refere
     case.reviewed_at=datetime.now(UTC)
     db.flush()
     return case
+
+
+def verify_external_replacement(db, origin, target_inputs, target_result):
+    """Authorize only the exact accepted same-month correction of individual declarations.
+
+    Collective batches and existing payroll lines require separate reconciliation;
+    evidence is never treated as permission to submit a second declaration.
+    """
+    from types import SimpleNamespace
+    from sqlalchemy import or_
+    from .models import Payroll, PayrollLine
+    from .salary_data import approved_salary
+    if origin.status not in APPROVED or target_result.get("kind")!="salary" or target_result.get("partial"):
+        raise ValueError("La sustitución exige un recibo original aprobado y un cálculo completo.")
+    current=approved_salary(db,origin.company_id,origin.employee_id,origin.reference_period)
+    if current is None or current.id!=origin.id:
+        raise ValueError("El recibo original ya no es la aprobación vigente.")
+    if db.scalar(select(PayrollLine.id).join(Payroll).where(
+        Payroll.company_id==origin.company_id,Payroll.period==origin.reference_period,
+        PayrollLine.employee_id==origin.employee_id).limit(1)) is not None:
+        raise ValueError("Existe una nómina del funcionario para el mes; requiere rectificación independiente.")
+    target=SimpleNamespace(calculation_type="suite_salary",input_json=json.dumps(target_inputs),
+        result_json=json.dumps(target_result),amount=target_result.get("net"))
+    expected=original_snapshot(target)
+    original=original_snapshot(origin)
+    batches=list(db.scalars(select(IntegrationBatch).where(
+        IntegrationBatch.company_id==origin.company_id,
+        IntegrationBatch.period==origin.reference_period,
+        IntegrationBatch.authority.in_(("REOP","REI")),
+        or_(IntegrationBatch.status.in_(("Presentado","Aceptado")),
+            IntegrationBatch.submitted_at.is_not(None),
+            IntegrationBatch.receipt_storage_key!="",
+            IntegrationBatch.receipt_bytes.is_not(None))).with_for_update()))
+    evidence=[]
+    for batch in batches:
+        if batch.calculation_record_id!=origin.id:
+            other=db.get(CalculationRecord,batch.calculation_record_id) if batch.calculation_record_id else None
+            if other and other.company_id==origin.company_id and other.employee_id!=origin.employee_id:
+                continue
+            raise ValueError("Existe un lote colectivo o de otra versión del recibo; requiere conciliación independiente.")
+        if not eligible_batch(batch,origin):
+            raise ValueError("Falta identificar una presentación original acreditada.")
+        case=db.scalar(select(ExternalSalaryRectification).where(
+            ExternalSalaryRectification.original_batch_id==batch.id,
+            ExternalSalaryRectification.company_id==origin.company_id,
+            ExternalSalaryRectification.calculation_record_id==origin.id).with_for_update())
+        if (not case or case.status!="Aceptada" or case.authority!=batch.authority
+                or case.period!=origin.reference_period
+                or case.original_fingerprint!=calculation_fingerprint(origin)
+                or object_json(case.original_json)!=original or object_json(case.proposed_json)!=expected
+                or not case.external_reference or not case.official_date or not case.receipt_bytes
+                or sha256(case.receipt_bytes).hexdigest()!=case.receipt_sha256):
+            raise ValueError("Falta rectificación externa aceptada con importes coincidentes para "+batch.authority+".")
+        evidence.append(dict(case_id=case.id,batch_id=batch.id,authority=case.authority,
+            receipt_sha256=case.receipt_sha256,reference=case.external_reference))
+    if not evidence:
+        raise ValueError("No se encontró evidencia de rectificación externa aceptada.")
+    return sorted(evidence,key=lambda row:row["batch_id"])
