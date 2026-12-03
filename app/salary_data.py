@@ -163,3 +163,50 @@ def verify_attendance_inheritance(db, employee, data):
         for key in ATTENDANCE_FIELDS:
             if key not in data and proposal["values"].get(key) not in (None, ""):
                 data[key] = proposal["values"][key]
+
+
+def validate_rectification_scope(db, origin, target_period, target_inputs, target_result):
+    """A correction must remain within its evidenced contract and cannot move
+    wages into or out of an already submitted month. No source is rewritten.
+    """
+    from datetime import date
+    from calendar import monthrange
+    from .employment_period_service import periods_for_employee, payroll_period_intersections
+
+    original_inputs=object_json(origin.input_json)
+    original_result=object_json(origin.result_json)
+    periods=periods_for_employee(db,origin.employee_id)
+    effective=[p for p in periods if p.status in {"Cerrado","Vigente"}]
+
+    def resolve(month, inputs, result):
+        if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", month or ""):
+            raise ValueError("El mes de la rectificación no es válido.")
+        raw=inputs.get("employment_period_id")
+        saved=result.get("employment_period_id")
+        if raw in (None,"") and saved is None:
+            if len(effective)>1:
+                raise ValueError("El recibo no identifica su vínculo original; conciliá el antecedente antes de rectificar.")
+            if not effective:
+                return None
+        elif (type(raw) not in (int,str) or type(saved) is not int
+                or str(raw)!=str(saved)):
+            raise ValueError("La identidad contractual guardada no coincide entre entradas y resultado.")
+        first=date.fromisoformat(month+"-01")
+        last=first.replace(day=monthrange(first.year,first.month)[1])
+        matches=payroll_period_intersections(effective,first,last)
+        if len(matches)!=1:
+            raise ValueError("La rectificación requiere un único vínculo efectivo en cada mes.")
+        pid=matches[0]["employment_period_id"]
+        if saved is not None and saved!=pid:
+            raise ValueError("El recibo no corresponde al vínculo efectivo del mes.")
+        return pid
+
+    source=resolve(origin.reference_period,original_inputs,original_result)
+    target=resolve(target_period,target_inputs,target_result)
+    if source!=target:
+        raise ValueError("La rectificación no puede trasladar remuneraciones entre contratos distintos.")
+    if target_period!=origin.reference_period:
+        if official_salary_period_submitted(db,origin.company_id,origin.reference_period):
+            raise ValueError("El mes original ya fue presentado en REOP/REI; requiere rectificación oficial.")
+        if official_salary_period_submitted(db,origin.company_id,target_period):
+            raise ValueError("El mes de destino ya fue presentado en REOP/REI; requiere rectificación oficial.")

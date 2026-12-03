@@ -300,3 +300,34 @@ def test_salary_api_approval_preserves_cross_period_rectification(web_case):
     original = db.get(CalculationRecord, original.id)
     assert original.status == "Rectificado"
     assert (original.amount, original.input_json, original.result_json) == (old_amount, old_inputs, old_results)
+
+
+def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeypatch):
+    from datetime import date
+    from types import SimpleNamespace as Row
+    import pytest
+    from app import salary_data
+    from app import employment_period_service as periods
+    old=Row(id=1,status="Cerrado",admission_date=date(2025,1,1),termination_date=date(2026,9,30))
+    new=Row(id=2,status="Vigente",admission_date=date(2026,10,1),termination_date=None)
+    monkeypatch.setattr(periods,"periods_for_employee",lambda db,eid:[old,new])
+    monkeypatch.setattr(salary_data,"official_salary_period_submitted",lambda db,cid,month:False)
+    origin=Row(employee_id=4,company_id=5,reference_period="2026-08",
+        input_json=json.dumps({"employment_period_id":"1"}),
+        result_json=json.dumps({"employment_period_id":1}))
+    def check(month,pid):
+        salary_data.validate_rectification_scope(None,origin,month,
+            {"employment_period_id":str(pid)},{"employment_period_id":pid})
+    check("2026-09",1)
+    with pytest.raises(ValueError,match="contratos distintos"):
+        check("2026-10",2)
+    with pytest.raises(ValueError,match="vínculo efectivo"):
+        check("2026-10",1)
+    monkeypatch.setattr(salary_data,"official_salary_period_submitted",
+        lambda db,cid,month:month=="2026-09")
+    with pytest.raises(ValueError,match="destino"):
+        check("2026-09",1)
+    origin.input_json="{}"
+    origin.result_json="{}"
+    with pytest.raises(ValueError,match="vínculo original"):
+        check("2026-09",1)
