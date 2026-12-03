@@ -319,6 +319,14 @@ def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeyp
         salary_data.validate_rectification_scope(None,origin,month,
             {"employment_period_id":str(pid)},{"employment_period_id":pid})
     check("2026-09",1)
+    check("2026-08",1)  # same-month correction before official submission
+    monkeypatch.setattr(salary_data,"official_salary_period_submitted",
+        lambda db,cid,month:month=="2026-08")
+    with pytest.raises(ValueError,match="original"):
+        check("2026-08",1)
+    with pytest.raises(ValueError,match="original"):
+        check("2026-09",1)
+    monkeypatch.setattr(salary_data,"official_salary_period_submitted",lambda db,cid,month:False)
     with pytest.raises(ValueError,match="contratos distintos"):
         check("2026-10",2)
     with pytest.raises(ValueError,match="vínculo efectivo"):
