@@ -95,3 +95,54 @@ def test_monthly_dashboard_preserves_old_contract_and_requires_mixed_allocation(
         assert report("2026-11")["complete"]==0
         assert report("2026-11")["issues"]==1
     engine.dispose()
+
+
+def test_reop_dashboard_counts_only_observed_success_and_keeps_official_separate():
+    import json
+    from app.models import IntegrationBatch
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        studio=Studio(name="REOP dashboard")
+        db.add(studio);db.flush()
+        a=Company(studio_id=studio.id,legal_name="A",ruc="1")
+        b=Company(studio_id=studio.id,legal_name="B",ruc="2")
+        db.add_all([a,b]);db.flush()
+        def batch(document, phase=None, *, status="Generado", company=a, period="2026-11",
+                  authority="REOP", batch_type="Importación de salarios", errors=0):
+            payload={"reop_documents":[["100",document]]}
+            if phase:
+                payload["assistant_progress"]={"phase":phase,"rows":1,
+                    "valid":0 if errors else 1,"errors":errors,
+                    "imported":1 if phase=="imported" else 0}
+            db.add(IntegrationBatch(studio_id=studio.id,company_id=company.id,
+                authority=authority,batch_type=batch_type,period=period,status=status,
+                item_count=1,payload_json=json.dumps(payload)))
+            db.flush()
+        batch("1","prevalidated")
+        batch("2","attached")
+        batch("3","prevalidated",errors=1)  # inconsistent, must not count
+        batch("4","imported")
+        batch("5",status="Aceptado")
+        batch("6","prevalidated",company=b)
+        batch("7","prevalidated",period="2026-10")
+        batch("8","prevalidated",authority="REI")
+        batch("9","prevalidated",batch_type="Otra comunicación")
+        db.commit()
+        def row():
+            return build_monthly_dashboard(db,[a.id],"2026-11",date(2026,12,3),["Pendiente"])["rows"][0]
+        result=row()
+        assert result["reop_progress"]==dict(prevalidated=1,imported=1,presented=1,
+            processing=1,corrections=0,pending=1)
+        assert result["reop"]==1
+        assert result["complete"]==0
+        assert not db.dirty
+        batch("1","corrections",errors=1)
+        db.commit()
+        assert row()["reop_progress"]["prevalidated"]==0
+        assert row()["reop_progress"]["corrections"]==1
+        batch("1","prevalidated")
+        db.commit()
+        assert row()["reop_progress"]["prevalidated"]==1
+        assert row()["reop_progress"]["corrections"]==0
+    engine.dispose()
