@@ -166,8 +166,8 @@ def verify_attendance_inheritance(db, employee, data):
 
 
 def validate_rectification_scope(db, origin, target_period, target_inputs, target_result):
-    """A correction must remain within its evidenced contract and cannot move
-    wages into or out of an already submitted month. No source is rewritten.
+    """A correction must remain within its evidenced contract and must not
+    replace or relocate wages in an already submitted month. No source is rewritten.
     """
     from datetime import date
     from calendar import monthrange
@@ -205,8 +205,10 @@ def validate_rectification_scope(db, origin, target_period, target_inputs, targe
     target=resolve(target_period,target_inputs,target_result)
     if source!=target:
         raise ValueError("La rectificación no puede trasladar remuneraciones entre contratos distintos.")
-    if target_period!=origin.reference_period:
-        if official_salary_period_submitted(db,origin.company_id,origin.reference_period):
-            raise ValueError("El mes original ya fue presentado en REOP/REI; requiere rectificación oficial.")
-        if official_salary_period_submitted(db,origin.company_id,target_period):
-            raise ValueError("El mes de destino ya fue presentado en REOP/REI; requiere rectificación oficial.")
+    # A same-month replacement can also diverge from a submitted declaration.
+    # Until an evidenced external rectification workflow exists, neither
+    # source nor destination may have an official submission.
+    if official_salary_period_submitted(db,origin.company_id,origin.reference_period):
+        raise ValueError("El mes original ya fue presentado en REOP/REI; requiere rectificación oficial.")
+    if target_period!=origin.reference_period and official_salary_period_submitted(db,origin.company_id,target_period):
+        raise ValueError("El mes de destino ya fue presentado en REOP/REI; requiere rectificación oficial.")
