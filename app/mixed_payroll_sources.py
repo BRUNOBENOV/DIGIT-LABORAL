@@ -37,7 +37,7 @@ def mixed_receipt_inventory(employee, periods, year, month, records):
         inputs, result = object_json(item.input_json), object_json(item.result_json)
         raw = inputs.get("employment_period_id")
         key = str(raw) if type(raw) in (str,int) else ""
-        if key not in expected or result.get("employment_period_id") != links[int(key)].id:
+        if key not in expected or type(result.get("employment_period_id")) is not int or result.get("employment_period_id") != links[int(key)].id:
             if item.status not in PENDING and item.status in APPROVED:
                 errors.append(f"Recibo aprobado #{item.id} sin atribución inequívoca al vínculo; requiere revisión.")
             continue

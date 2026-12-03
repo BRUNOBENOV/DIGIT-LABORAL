@@ -208,12 +208,41 @@ def require_legacy_period_scope(db: Session, employee: Employee, start: date, en
     return selected
 
 
+def mixed_salary_context(db, employee, month, period_id, *, periods=None):
+    """Select an effective link and its documented monthly salary."""
+    from calendar import monthrange
+    if periods is None:
+        periods=periods_for_employee(db,employee.id)
+    first=date.fromisoformat(str(month)+"-01")
+    last=first.replace(day=monthrange(first.year,first.month)[1])
+    intervals=payroll_period_intersections(periods,first,last)
+    if len(intervals)<2:
+        raise ValueError("La selección explícita requiere un mes con varios vínculos efectivos.")
+    interval=next((r for r in intervals if str(r["employment_period_id"])==str(period_id)),None)
+    if interval is None:
+        raise ValueError("El vínculo elegido no corresponde al funcionario y mes.")
+    selected=next(p for p in periods if p.id==interval["employment_period_id"])
+    if selected.seniority_from is None:
+        raise ValueError("Falta determinar documentalmente la antigüedad de este vínculo.")
+    salary=period_salary_on(db,selected,interval["start"])
+    if salary is None or salary<=0:
+        raise ValueError("Falta salario fechado para este vínculo.")
+    if db.scalar(select(EmploymentPeriodSalary.id).where(
+        EmploymentPeriodSalary.employment_period_id==selected.id,
+        EmploymentPeriodSalary.effective_from>interval["start"],
+        EmploymentPeriodSalary.effective_from<=interval["end"]).limit(1)) is not None:
+        raise ValueError("El tramo tiene cambios salariales internos; requiere cálculo segmentado.")
+    return selected,interval,salary
+
+
 def validate_professional_period(db: Session, employee: Employee, data):
     """Validate existing professional salary and settlement paths, including saved inputs."""
     if data.get("kind") not in {"salary", "settlement", "vacation", "notice"}:
         return None
     periods = periods_for_employee(db, employee.id)
     if not periods:
+        if data.get("mixed_link_mode")=="on":
+            raise ValueError("No existen vínculos efectivos para el recibo independiente.")
         return None
     from calendar import monthrange
     kind = data.get("kind")
@@ -221,6 +250,33 @@ def validate_professional_period(db: Session, employee: Employee, data):
         start = date.fromisoformat(str(data.get("month") or "") + "-01")
         end = start.replace(day=monthrange(start.year, start.month)[1])
         effective = [p for p in periods if p.status in {"Vigente", "Cerrado"}]
+        if data.get("mixed_link_mode")=="on":
+            selected,interval,salary=mixed_salary_context(db,employee,data.get("month"),data.get("employment_period_id"),periods=periods)
+            from .partial_month_salary import verify_partial_salary
+            from decimal import Decimal
+            from .salary_data import official_salary_period_submitted
+            if data.get("pay_basis")!="monthly":
+                raise ValueError("Este flujo mixto admite por ahora únicamente salario mensual documentado.")
+            try:
+                if Decimal(str(data.get("salary")))!=Decimal(salary):
+                    raise ValueError
+            except (ValueError,ArithmeticError):
+                raise ValueError("El salario mensual no coincide con el historial fechado del vínculo.") from None
+            if data.get("mixed_regime_confirmed")!="on":
+                raise ValueError("Confirmá el régimen IPS, modalidad mensual y respaldo independiente del tramo.")
+            if data.get("apply_ips") not in ("","on","off","true","false","1","0",True,False):
+                raise ValueError("Indicá expresamente la condición IPS del vínculo.")
+            if (data.get("attendance_source_id") or any(data.get(k)=="on" for k in
+                    ("novelties_applied","novelties_attendance_confirmed","advances_confirmed"))):
+                raise ValueError("No se importan automáticamente asistencia, anticipos ni novedades de otro vínculo.")
+            if official_salary_period_submitted(db,employee.company_id,start.strftime("%Y-%m")):
+                raise ValueError("El mes ya fue presentado; utilizá la rectificación oficial.")
+            from .models import Payroll
+            if db.scalar(select(Payroll.id).where(Payroll.company_id==employee.company_id,
+                    Payroll.period==start.strftime("%Y-%m"),Payroll.status=="Cerrada").limit(1)):
+                raise ValueError("El mes tiene nómina cerrada; conservá la evidencia histórica.")
+            verify_partial_salary(selected,start,end,data)
+            return selected
         if len(effective) > 1:
             selected = payroll_scope(db, employee, start, end, periods=periods)
             from .partial_month_salary import verify_partial_salary

@@ -6402,6 +6402,21 @@ def calculation_status(
                 old_id = int(stored_inputs.get("rectifies_record_id") or 0)
             except (ValueError, TypeError):
                 raise HTTPException(409, "El enlace al cálculo original es inválido.") from None
+            if stored_inputs.get("mixed_link_mode")=="on" and item.status not in {"Aprobado","Validado"}:
+                from .salary_data import salary_query, object_json, APPROVED
+                db.scalar(select(Employee).where(Employee.id==item.employee_id).with_for_update())
+                db.refresh(item)
+                _revalidate_calculation_before_approval(item,db)
+                selected=str(stored_inputs.get("employment_period_id") or "")
+                for prior in db.scalars(salary_query(item.company_id,item.reference_period,item.employee_id)):
+                    if prior.id==item.id or prior.status not in APPROVED:
+                        continue
+                    pid=object_json(prior.input_json).get("employment_period_id")
+                    saved=object_json(prior.result_json).get("employment_period_id")
+                    if type(saved) is not int or str(pid)!=str(saved):
+                        raise HTTPException(409,"Existe un recibo aprobado sin vínculo inequívoco.")
+                    if str(pid)==selected and prior.id!=old_id:
+                        raise HTTPException(409,"Este vínculo ya tiene un recibo aprobado. Rectificá desde el original.")
             if old_id:
                 origin = db.get(CalculationRecord, old_id)
                 if (
@@ -6419,6 +6434,10 @@ def calculation_status(
                             stored_inputs,json_dict(item.result_json))
                     except ValueError as exc:
                         raise HTTPException(409,str(exc)) from None
+                if stored_inputs.get("mixed_link_mode")=="on" and item.status not in {"Aprobado","Validado"} and origin.reference_period==item.reference_period:
+                    if origin.status not in {"Aprobado","Validado"}:
+                        raise HTTPException(409,"El recibo original del vínculo ya no está aprobado.")
+                    replaced_origin=origin
                 if origin.reference_period != item.reference_period:
                     if origin.status in {"Anulado", "Rectificado"}:
                         raise HTTPException(409, "La liquidación del mes original ya fue anulada o sustituida.")
@@ -8653,8 +8672,25 @@ def create_payroll(
     scoped_salaries = {}
     selected_links = {}
     from .salary_history import scoped_payroll_salary
+    from .mixed_payroll_draft import verified_mixed_values
+    mixed_sources={}
     try:
+        # Include a historical multi-link worker omitted by the current dossier
+        # only when all the monthly sources can be verified.
+        for eid,periods in period_groups.items():
+            if eid not in selected_ids and len(payroll_period_intersections(periods,period_start,period_end))>1:
+                worker=db.get(Employee,eid)
+                if worker and worker.company_id==company_id and worker.status in {"Activo","Desvinculado"}:
+                    employees.append(worker)
+                    selected_ids.add(eid)
         for employee in employees:
+            periods=period_groups.get(employee.id,[])
+            if len(payroll_period_intersections(periods,period_start,period_end))>1:
+                from .salary_data import official_salary_period_submitted
+                if official_salary_period_submitted(db,company_id,period):
+                    raise ValueError("El mes ya tiene una presentación oficial; requiere rectificación documentada.")
+                mixed_sources[employee.id]=verified_mixed_values(db,employee,periods,period_start,period_end)
+                continue
             link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
             if link is not None:
                 selected_periods[employee.id] = link.id
@@ -8694,6 +8730,14 @@ def create_payroll(
         raise HTTPException(409,f"{employee.full_name}: {exc}") from exc
     salary_review_warnings = []
     for employee in employees:
+        if employee.id in mixed_sources:
+            values,detail,allocations,signature=mixed_sources[employee.id]
+            line=PayrollLine(payroll_id=payroll.id,**values)
+            db.add(line)
+            db.flush()
+            db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
+            salary_review_warnings.append(f"{employee.full_name}: consolidación de recibos aprobados por vínculo; no emitir un segundo pago ni exportar como una sola relación.")
+            continue
         if employee.id in partial_sources:
             values,detail,source_id=partial_sources[employee.id]
             line=PayrollLine(payroll_id=payroll.id,**values)
@@ -8729,6 +8773,10 @@ def create_payroll(
     recalculate_payroll(db, payroll)
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
     for line in payroll_lines:
+        # Mixed rows are internal accounting summaries. Do not manufacture
+        # a person-level REOP/REI declaration from several separate contracts.
+        if line.employee_id in mixed_sources:
+            continue
         period_payload = {"employment_period_id": selected_periods[line.employee_id]} if line.employee_id in selected_periods else {}
         ensure_compliance_event(
             db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REOP", event_type="Liquidación salarial",
@@ -8791,6 +8839,12 @@ def update_payroll_line(
         raise HTTPException(404)
     if payroll.status == "Cerrada":
         raise HTTPException(409, "La liquidación está cerrada.")
+    from .payroll_period_reconciliation import eligible_intervals
+    try:
+        if len(eligible_intervals(db,line.employee,payroll.period))>1:
+            raise ValueError("La fila mixta procede de recibos aprobados; no se modifica ni recalcula desde la nómina.")
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
 
     earning_values = {
         "base_salary": base_salary,
@@ -8974,6 +9028,31 @@ def payroll_status(
         if review["conflicts"]:
             raise HTTPException(409, "Existen discrepancias de importes, vínculos o asistencia. Revisá las líneas marcadas antes de cerrar la nómina.")
         recalculate_payroll(db, payroll)
+        # Persist exact distribution and receipt fingerprints atomically with
+        # the first close. A historical closed payroll is never rewritten.
+        from .models import EmploymentPayrollReconciliation
+        from .payroll_period_reconciliation import payroll_snapshot, validate_saved_allocation, eligible_intervals
+        from .salary_data import official_salary_period_submitted
+        if review["mixed_close"]:
+            if official_salary_period_submitted(db,payroll.company_id,payroll.period):
+                raise HTTPException(409,"El mes ya fue presentado; requiere rectificación oficial antes de cerrar una nómina mixta.")
+            for line in lines:
+                candidate=review["mixed_close"].get(line.id)
+                if not candidate:
+                    continue
+                rows,signature=candidate
+                snapshot=payroll_snapshot(line,payroll)
+                try:
+                    validate_saved_allocation(snapshot,rows,eligible_intervals(db,line.employee,payroll.period))
+                except ValueError as exc:
+                    raise HTTPException(409,str(exc)) from None
+                if db.scalar(select(EmploymentPayrollReconciliation.id).where(
+                    EmploymentPayrollReconciliation.payroll_line_id==line.id)) is not None:
+                    raise HTTPException(409,"Ya existe un respaldo de conciliación para esta línea.")
+                db.add(EmploymentPayrollReconciliation(payroll_line_id=line.id,
+                    snapshot_json=json.dumps(snapshot,sort_keys=True),allocations_json=json.dumps(rows,sort_keys=True),
+                    reason="Cierre de nómina mixta desde recibos aprobados; huella "+signature,
+                    created_by=user.email))
     payroll.status = status_value
     if status_value == "Cerrada":
         payroll.closed_at = datetime.now(UTC)

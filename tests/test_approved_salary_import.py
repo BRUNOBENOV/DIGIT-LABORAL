@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from app import approved_salary_import as source
 from app import official_salary_import as exporter
-from app.models import CalculationRecord, Employee, IntegrationBatch, Payroll, SalaryImportDetail
+from app.models import CalculationRecord, Employee, IntegrationBatch, Payroll, SalaryImportDetail, EmploymentPeriod
 
 
 class FakeSession:
@@ -17,6 +17,7 @@ class FakeSession:
         self.employee = employee
         self.supplement = supplement
         self.payroll = payroll
+        self.periods = []
 
     def scalar(self, stmt):
         entity = stmt.column_descriptions[0]["entity"]
@@ -34,6 +35,8 @@ class FakeSession:
             return []
         if entity is SalaryImportDetail:
             return [self.supplement] if self.supplement else []
+        if entity is EmploymentPeriod:
+            return self.periods
         raise AssertionError(f"Unexpected query: {entity}")
 
 
@@ -424,3 +427,14 @@ def test_corrupt_professional_rate_is_reported_instead_of_raising():
             item, {"apply_ips": "on", "ips_base": "100", "ips_rate": value}, result, errors)
         assert line.ips_rate is None
         assert any("tasa IPS guardada inválida" in error for error in errors)
+
+
+def test_approved_export_never_declares_only_one_contract_in_mixed_month():
+    item,employee,company,detail=case()
+    db=FakeSession([item],employee,detail)
+    db.periods=[
+        SimpleNamespace(id=1,status="Cerrado",admission_date=date(2024,1,1),termination_date=date(2026,10,10)),
+        SimpleNamespace(id=2,status="Vigente",admission_date=date(2026,10,20),termination_date=None)]
+    for authority,params in [("REOP",{"payment_code":"1"}),("REI",{"name_order":"apellido_primero","rei_category":"E"})]:
+        _,errors=exporter.prepare_import(db,company,"2026-10",authority,source_type="approved",**params)
+        assert any("múltiples vínculos" in error for error in errors)

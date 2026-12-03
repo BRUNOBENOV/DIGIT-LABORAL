@@ -85,3 +85,45 @@ def prepare_mixed_payroll(inventory):
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         return dict(ready=False,errors=[str(exc)],totals=None,rows=[],fingerprint="")
     return dict(ready=not errors,errors=errors,totals=totals,rows=ordered,fingerprint=signature)
+
+
+def verified_mixed_values(db, employee, periods, first, last):
+    """Internal payroll values for a documented, representable mixed month.
+
+    No official declaration or second payment is created. Reject mismatched
+    current IPS status, incompatible receipts and any unverified interval.
+    """
+    from .mixed_payroll_sources import employee_mixed_receipt_inventory
+    from .payroll_period_reconciliation import FIELDS
+    inventory=employee_mixed_receipt_inventory(db,employee,periods,first.year,first.month)
+    draft=prepare_mixed_payroll(inventory)
+    if not draft or not draft["ready"]:
+        raise ValueError("Nómina mixta: "+("; ".join(draft["errors"]) if draft else "faltan vínculos efectivos."))
+    rows=draft["rows"]
+    if any(row["ips_contributor"] != bool(employee.ips_contributor) for row in rows):
+        raise ValueError("Nómina mixta: condición IPS actual difiere de los recibos; requiere revisión.")
+    totals=draft["totals"]
+    values={k:totals[k] for k in MONEY+("ips_rate",)}
+    ids=", ".join("#"+str(row["receipt_id"]) for row in rows)
+    values.update(employee_id=employee.id,
+                  ips_basis_note=("Consolidación de recibos aprobados "+ids)[:300],
+                  other_discount_note="Ver respaldo de descuentos en los recibos individuales." if totals["other_discount"] else "")
+    detail={k:totals[k] for k in SUPPLEMENTS+("days_worked","hours_worked","payment_method")}
+    # The enclosing range is a display envelope, NOT continuous employment.
+    # Exact dates of each interval are persisted separately at closure.
+    detail.update(period_start=rows[0]["start"],period_end=rows[-1]["end"])
+    allocations=[dict(employment_period_id=row["employment_period_id"],
+        start=row["start"].isoformat(),end=row["end"].isoformat(),receipt_id=row["receipt_id"],
+        source_fingerprint=row["source_fingerprint"],**{f:row["amounts"][f] for f in FIELDS}) for row in rows]
+    return values,detail,allocations,draft["fingerprint"]
+
+
+def validate_mixed_line(db, employee, periods, first,last,line,detail):
+    values,expected,allocations,signature=verified_mixed_values(db,employee,periods,first,last)
+    if any(getattr(line,k,None)!=v for k,v in values.items()):
+        raise ValueError("Nómina mixta: la fila no coincide exactamente con los recibos aprobados vigentes.")
+    if detail is None or any(getattr(detail,k,None)!=v for k,v in expected.items()):
+        raise ValueError("Nómina mixta: asistencia y complementos no coinciden con los recibos aprobados.")
+    if any(getattr(detail,k,0)!=0 for k in ("vacation_pay","other_income_detail")):
+        raise ValueError("Nómina mixta: hay complementos adicionales sin respaldo.")
+    return allocations,signature

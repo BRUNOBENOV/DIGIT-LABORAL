@@ -60,7 +60,7 @@
           <input type="hidden" name="expected_admission" value="{{ review.employee.admission_date.isoformat() }}">
           <input type="hidden" name="expected_termination" value="{{ review.employee.termination_date.isoformat() }}">
           <label>Fundamento del alta<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
-          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
+          <label><input type="checkbox" name="acknowledgment" value="activate" required> Confirmo la fecha, salario, antigüedad, régimen contractual y número patronal. Si el mes contiene varios vínculos, revisaré los recibos independientes y los pagos de egreso sin duplicarlos. Se activará el legajo y se crearán borradores internos, sin modificar liquidaciones anteriores.</label>
           <button class="btn primary" type="submit">Activar nuevo vínculo</button>
         </form>
       {% endif %}
@@ -133,6 +133,9 @@
       <div><div><b>Vínculo #{{ row.employment_period_id }} · {{ row.start|fecha }} a {{ row.end|fecha }}</b>
       <small>{{ row.status }}{% if row.receipt_id %} · Recibo #{{ row.receipt_id }}{% endif %}</small>
       {% if row.issue %}<small>{{ row.issue }}</small>{% endif %}
+      {% if row.receipt_id %}<a class="btn outline" href="/app/liquidaciones/{{ row.receipt_id }}">Abrir recibo guardado</a>{% endif %}
+      {% if row.status != 'Verificado' and user.role in ['administrador','contador','auxiliar'] and review.payroll_status != 'Cerrada' %}
+      <a class="btn outline" href="/app/liquidaciones?tipo=salary&amp;company_id={{ review.employee.company_id }}&amp;employee_id={{ review.employee.id }}&amp;month={{ selected_month }}&amp;employment_period_id={{ row.employment_period_id }}">Calcular recibo de este vínculo</a>{% endif %}
       {% if row.amounts %}<small>Bruto Gs. {{ row.amounts.gross|gs }} · IPS Gs. {{ row.amounts.ips_employee|gs }} · Neto Gs. {{ row.amounts.net|gs }}</small>{% endif %}
       </div></div>
     {% endfor %}
@@ -154,7 +157,14 @@
       <tr><th scope="row">{{ label }}</th>{% for row in review.mixed_draft.rows %}<td class="numeric">{{ row.attendance[key] if key != 'employer_ips' else row.attendance[key]|gs }}</td>{% endfor %}<td class="numeric">{{ review.mixed_draft.totals[key] if key != 'employer_ips' else review.mixed_draft.totals[key]|gs }}</td></tr>
     {% endfor %}
     </tbody></table></div>
-    <p role="status">{{ 'Conceptos compatibles para revisión de nómina.' if review.mixed_draft.ready else 'Consolidación informativa: requiere separar los tramos.' }} Aún no se habilita su grabación.</p>
+    <p role="status">{{ 'Conceptos compatibles para revisión de nómina interna. La generación y el cierre vuelven a verificar los recibos y la condición IPS.' if review.mixed_draft.ready else 'Consolidación informativa: requiere separar los tramos.' }} No habilita una declaración oficial ni un nuevo pago.</p>
+    {% if review.mixed_draft.ready and not review.payroll_id and user.role in ['administrador','contador','auxiliar'] %}<form method="post" action="/app/payrolls">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="company_id" value="{{ review.employee.company_id }}">
+      <input type="hidden" name="period" value="{{ selected_month }}">
+      <button class="btn outline" type="submit">Generar nómina de la empresa</button>
+      <small>Incluye a los demás funcionarios del mes. Si faltan respaldos, se cancela la generación completa.</small>
+    </form>{% endif %}
     <small>Huella de fuentes: {{ review.mixed_draft.fingerprint[:16] }}</small>
   </section>
   {% endif %}
