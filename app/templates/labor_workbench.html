@@ -64,7 +64,10 @@
   <label for="rectification-reason">Motivo de la corrección <span aria-hidden="true">*</span></label>
   <textarea id="rectification-reason" name="rectification_reason" rows="2" minlength="12" maxlength="300" required
     placeholder="Ej.: corregí las jornadas remuneradas y el aporte del mes.">{{ values.get('rectification_reason','') }}</textarea>
-  <small>Si cambiás de mes, revisá también las fechas de pago y asistencia. El original se conserva. Solo al aprobar la rectificación se marcará como sustituido, siempre que no exista una presentación oficial que deba rectificarse por otra vía.</small>
+  <label><input type="checkbox" name="external_rectification_confirmed" value="on" {% if values.get('external_rectification_confirmed') == 'on' %}checked{% endif %}> Sustitución interna del mismo mes tras rectificación externa aceptada y documentada.</label>
+  <small>Se verifican los expedientes REOP/IPS y los importes exactos. Si hay un lote colectivo o una nómina registrada, no se permite la sustitución desde esta pantalla.</small>
+  <a href="/app/reports/liquidaciones-salarios/{{ values.get('rectifies_record_id') }}/external-rectifications">Consultar expedientes de rectificación</a>
+  <small>Si cambiás de mes, revisá también las fechas de pago y asistencia. El original se conserva.</small>
 </section>
 {% endif %}
 {% if not quick_steps %}<div class="dl-form-title"><span class="dl-step">01</span><h2>{{ titles[kind] }}</h2></div>{% endif %}
