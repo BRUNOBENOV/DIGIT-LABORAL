@@ -152,25 +152,6 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
     ]
     start = date.fromisoformat(period + "-01")
     end = date(start.year, start.month, monthrange(start.year, start.month)[1])
-    # Never collapse two contracts into a single external salary row without
-    # a verified authority-specific adapter, regardless of the source choice.
-    from .models import EmploymentPeriod
-    from .employment_period_service import payroll_period_intersections
-    from collections import defaultdict
-    period_groups=defaultdict(list)
-    employee_ids={employee.id for _,employee,_ in records}
-    if employee_ids:
-        for link in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(employee_ids))):
-            period_groups[link.employee_id].append(link)
-    mixed_errors=[]
-    for _,employee,_ in records:
-        try:
-            if len(payroll_period_intersections(period_groups[employee.id],start,end))>1:
-                mixed_errors.append(f"{employee.full_name}: mes con varios vínculos; requiere comunicación oficial conciliada por tramo.")
-        except ValueError as exc:
-            mixed_errors.append(f"{employee.full_name}: {exc}")
-    if mixed_errors:
-        raise SalaryImportError(list(source_errors)+mixed_errors)
     errors: list[str] = list(source_errors)
     rows: list[list] = []
     if authority == "REOP":
@@ -200,7 +181,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         err: list[str] = []
         # Payroll detail has no independent paid-day count or complete
         # classification. Partial rehire exports must use the approved source.
-        if effective_source == "payroll":
+        if effective_source in {"payroll","approved"}:
             from .employment_period_service import periods_for_employee, payroll_period_intersections
             from .partial_month_salary import partial_interval
             links=periods_for_employee(db,employee.id)
@@ -211,7 +192,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                         err.append("nómina sin vínculo único efectivo; requiere conciliación específica")
                     else:
                         link=next(p for p in links if p.id==intersections[0]["employment_period_id"])
-                        if partial_interval(link,start,end):
+                        if effective_source=="payroll" and partial_interval(link,start,end):
                             err.append("mes parcial de reingreso: seleccioná la fuente de liquidaciones individuales aprobadas para conservar días remunerados y conceptos")
                 except ValueError as exc:
                     err.append(str(exc))
