@@ -9106,7 +9106,9 @@ def update_payroll_line(
         if not monthly_profile_candidate(line.employee, profile):
             raise HTTPException(422, "Los días remunerados independientes corresponden a mensualeros.")
         if not monthly_salary_type(profile.salary_type if profile else line.employee.payment_frequency) and calendar_line_confirmed != "si":
-            raise HTTPException(422, "Confirmá la modalidad mensual y la asistencia real antes de guardar.")
+            existing_paid = db.scalar(select(PayrollComplianceDetail.days_paid).where(PayrollComplianceDetail.payroll_line_id == line.id))
+            if existing_paid != paid_value:
+                raise HTTPException(422, "Confirmá la modalidad mensual y la asistencia real antes de guardar.")
     hours_value = None
     if str(hours_worked).strip():
         try:
