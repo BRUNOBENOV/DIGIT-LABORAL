@@ -6383,7 +6383,7 @@ def calculation_status(
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
-    item = db.get(CalculationRecord, calculation_id)
+    item = db.scalar(select(CalculationRecord).where(CalculationRecord.id==calculation_id).with_for_update())
     if not item or item.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
     if db.scalar(select(FinalSettlement.id).where(FinalSettlement.calculation_record_id == item.id)):
@@ -6403,7 +6403,7 @@ def calculation_status(
             except (ValueError, TypeError):
                 raise HTTPException(409, "El enlace al cálculo original es inválido.") from None
             if old_id:
-                origin = db.get(CalculationRecord, old_id)
+                origin = db.scalar(select(CalculationRecord).where(CalculationRecord.id==old_id).with_for_update())
                 if (
                     not origin or origin.id == item.id
                     or origin.company_id != item.company_id
@@ -6415,8 +6415,15 @@ def calculation_status(
                 from .salary_data import validate_rectification_scope
                 if item.status not in {"Aprobado","Validado"}:
                     try:
-                        validate_rectification_scope(db,origin,item.reference_period,
-                            stored_inputs,json_dict(item.result_json))
+                        saved_result = json_dict(item.result_json)
+                        external_evidence=validate_rectification_scope(db,origin,item.reference_period,
+                            stored_inputs,saved_result)
+                        if external_evidence:
+                            if external_evidence!=saved_result.get("external_rectification_provenance"):
+                                raise ValueError("La evidencia externa cambió; recreá el borrador.")
+                            replaced_origin=origin
+                        elif saved_result.get("external_rectification_provenance"):
+                            raise ValueError("No se pudo verificar la evidencia externa guardada.")
                     except ValueError as exc:
                         raise HTTPException(409,str(exc)) from None
                 if origin.reference_period != item.reference_period:
@@ -6438,6 +6445,8 @@ def calculation_status(
                     if conflict is not None:
                         raise HTTPException(409, "El mes de destino ya tiene otra liquidación aprobada de este funcionario.")
                     replaced_origin = origin
+    if status_value=="Revisar" and item.status in {"Aprobado","Validado"} and json_dict(item.result_json).get("external_rectification_provenance"):
+        raise HTTPException(409,"Una sustitución externa aprobada no puede volver a revisión.")
     item.status = status_value
     write_audit(db, user, "actualizar_estado", "calculo", str(item.id), status_value)
     if replaced_origin is not None:
@@ -8091,6 +8100,8 @@ def prepare_reop_salary_submission(
     item, company, employee = _salary_report_record(db, user, calculation_id)
     if (item.status or "").strip() not in {"Aprobado", "Validado"}:
         raise HTTPException(409, "Solo se puede preparar una comunicación REOP a partir de un cálculo aprobado o validado.")
+    if json_dict(item.result_json).get("external_rectification_provenance"):
+        raise HTTPException(409,"Este recibo sustituye una declaración rectificada externamente. No se debe presentar de nuevo por este flujo.")
     model = build_salary_report_model(db, item, company, employee)
     if not model.get("can_reprint"):
         raise HTTPException(409, "No se puede preparar una comunicación a partir de un cálculo anulado.")
