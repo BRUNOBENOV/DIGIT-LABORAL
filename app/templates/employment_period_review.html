@@ -79,13 +79,15 @@
     {% elif review.allocation.can_confirm and user.role in ['administrador','contador'] %}
       <form method="post" action="/app/employees/{{ review.employee.id }}/period-review/payroll/{{ review.allocation.line_id }}/reconcile" class="form-grid" data-reconciliation-preview data-expected-gross="{{ review.allocation.snapshot.gross }}" data-expected-ips-employee="{{ review.allocation.snapshot.ips_employee }}" data-expected-total-discounts="{{ review.allocation.snapshot.total_discounts }}" data-expected-net="{{ review.allocation.snapshot.net }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if review.allocation_proposal %}<p class="alert" role="status">Propuesta precargada de recibos verificados. Los cuatro totales coinciden con la nómina original. Revisá el respaldo y confirmá únicamente si corresponde; no se guarda automáticamente.</p>{% endif %}
         {% for a in review.allocation.intervals %}
+          {% set suggested = review.allocation_proposal.get(a.employment_period_id, {}) %}
           <fieldset><legend>Vínculo #{{ a.employment_period_id }} · {{ a.start|fecha }} a {{ a.end|fecha }}</legend>
           <input type="hidden" name="period_id" value="{{ a.employment_period_id }}">
-          <label>Bruto<input name="gross" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>IPS obrero<input name="ips_employee" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>Descuentos totales (incluye IPS)<input name="total_discounts" type="number" min="0" max="2147483647" step="1" required></label>
-          <label>Neto<input name="net" type="number" min="0" max="2147483647" step="1" required></label>
+          <label>Bruto<input name="gross" type="number" value="{{ suggested.get('gross', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>IPS obrero<input name="ips_employee" type="number" value="{{ suggested.get('ips_employee', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>Descuentos totales (incluye IPS)<input name="total_discounts" type="number" value="{{ suggested.get('total_discounts', '') }}" min="0" max="2147483647" step="1" required></label>
+          <label>Neto<input name="net" type="number" value="{{ suggested.get('net', '') }}" min="0" max="2147483647" step="1" required></label>
           </fieldset>
         {% endfor %}
         <div class="dl-reconciliation-preview" data-preview-box hidden>
@@ -103,6 +105,24 @@
         <button class="btn outline" type="submit">Guardar conciliación</button>
       </form>
     {% else %}<p>La distribución exige una nómina cerrada y respaldo documental.</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if review.mixed_receipts %}
+  <section class="panel" id="mixed-receipt-inventory">
+    <div class="panel-head"><div><span>FUENTES SALARIALES · POR VÍNCULO</span><h3>Recibos individuales del mes mixto</h3></div></div>
+    <p>Inventario documental de solo lectura. No acredita pagos, genera nóminas ni autoriza exportaciones.</p>
+    {% for error in review.mixed_receipts.errors %}<p class="alert" role="alert">{{ error }}</p>{% endfor %}
+    <div class="compact-list">
+    {% for row in review.mixed_receipts.rows %}
+      <div><div><b>Vínculo #{{ row.employment_period_id }} · {{ row.start|fecha }} a {{ row.end|fecha }}</b>
+      <small>{{ row.status }}{% if row.receipt_id %} · Recibo #{{ row.receipt_id }}{% endif %}</small>
+      {% if row.issue %}<small>{{ row.issue }}</small>{% endif %}
+      {% if row.amounts %}<small>Bruto Gs. {{ row.amounts.gross|gs }} · IPS Gs. {{ row.amounts.ips_employee|gs }} · Neto Gs. {{ row.amounts.net|gs }}</small>{% endif %}
+      </div></div>
+    {% endfor %}
+    </div>
+    {% if review.mixed_receipts.complete %}<p role="status">Fuentes identificadas y verificadas · Bruto conjunto Gs. {{ review.mixed_receipts.totals.gross|gs }} · Neto conjunto Gs. {{ review.mixed_receipts.totals.net|gs }}. Aún requiere conciliación de pagos y régimen contractual.</p>
+    {% else %}<p role="status">Faltan fuentes verificadas; no se calcula un total parcial como si fuera la nómina completa.</p>{% endif %}
   </section>
   {% endif %}
   <h3>Tramos efectivos</h3>
