@@ -39,16 +39,16 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         (Employee.termination_date.is_(None) & (Employee.status=="Activo"))))):
         expected[cid].add(eid)
     period_groups=defaultdict(list)
-    for period in db.scalars(select(EmploymentPeriod).join(Employee,Employee.id==EmploymentPeriod.employee_id)
+    employee_company={}
+    for link,cid in db.execute(select(EmploymentPeriod,Employee.company_id)
+        .select_from(EmploymentPeriod).join(Employee,Employee.id==EmploymentPeriod.employee_id)
         .where(Employee.company_id.in_(ids),Employee.status!="Archivado",
             EmploymentPeriod.status.in_(("Vigente","Cerrado")),
             EmploymentPeriod.admission_date<=cutoff,
             or_(EmploymentPeriod.termination_date.is_(None),EmploymentPeriod.termination_date>=first))):
-        period_groups[period.employee_id].append(period)
-    employee_company=dict(db.execute(select(Employee.id,Employee.company_id).where(
-        Employee.company_id.in_(ids),Employee.status!="Archivado")).all())
-    for eid in period_groups:
-        expected[employee_company[eid]].add(eid)
+        period_groups[link.employee_id].append(link)
+        employee_company[link.employee_id]=cid
+        expected[cid].add(link.employee_id)
     mixed={eid:parts for eid,parts in period_groups.items() if len(parts)>1}
     mixed_pending=defaultdict(set)
     for eid in mixed:
