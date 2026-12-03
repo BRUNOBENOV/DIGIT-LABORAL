@@ -141,7 +141,7 @@ def seniority_projection(recognized_start, end):
                 approaching_stability=anniversary(recognized_start,years=9,months=6)<=end<anniversary(recognized_start,years=10))
 
 
-def settlement_projection(data):
+def settlement_projection(data, *, recognized_start=None):
     """One authoritative projection for the form and the final calculation.
 
     A projection never confirms the legal grounds or saves a worker's exit.
@@ -156,7 +156,9 @@ def settlement_projection(data):
     start, end = read_date(data, "start_date"), read_date(data, "end_date")
     if end < start:
         raise CalculationError("El egreso no puede ser anterior al ingreso.", "end_date")
-    seniority = seniority_projection(start, end)
+    if recognized_start is not None and (not isinstance(recognized_start,date) or recognized_start>start):
+        raise CalculationError("Antigüedad reconocida incompatible con el ingreso.", "start_date")
+    seniority = seniority_projection(recognized_start or start, end)
     years, units = seniority["years"], seniority["units"]
     approaching_stability = seniority["approaching_stability"]
     regime = str(data.get("severance_regime") or "auto")
@@ -221,7 +223,7 @@ def settlement_projection(data):
     )
 
 
-def calculate(data, *, judicial_evidence_verified=False):
+def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
     data = settlement_defaults(data)
     kind = data.get("kind", "salary")
     if kind not in TITLES:
@@ -627,11 +629,12 @@ def calculate(data, *, judicial_evidence_verified=False):
         settlement_daily = str(data.get("pay_basis") or "monthly") == "daily"
         if end < start:
             raise CalculationError("El egreso no puede ser anterior al ingreso.", "end_date")
-        years = completed_years(start, end)
+        tenure_start = recognized_start or start
+        years = completed_years(tenure_start, end)
         months = 0
-        while months < 11 and anniversary(start, years, months + 1) <= end:
+        while months < 11 and anniversary(tenure_start, years, months + 1) <= end:
             months += 1
-        tenure_anchor = anniversary(start, years, months)
+        tenure_anchor = anniversary(tenure_start, years, months)
         tenure_days = (end - tenure_anchor).days
         reason = data.get("reason", "")
         reason_labels = {
@@ -654,7 +657,10 @@ def calculate(data, *, judicial_evidence_verified=False):
         fact("Días calendario del vínculo", (end - start).days + 1)
         fact("Motivo declarado", reason_labels[reason])
 
-        projection = settlement_projection(data)
+        if recognized_start is not None and recognized_start != start:
+            fact("Antigüedad reconocida desde", recognized_start.strftime("%d/%m/%Y"))
+            result["notes"].append("Antigüedad jurídica reconocida: se utiliza para indemnización y preaviso; no cambia las fechas del vínculo ni presume saldos vacacionales.")
+        projection = settlement_projection(data, recognized_start=recognized_start)
         double_confirmed = projection["status"] == "stability_double"
         double_pending = projection["status"] == "stability_double_pending"
         judicial_reviewed = False
@@ -939,7 +945,7 @@ def calculate(data, *, judicial_evidence_verified=False):
             "Art. 221; extinción por causa imputable al empleador")
         if double:
             result["notes"].append("Fundamento de pago doble verificado: " + clean(data.get("vacation_double_evidence"), 300))
-        if proportional and years >= 1:
+        if proportional and completed_years(start,end) >= 1:
             result["warnings"].append(
                 "Las vacaciones proporcionales se reconocieron para un vínculo mayor a un año; "
                 "revisá el período adquisitivo y la procedencia de la fracción antes de aprobar."
