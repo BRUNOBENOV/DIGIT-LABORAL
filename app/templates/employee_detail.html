@@ -182,15 +182,15 @@
   {% endif %}
 </section>
 
-<section class="panel" id="timeline">
-  <div class="panel-head"><div><span>TRAZABILIDAD</span><h2>Línea de tiempo laboral</h2></div></div>
+<section class="panel trace-workspace" id="timeline">
+  <div class="panel-head"><div><span>TRAZABILIDAD</span><h2>Línea de tiempo laboral</h2><p class="trace-note">Eventos del legajo y antecedentes registrados, sin modificar su procedencia.</p></div>{% if user.role in ["administrador","contador","auxiliar"] %}<a class="btn outline" href="/app/employee-history?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Histórico completo</a>{% endif %}</div>
   <div class="employee-timeline">
     {% for item in events %}<article><span class="timeline-dot"></span><div><header><b>{{ item.title }}</b><time>{{ item.effective_date|fecha }}</time></header><small>{{ item.event_type }} · {{ item.created_by or 'Sistema' }}</small>{% if item.detail %}<p>{{ historical_event_details.get(item.id) or item.detail }}</p>{% endif %}{% if item.event_type == 'Preaviso histórico' %}<a href="/app/legacy-notices/{{ item.id }}">Ver registro</a>{% elif item.event_type == 'Vacaciones históricas' %}<a href="/app/vacations/history/{{ item.id }}">Ver registro</a>{% elif item.event_type == 'Liquidación final histórica' %}<a href="/app/liquidaciones?tipo=settlement&amp;company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}#labor-history">Ver en Liquidación final</a>{% endif %}{% if item.amount is not none %}<strong>Gs. {{ item.amount|gs }}</strong>{% endif %}</div></article>{% else %}<p class="empty-state">Todavía no hay eventos en el expediente.</p>{% endfor %}
   </div>
 </section>
 
 <section class="two-columns">
-  <article class="panel" id="salary-history">
+  <article class="panel trace-workspace" id="salary-history">
     <div class="panel-head">
       <div><span>HISTORIAL SALARIAL</span><h2>Variaciones registradas</h2></div>
       {% if can_request_salary %}<a class="btn outline" href="/app/employees/{{ employee.id }}/salary-change">{{ salary_action_label }}</a>{% endif %}

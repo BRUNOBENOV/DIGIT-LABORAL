@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import main as core
 from .entity_selects import seed_choices
-from .unified_labor_history import calculation_history_page
+from .unified_labor_history import calculation_history_page, history_filter_params
 from .calculator_fields import GROUPS
 from .calculator_presentation import calculation_summary, quick_steps
 from .form_utils import OptionalQueryId
@@ -221,6 +221,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
             requested_page = 1
         show_superseded_salary = request.query_params.get("history_all") == "1"
         show_deleted_calculations = request.query_params.get("deleted_all") == "1"
+        trace_filters = history_filter_params(request.query_params)
         labor_history = calculation_history_page(
             db, core.company_ids_for_user(db, user),
             company_id=private.get("company_id") or None,
@@ -230,7 +231,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
             include_superseded_salary=show_superseded_salary,
             include_deleted=show_deleted_calculations,
             include_mov_salary=(kind == "salary"),
-            include_liq_settlement=(kind == "settlement"),
+            include_liq_settlement=(kind == "settlement"), **trace_filters,
         )
         filters = {
             key: val for key, val in {
@@ -241,6 +242,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                 "deleted_all": "1" if show_deleted_calculations else None,
             }.items() if val is not None
         }
+        filters.update(trace_filters)
         labor_toggle_query = urlencode({
             **{key: value for key, value in filters.items() if key != "history_all"},
             **({} if show_superseded_salary else {"history_all": "1"}),

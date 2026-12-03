@@ -7,6 +7,7 @@ vacation balances, payment receipts, notices or approvals.
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime
 from math import ceil
 from typing import Any
@@ -18,7 +19,7 @@ from .legacy_notice_import import EVENT_TYPE as NOTICE_EVENT_TYPE, legacy_notice
 from .legacy_vacation_import import EVENT_TYPE as VACATION_EVENT_TYPE, event_legacy_data
 from .legacy_salary_mov_import import EVENT_TYPE as MOV_EVENT_TYPE, event_data as mov_event_data
 from .legacy_liq_import import EVENT_TYPE as LIQ_EVENT_TYPE, liq_event_data
-from .models import CalculationRecord, Employee, EmployeeEvent, Vacation, HistoricalMovReconciliation
+from .models import Company, CalculationRecord, Employee, EmployeeEvent, Vacation, HistoricalMovReconciliation
 from .salary_display import saved_salary_gross
 from .labor_calculator import anniversary
 
@@ -310,6 +311,20 @@ def _superseded_salary_record_ids(
     }
 
 
+def history_filter_params(params):
+    """One bounded filter vocabulary shared by all calculation history views."""
+    q = str(params.get("history_q") or "").strip()[:120]
+    source = params.get("history_source", "all")
+    state = params.get("history_status", "all")
+    order = params.get("history_order", "recent")
+    month = str(params.get("history_month") or "").strip()
+    return dict(history_q=q,
+        history_source=source if source in {"all", "current", "imported"} else "all",
+        history_status=state if state in {"all", "Borrador", "Revisar", "Aprobado", "Validado", "Anulado", "Sustituido"} else "all",
+        history_order=order if order in {"recent", "oldest"} else "recent",
+        history_month=month if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month) else "")
+
+
 def calculation_history_page(
     db: Session, company_ids: list[int] | set[int],
     *, tipo: str | None = None, company_id: int | None = None,
@@ -320,7 +335,11 @@ def calculation_history_page(
     include_deleted: bool = False,
     include_mov_salary: bool = False,
     include_liq_settlement: bool = False,
+    history_q: str = '', history_source: str = 'all', history_status: str = 'all',
+    history_order: str = 'recent', history_month: str = '',
 ) -> dict[str, Any]:
+    filters = history_filter_params(locals())
+    history_q, history_source, history_status, history_order, history_month = filters.values()
     ids = tuple(company_ids)
     superseded = (
         _superseded_salary_record_ids(db, ids, company_id, employee_id)
@@ -331,10 +350,18 @@ def calculation_history_page(
     ) if ids else select(CalculationRecord).where(False)
     if not include_center_calculations:
         live = live.where(CalculationRecord.source != "Centro laboral")
-    if not include_deleted:
+    if not include_deleted and history_status != "Anulado":
         live = live.where(CalculationRecord.status != "Anulado")
-    if superseded and not include_superseded_salary:
+    if superseded and not include_superseded_salary and history_status != "Sustituido":
         live = live.where(CalculationRecord.id.not_in(superseded))
+    if history_source == "imported":
+        live = live.where(False)
+    if history_status == "Sustituido":
+        live = live.where(CalculationRecord.id.in_(superseded))
+    elif history_status != "all":
+        live = live.where(CalculationRecord.status == history_status)
+        if superseded:
+            live = live.where(CalculationRecord.id.not_in(superseded))
     if tipo:
         live = live.where(CalculationRecord.calculation_type == tipo)
     if company_id is not None:
@@ -342,6 +369,18 @@ def calculation_history_page(
     if employee_id is not None:
         live = live.where(CalculationRecord.employee_id == employee_id)
 
+    if history_month:
+        live = live.where(_normalized_date(CalculationRecord.created_at).startswith(history_month, autoescape=True))
+    if history_q:
+        term = history_q.lower()
+        person = or_(func.lower(Employee.full_name).contains(term, autoescape=True),
+                     func.lower(Employee.document_number).contains(term, autoescape=True),
+                     cast(Employee.employee_code, String).contains(term, autoescape=True))
+        live = live.where(or_(CalculationRecord.employee.has(person),
+            CalculationRecord.company.has(or_(func.lower(Company.legal_name).contains(term, autoescape=True),
+                cast(Company.company_code, String).contains(term, autoescape=True))),
+            func.lower(CalculationRecord.reference_period).contains(term, autoescape=True),
+            cast(CalculationRecord.id, String) == term.lstrip("#")))
     live_ids = live.with_only_columns(
         literal("current").label("origin"),
         CalculationRecord.id.label("record_id"),
@@ -368,6 +407,20 @@ def calculation_history_page(
         events = events.where(Employee.company_id == company_id)
     if employee_id is not None:
         events = events.where(EmployeeEvent.employee_id == employee_id)
+    # Operational state filters never imply approval of DOS source evidence.
+    if history_source == "current" or history_status != "all":
+        events = events.where(False)
+    if history_month:
+        events = events.where(_normalized_date(EmployeeEvent.effective_date).startswith(history_month, autoescape=True))
+    if history_q:
+        term = history_q.lower()
+        events = events.where(or_(func.lower(Employee.full_name).contains(term, autoescape=True),
+            func.lower(Employee.document_number).contains(term, autoescape=True),
+            cast(Employee.employee_code, String).contains(term, autoescape=True),
+            Employee.company.has(or_(func.lower(Company.legal_name).contains(term, autoescape=True),
+                cast(Company.company_code, String).contains(term, autoescape=True))),
+            _normalized_date(EmployeeEvent.effective_date).contains(term, autoescape=True),
+            cast(EmployeeEvent.id, String) == term.lstrip("#")))
     archive_ids = events.with_only_columns(
         literal("archive").label("origin"),
         EmployeeEvent.id.label("record_id"),
@@ -375,7 +428,8 @@ def calculation_history_page(
     ).order_by(None)
 
     result = _unified_page(db, live_ids, archive_ids, CalculationRecord,
-                           "archive", page=page, page_size=page_size)
+                           "archive", page=page, page_size=page_size, sort_order=history_order)
+    result["filters"] = filters
     result["superseded_count"] = len(superseded)
     for row in result["rows"]:
         if row["origin"] == "current" and row["id"] in superseded:

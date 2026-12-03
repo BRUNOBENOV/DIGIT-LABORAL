@@ -1,0 +1,38 @@
+/* Shared visual vocabulary for stored history; never changes amounts or states. */
+.trace-workspace{min-width:0;scroll-margin-top:85px}
+.trace-filterbar{display:grid!important;grid-template-columns:minmax(180px,1.6fr) repeat(2,minmax(125px,1fr));gap:10px;align-items:end;background:#f6f9fd;border:1px solid #dce5f2;border-radius:10px;padding:13px;margin:12px 0}
+.trace-filterbar label{display:grid;gap:5px;min-width:0;font-size:.77rem;font-weight:700;color:#354e70}
+.trace-filterbar input,.trace-filterbar select{min-width:0!important;width:100%;max-width:100%;height:38px;border:1px solid #cedaeb;background:#fff;border-radius:7px;padding:7px 8px;color:#173458;font:inherit}
+.trace-filter-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;min-height:38px}.trace-filter-actions a{color:#174b91;font-weight:700;font-size:.8rem}
+.trace-result-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:8px 0 12px;color:#526780;font-size:.77rem}.trace-result-meta b{color:#163866}
+.trace-note{font-size:.76rem;color:#536780;line-height:1.5;margin:8px 0}
+.trace-origin{display:block;width:fit-content;max-width:100%;margin-top:5px;padding:3px 7px;background:#eef4fc;border-radius:5px;font-size:.69rem;color:#34577d;font-weight:650;overflow-wrap:anywhere}
+.trace-origin-dos{background:#f1f2f5;color:#566170}
+.trace-state{display:inline-block;padding:4px 8px;border:1px solid #dce5ef;border-radius:6px;background:#f3f6fa;color:#415773;font-size:.74rem;font-weight:700;line-height:1.4}.trace-state-ok{color:#176246;background:#edf7f1;border-color:#c6e5d3}.trace-state-review{color:#815b22;background:#fff8ea;border-color:#ecdbb7}.trace-state-void{color:#81464a;background:#fdf1f1;border-color:#ebced0}
+.trace-workspace .trace-data-table{width:100%;font-variant-numeric:tabular-nums;min-width:640px;table-layout:auto}
+.trace-workspace .trace-data-table th{background:#eff4fb!important;color:#344d6d!important;font-size:.72rem!important;letter-spacing:.01em!important;text-transform:none!important;white-space:normal}
+.trace-workspace .trace-data-table td{font-size:.79rem!important;line-height:1.45;vertical-align:top;padding:12px 9px!important;overflow-wrap:anywhere}
+.trace-workspace .trace-data-table tr:nth-child(even) td{background:#fafcff}
+.trace-workspace .trace-data-table tr:hover td{background:#f0f5fd}
+.trace-workspace .trace-data-table a:not(.btn){font-weight:650;color:#174b91}
+.trace-workspace .trace-data-table .document-row-actions,.trace-workspace .trace-data-table .dl-trace-actions{display:flex;flex-wrap:wrap;align-items:flex-start;gap:7px;min-width:125px;white-space:normal}
+.trace-workspace .trace-data-table .dl-trace-action,.trace-workspace .trace-data-table .trace-link{font-size:.74rem;min-height:32px;padding:6px 9px;border:1px solid #d4e0f2;border-radius:7px;background:white;display:inline-flex;align-items:center;text-decoration:none}
+.trace-workspace .trace-data-table details[open] form{min-width:170px;max-width:260px;box-shadow:none}
+.trace-workspace .trace-data-table .dl-trace-person small{font-size:.72rem;line-height:1.45}
+.trace-workspace .trace-data-table .dl-trace-amount{white-space:nowrap}
+.trace-workspace .trace-data-table .dl-trace-status{font-size:.73rem;white-space:normal;border-radius:6px}
+.trace-workspace .trace-data-table .empty-state,.trace-workspace .trace-data-table .dl-trace-empty{padding:28px 12px!important;text-align:center;color:#59708a}
+.trace-workspace .dl-trace-versions{display:inline-block;margin:0 6px 9px 0}
+@media(max-width:720px){.trace-filterbar{grid-template-columns:repeat(2,minmax(0,1fr))}.trace-filterbar .trace-search{grid-column:1/-1}}
+@media(max-width:400px){.trace-filterbar{grid-template-columns:minmax(0,1fr)}}
+@media print{.trace-filterbar,.trace-filter-actions{display:none!important}}
+
+/* Preserve each module's existing responsive and print table behavior. */
+.trace-workspace .trace-link{color:#174b91;font-weight:650}
+.trace-workspace .employee-timeline article{padding:10px 0;border-bottom:1px solid #e8eef6}
+.trace-workspace .compact-list>div{border-bottom:1px solid #e8eef6;padding:10px 0}
+.trace-workspace .calc-ops-actions form{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.trace-workspace .calc-ops-actions select{max-width:145px}
+.trace-workspace .salary-delete-control{margin-top:6px}
+.trace-workspace .trace-state{white-space:normal}
+@media print{.trace-workspace .trace-data-table{min-width:0!important}.trace-workspace .trace-data-table td{font-size:8pt!important;padding:5px!important}}

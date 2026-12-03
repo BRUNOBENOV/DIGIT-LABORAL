@@ -262,8 +262,9 @@
 {% endif %}
 </aside></div>
 {% if quick_steps and result %}<details class="dl-document-preview" id="labor-document"><summary>Documento completo · desglose y descargas</summary><div class="dl-document-content"><div class="dl-output-actions"><button type="submit" class="dl-button" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/pdf" data-result-action>Descargar PDF</button><button type="submit" class="dl-button dl-outline" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/csv" data-result-action>CSV</button><button type="button" class="dl-button dl-outline" data-print data-result-action>Imprimir</button></div>{% include "liquidation_result.html" %}</div></details>{% endif %}
+{% from "components/history_workspace.html" import history_filters, history_origin, history_state %}
 {% if private and labor_history %}
-<details class="dl-history dl-trace" id="labor-history" {% if request.query_params.get('history_page') %}open{% endif %}>
+<details class="dl-history dl-trace trace-workspace" id="labor-history" open>
   <summary class="dl-trace-summary">
     <span class="dl-trace-icon" aria-hidden="true">↺</span>
     <span class="dl-trace-title"><strong>Trazabilidad de cálculos</strong><small>{{ "Cálculos guardados · consultar, descargar o rectificar" if kind == "settlement" else "Cálculos guardados · consultar, descargar o rectificar" }}</small></span>
@@ -272,6 +273,7 @@
   <div class="dl-trace-body">
     {% if request.query_params.get('deleted') %}<p class="dl-alert" role="status">Carga eliminada del historial operativo. El registro original permanece protegido para auditoría.</p>{% endif %}
     <div class="dl-trace-intro">{% if kind == "settlement" %}El historial reúne las liquidaciones registradas y permite consultar sus importes y estados. La aprobación de un cálculo no acredita por sí sola el pago.{% else %}Se muestra una sola versión vigente de cada cálculo salarial rectificado. El original deja de aparecer después de aprobar la rectificación y sigue disponible para auditoría. Los borradores no reemplazan cálculos aprobados.{% endif %}</div>
+    {{ history_filters(labor_history, "/app/liquidaciones", "labor-history", {"tipo":kind,"company_id":company_id,"employee_id":employee_id,"history_all":"1" if show_superseded_salary else none,"deleted_all":"1" if show_deleted_calculations else none}, versions=true) }}
     <div class="dl-trace-versions">
       <a class="dl-trace-action" href="/app/liquidaciones?{{ labor_deleted_toggle_query }}#labor-history">{{ 'Ocultar eliminados' if show_deleted_calculations else 'Historial de eliminaciones' }}</a>
     </div>
@@ -283,7 +285,7 @@
     </div>
     {% endif %}
     <div class="dl-table-wrap">
-      <table class="dl-trace-table">
+      <table class="dl-trace-table trace-data-table" data-ui-no-enhance>
         <thead><tr><th>Registrado</th><th>Funcionario y concepto</th><th>Período</th><th>{{ 'Salario bruto' if kind == 'salary' else 'Importe' }}</th><th>Estado</th><th>Acciones</th></tr></thead>
         <tbody>
         {% for row in labor_history.rows %}
@@ -293,11 +295,11 @@
           <td class="dl-trace-person"><strong>{{ row.employee.full_name if row.employee else 'Sin funcionario' }}</strong>
             <small>{% if document_number %}<span class="dl-trace-ci">C.I. {{ document_number }}</span> · {% endif %}
             {{ titles.get(row.record.calculation_type|replace('suite_',''), row.label) if row.origin == 'current' else row.label }}
-            {% if row.rectifies is defined and row.rectifies %} · Rectifica #{{ row.rectifies }}{% endif %}</small>
+            {% if row.rectifies is defined and row.rectifies %} · Rectifica #{{ row.rectifies }}{% endif %}</small><small>{{ row.company.legal_name }}{% if row.employee %} · Legajo {{ row.employee.employee_code if row.employee.employee_code is not none else "—" }}{% endif %}</small>{{ history_origin(row) }}
           </td>
           <td>{{ row.period }}{% if row.origin == 'imported' and row.detail and row.label != 'Salario' %}<small class="dl-trace-detail">{{ row.detail }}</small>{% endif %}</td>
           <td class="dl-trace-amount">{% if row.origin == 'current' %}{% if row.display_amount is none %}—{% else %}Gs. {{ row.display_amount|gs }}{% endif %}{% elif row.amount is none %}—{% elif row.label == 'Salario' %}Gs. {{ row.amount }}{% else %}{{ row.amount }}{% endif %}</td>
-          <td><span class="dl-trace-status {{ 'is-void' if row.superseded else 'is-approved' if row.status in ['Aprobado','Validado'] else 'is-void' if row.status in ['Anulado','Borrado en origen'] else 'is-draft' }}">{{ row.display_status }}</span></td>
+          <td><span class="dl-trace-status">{{ history_state("Sustituido" if row.superseded else row.status, row.display_status) }}</span></td>
           <td><div class="dl-trace-actions">
           {% if row.origin == 'current' %}
             {% if row.record.calculation_type in ['salary','suite_salary'] %}
@@ -307,10 +309,10 @@
             {% elif row.url %}
               <a href="{{ row.url }}" class="dl-trace-action">Ver</a>
             {% endif %}
-            {% if row.record.source == 'Centro laboral' and user.role in ['administrador','contador','auxiliar'] and row.record.calculation_type == 'suite_salary' and row.status != 'Anulado' and not row.superseded %}
+            {% if row.record.source == 'Centro laboral' and user.role in ['administrador','contador','auxiliar'] and row.record.calculation_type == 'suite_salary' and row.status not in ['Anulado','Rectificado'] and not row.superseded %}
               <a href="/app/liquidaciones/{{ row.id }}/rectificar" class="dl-trace-action dl-trace-correct">Rectificar</a>
             {% endif %}
-            {% if user.role in ['administrador','contador'] and row.status != 'Anulado' and not row.superseded %}
+            {% if user.role in ['administrador','contador'] and row.status not in ['Anulado','Rectificado'] and not row.superseded %}
               <details class="dl-trace-delete">
                 <summary class="dl-trace-action dl-trace-danger">Eliminar</summary>
                 <form method="post" action="/app/calculations/{{ row.id }}/delete" onsubmit="return confirm('¿Eliminar esta carga del historial operativo? Se conservará una copia para auditoría.')">
@@ -325,7 +327,7 @@
             {% endif %}
           {% elif row.url %}
             <a href="{{ row.url }}" class="dl-trace-action">Ver</a>
-            {% if row.label == 'Salario' and row.status == 'Aprobado' and row.employee %}
+            {% if row.label == 'Salario' and row.status == 'Aprobado' and row.employee and row.employee.ips_contributor %}
               <a href="/app/compliance/salary-import?company_id={{ row.company.id }}&amp;period={{ row.period }}&amp;source_type=approved&amp;employee_id={{ row.employee.id }}" class="dl-trace-action">Exportar REOP / REI</a>
             {% endif %}
           {% else %}—{% endif %}
