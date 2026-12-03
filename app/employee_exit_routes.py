@@ -832,7 +832,7 @@ def external_rectifications_page(record_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador","contador")),
     db: Session = Depends(core.get_db)):
     from .models import IntegrationBatch, ExternalSalaryRectification
-    from .external_salary_rectification import eligible_batch, original_snapshot
+    from .external_salary_rectification import eligible_case_batch, original_snapshot
     item, company, employee = core._salary_report_record(db,user,record_id)
     cases = list(db.scalars(select(ExternalSalaryRectification).where(
         ExternalSalaryRectification.company_id==company.id,
@@ -840,8 +840,10 @@ def external_rectifications_page(record_id: int, request: Request,
     used = {case.original_batch_id for case in cases}
     batches = [b for b in db.scalars(select(IntegrationBatch).where(
         IntegrationBatch.company_id==company.id,
-        IntegrationBatch.calculation_record_id==item.id))
-        if eligible_batch(b,item) and b.id not in used]
+        IntegrationBatch.period==item.reference_period,
+        IntegrationBatch.status.in_(("Presentado","Aceptado")),
+        IntegrationBatch.authority.in_(("REOP","REI"))))
+        if b.id not in used and eligible_case_batch(db,b,item)]
     try:
         original=original_snapshot(item)
     except ValueError:

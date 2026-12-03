@@ -42,6 +42,26 @@ def eligible_batch(batch, item):
         and (batch.receipt_bytes or batch.receipt_storage_key))
 
 
+def collective_hash(db,batch,item):
+    from .collective_rectification_scope import verified_collective_scope
+    if not (batch and batch.company_id==item.company_id and batch.period==item.reference_period
+            and batch.calculation_record_id is None and batch.authority in ("REOP","REI")
+            and batch.status in ("Presentado","Aceptado")
+            and (batch.submitted_at or batch.external_reference)
+            and (batch.receipt_bytes or batch.receipt_storage_key)):
+        raise ValueError("Falta presentación colectiva acreditada.")
+    return verified_collective_scope(db,batch,item,original_snapshot(item))
+
+
+def eligible_case_batch(db,batch,item):
+    if eligible_batch(batch,item):
+        return True
+    try:
+        return bool(collective_hash(db,batch,item))
+    except ValueError:
+        return False
+
+
 def create_case(db, *, item_id, batch_id, allowed_company_ids, proposed, reason, actor):
     item = db.scalar(select(CalculationRecord).where(
         CalculationRecord.id == item_id,
@@ -49,8 +69,11 @@ def create_case(db, *, item_id, batch_id, allowed_company_ids, proposed, reason,
     if not item or not item.employee_id or item.status not in APPROVED or item.calculation_type not in SALARY_TYPES:
         raise ValueError("Recibo salarial aprobado no encontrado.")
     batch = db.scalar(select(IntegrationBatch).where(IntegrationBatch.id == batch_id).with_for_update())
+    batch_fingerprint=""
     if not eligible_batch(batch,item):
-        raise ValueError("Seleccioná una presentación original del recibo con comprobante.")
+        batch_fingerprint=collective_hash(db,batch,item)
+        if not batch_fingerprint:
+            raise ValueError("El funcionario no figura en el lote colectivo original.")
     reason = str(reason or "").strip()
     if not 12 <= len(reason) <= 500:
         raise ValueError("Documentá el motivo (12 a 500 caracteres).")
@@ -59,11 +82,13 @@ def create_case(db, *, item_id, batch_id, allowed_company_ids, proposed, reason,
     if original == proposed:
         raise ValueError("No existe diferencia de importes que rectificar.")
     if db.scalar(select(ExternalSalaryRectification.id).where(
-        ExternalSalaryRectification.original_batch_id == batch.id)) is not None:
+        ExternalSalaryRectification.original_batch_id == batch.id,
+        ExternalSalaryRectification.calculation_record_id == item.id)) is not None:
         raise ValueError("Ya existe un expediente para esta presentación.")
     case = ExternalSalaryRectification(company_id=item.company_id,
         calculation_record_id=item.id, original_batch_id=batch.id, authority=batch.authority,
         period=item.reference_period, original_fingerprint=calculation_fingerprint(item),
+        original_batch_fingerprint=batch_fingerprint,
         original_json=json.dumps(original,sort_keys=True), proposed_json=json.dumps(proposed,sort_keys=True),
         reason=reason, status="Pendiente", created_by=actor)
     db.add(case)
@@ -80,7 +105,9 @@ def record_outcome(db, *, case_id, item_id, allowed_company_ids, outcome, refere
         raise ValueError("Expediente pendiente no encontrado.")
     item = db.get(CalculationRecord, item_id)
     batch = db.get(IntegrationBatch, case.original_batch_id)
-    if not item or item.company_id != case.company_id or not eligible_batch(batch,item) or calculation_fingerprint(item)!=case.original_fingerprint:
+    if not item or item.company_id != case.company_id or calculation_fingerprint(item)!=case.original_fingerprint:
+        raise ValueError("La evidencia original cambió; requiere revisión.")
+    if (case.original_batch_fingerprint and collective_hash(db,batch,item)!=case.original_batch_fingerprint) or (not case.original_batch_fingerprint and not eligible_batch(batch,item)):
         raise ValueError("La evidencia original cambió; requiere revisión.")
     if outcome not in ("Aceptada", "Rechazada"):
         raise ValueError("Resultado externo inválido.")
@@ -103,9 +130,9 @@ def record_outcome(db, *, case_id, item_id, allowed_company_ids, outcome, refere
 
 
 def verify_external_replacement(db, origin, target_inputs, target_result):
-    """Authorize only the exact accepted same-month correction of individual declarations.
+    """Authorize the exact accepted same-month correction of attributed declarations.
 
-    Collective batches and existing payroll lines require separate reconciliation;
+    Unattributed collective batches and existing payroll lines require separate reconciliation;
     evidence is never treated as permission to submit a second declaration.
     """
     from types import SimpleNamespace
@@ -135,12 +162,17 @@ def verify_external_replacement(db, origin, target_inputs, target_result):
             IntegrationBatch.receipt_bytes.is_not(None))).with_for_update()))
     evidence=[]
     for batch in batches:
-        if batch.calculation_record_id!=origin.id:
+        collective_fingerprint=""
+        if batch.calculation_record_id is None:
+            collective_fingerprint=collective_hash(db,batch,origin)
+            if collective_fingerprint is None:
+                continue
+        elif batch.calculation_record_id!=origin.id:
             other=db.get(CalculationRecord,batch.calculation_record_id) if batch.calculation_record_id else None
             if other and other.company_id==origin.company_id and other.employee_id!=origin.employee_id:
                 continue
             raise ValueError("Existe un lote colectivo o de otra versión del recibo; requiere conciliación independiente.")
-        if not eligible_batch(batch,origin):
+        if not collective_fingerprint and not eligible_batch(batch,origin):
             raise ValueError("Falta identificar una presentación original acreditada.")
         case=db.scalar(select(ExternalSalaryRectification).where(
             ExternalSalaryRectification.original_batch_id==batch.id,
@@ -149,12 +181,14 @@ def verify_external_replacement(db, origin, target_inputs, target_result):
         if (not case or case.status!="Aceptada" or case.authority!=batch.authority
                 or case.period!=origin.reference_period
                 or case.original_fingerprint!=calculation_fingerprint(origin)
+                or case.original_batch_fingerprint!=collective_fingerprint
                 or object_json(case.original_json)!=original or object_json(case.proposed_json)!=expected
                 or not case.external_reference or not case.official_date or not case.receipt_bytes
                 or sha256(case.receipt_bytes).hexdigest()!=case.receipt_sha256):
             raise ValueError("Falta rectificación externa aceptada con importes coincidentes para "+batch.authority+".")
         evidence.append(dict(case_id=case.id,batch_id=batch.id,authority=case.authority,
-            receipt_sha256=case.receipt_sha256,reference=case.external_reference))
+            receipt_sha256=case.receipt_sha256,reference=case.external_reference,
+            **({"original_batch_fingerprint":collective_fingerprint} if collective_fingerprint else {})))
     if not evidence:
         raise ValueError("No se encontró evidencia de rectificación externa aceptada.")
     return sorted(evidence,key=lambda row:row["batch_id"])

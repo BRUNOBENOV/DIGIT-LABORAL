@@ -1057,7 +1057,7 @@ class IntegrationBatch(Base):
 class ExternalSalaryRectification(Base):
     """Separate documentary record; never replaces the original declaration."""
     __tablename__ = "external_salary_rectifications"
-    __table_args__ = (UniqueConstraint("original_batch_id", name="uq_external_rectification_batch"),)
+    __table_args__ = (UniqueConstraint("original_batch_id", "calculation_record_id", name="uq_external_rectification_batch"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
@@ -1066,6 +1066,7 @@ class ExternalSalaryRectification(Base):
     authority: Mapped[str] = mapped_column(String(20))
     period: Mapped[str] = mapped_column(String(20))
     original_fingerprint: Mapped[str] = mapped_column(String(64))
+    original_batch_fingerprint: Mapped[str] = mapped_column(String(64), default="")
     original_json: Mapped[str] = mapped_column(Text)
     proposed_json: Mapped[str] = mapped_column(Text)
     reason: Mapped[str] = mapped_column(String(500))
