@@ -73,7 +73,8 @@ def test_company_role_sees_scoped_report_catalog_but_not_medical_or_compliance_l
         assert catalog.status_code == 200
         payload = catalog.json()
         keys = [report["key"] for group in payload["groups"] for report in group["reports"]]
-        assert payload["total"] == len(keys) == 34
+        assert payload["total"] == len(keys) == 37
+        assert {"orden-pago-salarial", "costo-laboral-mensual", "asistencia-nomina"} <= set(keys)
         assert "listado-examen-medico" not in keys
 
         report = client.get("/api/reports/listado-empresa")
