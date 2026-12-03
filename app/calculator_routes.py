@@ -1280,6 +1280,9 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
         raise HTTPException(404, "No hay recibos para emitir.")
     if len(lines) > 500:
         raise HTTPException(422, "Descargá los recibos por funcionario para nóminas de más de 500 personas.")
+    from .mixed_payroll_draft import is_mixed_line
+    if any(is_mixed_line(line) for line in lines):
+        raise HTTPException(409, "La nómina mixta consolida recibos existentes. Descargá los recibos individuales por vínculo; no emitas un nuevo recibo agregado.")
     details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     results = [payroll_result(payroll, line, details.get(line.id)) for line in lines]
