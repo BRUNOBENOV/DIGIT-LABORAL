@@ -111,3 +111,28 @@ def matching_allocation_proposal(inventory, allocation):
     except (ValueError, TypeError, KeyError):
         return {}
     return {row["employment_period_id"]: row for row in rows}
+
+
+def verify_allocation_proposal(inventory, allocation, allocations, fingerprint):
+    """Revalidate the receipt-backed proposal before saving a closed allocation.
+
+    A manual distribution is a separate documented workflow. A receipt-backed
+    confirmation must match the exact latest snapshots, dates and amounts.
+    """
+    from .mixed_payroll_draft import prepare_mixed_payroll
+    proposal = matching_allocation_proposal(inventory, allocation)
+    draft = prepare_mixed_payroll(inventory)
+    if not proposal or not draft or not fingerprint or draft["fingerprint"] != fingerprint:
+        raise ValueError("Los recibos o la propuesta cambiaron; volvé a consultar la conciliación.")
+    fields = ("gross", "ips_employee", "total_discounts", "net")
+    if len(allocations) != len(proposal):
+        raise ValueError("La distribución no coincide con la propuesta de recibos.")
+    seen = set()
+    for row in allocations:
+        pid = row.get("employment_period_id")
+        expected = proposal.get(pid)
+        if (expected is None or pid in seen
+                or any(row.get(field) != expected[field] for field in fields)):
+            raise ValueError("La distribución no coincide con la propuesta de recibos.")
+        seen.add(pid)
+    return draft["fingerprint"]
