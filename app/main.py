@@ -8089,6 +8089,14 @@ def prepare_reop_salary_submission(
     )
 
     item, company, employee = _salary_report_record(db, user, calculation_id)
+    from .employment_period_service import periods_for_employee,payroll_period_intersections
+    try:
+        first=date.fromisoformat(item.reference_period+"-01")
+        last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
+        if len(payroll_period_intersections(periods_for_employee(db,employee.id),first,last))>1:
+            raise ValueError("El mes contiene varios vínculos; requiere comunicación oficial conciliada por tramo.")
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
     if (item.status or "").strip() not in {"Aprobado", "Validado"}:
         raise HTTPException(409, "Solo se puede preparar una comunicación REOP a partir de un cálculo aprobado o validado.")
     model = build_salary_report_model(db, item, company, employee)
