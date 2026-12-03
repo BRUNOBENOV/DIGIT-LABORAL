@@ -6120,17 +6120,21 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             try:
                 link = validate_professional_period(db, worker, saved_inputs)
                 from .employment_period_service import periods_for_employee
-                effective = [p for p in periods_for_employee(db,worker.id) if p.status in {"Vigente","Cerrado"}]
+                all_periods = periods_for_employee(db,worker.id)
+                effective = [p for p in all_periods if p.status in {"Vigente","Cerrado"}]
                 if len(effective)>1 and (link is None or str(saved_inputs.get("employment_period_id"))!=str(link.id)
                         or saved_results.get("employment_period_id")!=link.id):
                     raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
-                if len(effective)>1 and saved_inputs.get("kind")=="salary" and link:
+                if saved_inputs.get("kind")=="salary" and link:
                     from .partial_month_salary import verify_partial_salary
+                    from .same_month_rehire import needs_partial_evidence
                     first=date.fromisoformat(saved_inputs["month"]+"-01")
                     last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
-                    partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
-                    if partial_evidence and saved_results.get("partial_link_provenance")!=partial_evidence:
-                        raise ValueError("El respaldo de días del vínculo parcial no coincide.")
+                    if needs_partial_evidence(all_periods,link,first,last):
+                        partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
+                        if partial_evidence and (saved_results.get("partial_link_provenance")!=partial_evidence
+                                or saved_results.get("employment_period_id")!=link.id):
+                            raise ValueError("El respaldo de días del vínculo parcial no coincide.")
             except (ValueError, TypeError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
