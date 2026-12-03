@@ -579,22 +579,36 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 # La unidad de employee.salary no es inequívoca en registros
                 # históricos: no fabricar un jornal dividiendo por 26.
                 values["daily_rate"] = ""
+        mixed_month=False
         if tipo == "salary":
-            from .employment_period_service import periods_for_employee, payroll_scope
+            from .employment_period_service import periods_for_employee, payroll_scope, period_salary_on
             from .partial_month_salary import partial_interval
+            from .same_month_rehire import mixed_month_context
             links=periods_for_employee(db,employee.id)
-            if sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
+            if links:
                 try:
                     first=date.fromisoformat(str(values["month"])+"-01")
                     last=first.replace(day=monthrange(first.year,first.month)[1])
-                    selected=payroll_scope(db,employee,first,last,periods=links)
-                    interval=partial_interval(selected,first,last)
-                    if interval:
-                        values.update(period_start=interval[0].isoformat(),period_end=interval[1].isoformat(),
-                            days_paid="",days_worked="")
-                except (ValueError,TypeError):
+                    mixed_month=mixed_month_context(links,first,last)
+                    if mixed_month:
+                        selected=next(p for p in links if p.status in {"Vigente","Cerrado"} and p.admission_date==employee.admission_date and p.termination_date==employee.termination_date)
+                        base=period_salary_on(db,selected,max(first,selected.admission_date))
+                        if base is not None:
+                            values["salary"]=str(base)
+                    elif sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
+                        selected=payroll_scope(db,employee,first,last,periods=links)
+                    else:
+                        selected=None
+                    if selected is not None:
+                        interval=partial_interval(selected,first,last)
+                        if interval:
+                            values.update(period_start=interval[0].isoformat(),period_end=interval[1].isoformat(),
+                                days_paid="",days_worked="")
+                except (ValueError,TypeError,StopIteration):
                     pass
-        if tipo == "salary" and user.role in {"administrador", "contador", "auxiliar"}:
+        if tipo=="salary" and mixed_month and calculation_id:
+            raise HTTPException(409,"Mes mixto: abrí el recibo identificado por vínculo; no se reutiliza asistencia mensual.")
+        if tipo == "salary" and not mixed_month and user.role in {"administrador", "contador", "auxiliar"}:
             try:
                 attendance = attendance_proposal(db, employee.company_id, employee.id, values["month"])
             except ValueError as exc:
