@@ -2,6 +2,7 @@
 {% from "components/pagination.html" import render_pagination %}
 {% block title %}Liquidación de Aguinaldo | Informes | DIGIT-LABORAL{% endblock %}
 {% block page_name %}Informes{% endblock %}
+{% from "components/history_workspace.html" import history_state, history_origin %}
 {% block content %}
 <style>
 .agu-r{max-width:1360px;margin:0 auto;color:#223955}.agu-r *{box-sizing:border-box}
@@ -44,14 +45,14 @@
     <button class="btn primary" type="submit">Filtrar</button>
   </form>
   <p class="agu-r-summary">{{ records.total }} registros encontrados · página {{ records.page }} de {{ records.pages }}</p>
-  <section class="agu-r-table"><table id="aguinaldoReportsTable" data-server-paginated><thead><tr><th>Número interno</th><th>Empresa</th><th>Funcionario</th><th>Ejercicio</th><th>Estado</th><th>Aguinaldo</th><th>Acciones</th></tr></thead><tbody>
+  <section class="agu-r-table trace-workspace"><table class="trace-data-table" id="aguinaldoReportsTable" data-server-paginated><thead><tr><th>Número interno</th><th>Empresa</th><th>Funcionario</th><th>Ejercicio</th><th>Estado</th><th>Aguinaldo</th><th>Acciones</th></tr></thead><tbody>
   {% for item in records['items'] %}
   <tr>
     <td><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}">DL-AG-{{ 'A' if item.source_kind == 'registro' else 'C' }}{{ '%06d'|format(item.id) }}</a><small>{{ 'Registro anual' if item.source_kind == 'registro' else 'Calculadora' }}</small></td>
     <td>{{ item.company_name }}<small>RUC {{ item.company_ruc or 'No registrado' }}</small></td>
     <td><strong>{{ item.employee_name }}</strong><small>C.I. {{ item.employee_ci }}</small></td>
     <td>{{ item.exercise or 'No registrado' }}</td>
-    <td><span class="agu-r-status">{{ item.status }}</span></td>
+    <td>{{ history_state(item.status) }}</td>
     <td class="agu-r-money">Gs. {{ item.amount|gs }}</td>
     <td><div class="agu-r-links"><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}">Ver recibo</a><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}/pdf">PDF</a></div></td>
   </tr>

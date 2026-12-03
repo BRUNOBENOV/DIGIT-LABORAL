@@ -2,6 +2,7 @@
 {% from "components/pagination.html" import render_pagination %}
 {% block title %}Liquidación de Salarios | Informes | DIGIT-LABORAL{% endblock %}
 {% block page_name %}Informes{% endblock %}
+{% from "components/history_workspace.html" import history_state, history_origin %}
 {% block content %}
 <style>
 .salary-reports-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:24px 26px;border-radius:16px;background:linear-gradient(125deg,#061735,#05256d 66%,#174b9b);color:#fff;margin-bottom:18px}
@@ -78,7 +79,7 @@
   <button class="btn primary" type="submit">Aplicar filtros</button>
 </form>
 <div class="salary-report-summary"><span><strong>{{ total }}</strong> movimientos de remuneración {{ 'incluidas las versiones anteriores' if show_superseded else 'vigentes y borradores' }} · página {{ page }} de {{ pages }}</span><span>Registros operativos e históricos ya incluidos, sin duplicar la emisión</span></div>
-<section class="salary-report-table-shell"><div class="salary-report-scroll"><table class="salary-report-table" id="salaryReportTable" data-server-paginated data-sort-selector="salaryReportSort">
+<section class="salary-report-table-shell trace-workspace"><div class="salary-report-scroll"><table class="salary-report-table trace-data-table" id="salaryReportTable" data-server-paginated data-sort-selector="salaryReportSort">
 <thead><tr><th data-sort-key="date">Registro / fecha</th><th data-sort-key="company">Empresa</th><th data-sort-key="employee">Funcionario</th><th data-sort-key="period">Período</th><th data-sort-key="status">Estado</th><th data-sort-key="amount">Salario bruto registrado</th><th>Acciones</th></tr></thead>
 <tbody>
 {% for item in items %}
@@ -87,16 +88,16 @@
     {% if item.origin == 'current' %}
       <a href="/app/reports/liquidaciones-salarios/{{ item.id }}">DL-LS-{{ "%06d"|format(item.id) }}</a>
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }} · #{{ item.id }}</span>
-      <span class="salary-report-sub">Origen: módulo Cálculo · {{ item.record.source }}</span>
+      <span class="trace-origin">Digit Laboral · {{ item.record.source }}</span>
     {% else %}
-      <b>Registro salarial</b>
+      <b>Registro salarial</b><small class="trace-origin trace-origin-dos">Antecedente DOS · #{{ item.id }}</small>
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }}</span>
     {% endif %}
   </td>
   <td>{{ item.company.legal_name }}<span class="salary-report-sub">RUC {{ item.company.ruc }}</span></td>
   <td><span class="salary-report-name">{{ item.employee.full_name }}</span><span class="salary-report-sub">{{ item.employee.position or 'Cargo no registrado' }} · CI {{ item.employee.document_number }}</span></td>
   <td>{{ item.reference_period or 'Sin período' }}</td>
-  <td><span class="salary-report-state">{{ 'Eliminado' if item.status == 'Anulado' else item.status }}</span>
+  <td>{{ history_state(item.status, 'Eliminado' if item.status == 'Anulado' else item.status) }}
 
   </td>
   <td class="salary-report-money">
@@ -109,7 +110,7 @@
     {% if item.origin == 'current' %}
       <a href="/app/reports/liquidaciones-salarios/{{ item.id }}">Ver recibo</a>
       <span class="salary-report-sub"><a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf" title="{{ 'Copia histórica sin vigencia' if item.status == 'Anulado' else 'Original y duplicado, PDF' }}">{{ 'Copia histórica PDF' if item.status == 'Anulado' else 'PDF · 2 copias' }}</a></span>
-      {% if user.role in ['administrador','contador'] and item.status != 'Anulado' %}
+      {% if user.role in ['administrador','contador'] and item.status not in ['Anulado','Rectificado','Sustituido'] and not item.superseded|default(false) %}
       {% if item.record.calculation_type == 'suite_salary' and item.record.source == 'Centro laboral' %}
       <span class="salary-report-sub"><a href="/app/liquidaciones/{{ item.id }}/rectificar">Rectificar</a></span>
       {% endif %}
@@ -134,7 +135,7 @@
           {% endfor %}
         </div>
       </details>
-      <span class="salary-report-sub"><a href="/app/compliance/salary-import?company_id={{ item.company.id }}&amp;period={{ item.reference_period }}&amp;source_type=approved&amp;employee_id={{ item.employee.id }}">Exportar REOP / REI</a></span>
+      {% if item.employee.ips_contributor %}<span class="salary-report-sub"><a href="/app/compliance/salary-import?company_id={{ item.company.id }}&amp;period={{ item.reference_period }}&amp;source_type=approved&amp;employee_id={{ item.employee.id }}">Exportar REOP / REI</a></span>{% endif %}
       <span class="salary-report-sub"><a href="/app/employee-history?company_id={{ item.employee.company_id }}&amp;employee_id={{ item.employee.id }}">Ver expediente</a></span>
     {% endif %}
   </td>

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Vacaciones | Digit Laboral{% endblock %}
 {% block page_name %}Vacaciones{% endblock %}
+{% from "components/history_workspace.html" import history_state, history_origin %}
 {% block content %}
 <div class="vac-workspace">
   <header class="vac-page-header">
@@ -114,7 +115,7 @@
     <p class="vac-meta-note">*Saldo de registros actuales, no saldo jurídico conciliado. Programados no equivale a usufructuados. Verificá continuidad, días hábiles, beneficios especiales, fraccionamientos y pagos antes de liquidar. El vencimiento del plazo no extingue por sí solo el derecho.</p>
   </details>
   {% endif %}
-  <section class="vac-records panel table-panel" id="vacations-records" data-server-search aria-labelledby="vac-records-title">
+  <section class="vac-records panel table-panel trace-workspace" id="vacations-records" data-server-search aria-labelledby="vac-records-title">
     <header class="vac-records-header">
       <div>
         <span class="vac-kicker">REGISTRO DE VACACIONES</span>
@@ -143,7 +144,7 @@
           <tr>
             <td data-label="Funcionario" class="vac-person-cell">
               <a class="vac-person-name" href="/app/employees/{{ row.employee.id }}">{{ row.employee.full_name }}</a>
-              <span class="vac-person-sub">Legajo {{ row.employee.employee_code if row.employee.employee_code is not none else '—' }} · {{ row.company.legal_name }}</span>
+              <span class="vac-person-sub">Legajo {{ row.employee.employee_code if row.employee.employee_code is not none else '—' }} · {{ row.company.legal_name }}</span>{{ history_origin(row) }}
             </td>
             <td data-label="Período" class="vac-period-cell">
               <small>Período devengado</small>
@@ -167,7 +168,7 @@
               </div>
               {% if row.amount is not none %}<span class="vac-source-amount">Importe registrado: Gs. {{ row.amount|gs if row.amount is number else row.amount }}</span>{% endif %}
             </td>
-            <td data-label="Estado"><span class="vac-status vac-status-{{ row.display_status|lower|replace(' ', '-') }}">{{ row.display_status }}</span></td>
+            <td data-label="Estado">{{ history_state(row.status, row.display_status) }}</td>
             <td data-label="Acciones">
               {% if row.url %}
                 <a class="vac-detail-link" href="{{ row.url }}">Ver detalle <span aria-hidden="true">↗</span></a>

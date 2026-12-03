@@ -26,3 +26,13 @@
 @media(max-width:720px){.trace-filterbar{grid-template-columns:repeat(2,minmax(0,1fr))}.trace-filterbar .trace-search{grid-column:1/-1}}
 @media(max-width:400px){.trace-filterbar{grid-template-columns:minmax(0,1fr)}}
 @media print{.trace-filterbar,.trace-filter-actions{display:none!important}}
+
+/* Preserve each module's existing responsive and print table behavior. */
+.trace-workspace .trace-link{color:#174b91;font-weight:650}
+.trace-workspace .employee-timeline article{padding:10px 0;border-bottom:1px solid #e8eef6}
+.trace-workspace .compact-list>div{border-bottom:1px solid #e8eef6;padding:10px 0}
+.trace-workspace .calc-ops-actions form{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.trace-workspace .calc-ops-actions select{max-width:145px}
+.trace-workspace .salary-delete-control{margin-top:6px}
+.trace-workspace .trace-state{white-space:normal}
+@media print{.trace-workspace .trace-data-table{min-width:0!important}.trace-workspace .trace-data-table td{font-size:8pt!important;padding:5px!important}}

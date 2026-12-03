@@ -2,6 +2,7 @@
 {% from "components/pagination.html" import render_pagination %}
 {% block title %}Aguinaldo | DIGIT-LABORAL{% endblock %}
 {% block page_name %}Aguinaldo{% endblock %}
+{% from "components/history_workspace.html" import history_state, history_origin %}
 {% block content %}
 <style>
 .agu-v2{max-width:1280px;margin:0 auto;color:#203752}
@@ -147,20 +148,20 @@
   {% else %}
   <p class="agu-alert">Seleccioná una empresa y un funcionario para ver su información, el período de referencia y las remuneraciones respaldadas.</p>
   {% endif %}
-  <section class="agu-panel" aria-labelledby="agu-records-title">
+  <section class="agu-panel trace-workspace" aria-labelledby="agu-records-title">
     <h2 id="agu-records-title">Historial de aguinaldos guardados</h2>
     <div class="agu-table-wrap">
-      <table id="aguinaldoHistory" data-server-paginated>
+      <table id="aguinaldoHistory" class="trace-data-table" data-server-paginated>
         <thead><tr><th>Funcionario</th><th>Empresa</th><th>Ejercicio</th><th>Remuneraciones informadas</th><th>Aguinaldo calculado</th><th>Estado</th><th>Observaciones</th><th>Recibo</th></tr></thead>
         <tbody>
           {% for item in items %}
           <tr>
-            <td><strong>{{ item.employee.full_name }}</strong></td>
+            <td><strong>{{ item.employee.full_name }}</strong><small class="trace-origin">Digit Laboral · #{{ item.id }}</small><small>CI {{ item.employee.document_number }}</small></td>
             <td>{{ item.employee.company.legal_name }}</td>
             <td>{{ item.year }}</td>
             <td class="num">{{ ('Gs. ' ~ (item.total_remunerations|gs)) if item.total_remunerations is not none else 'No informadas' }}</td>
             <td class="num"><strong>Gs. {{ item.calculated_amount|gs }}</strong></td>
-            <td><span class="status-pill {{ item.status|lower }}">{{ item.status }}</span></td>
+            <td>{{ history_state(item.status) }}</td>
             <td>{{ item.notes or '—' }}</td>
             <td><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Ver recibo · PDF / Imprimir</a></td>
           </tr>
