@@ -402,12 +402,20 @@ async def reconcile_period_payroll(employee_id: int, line_id: int, request: Requ
         rows = [dict(employment_period_id=int(value),
                      **{name: int(values[i]) for name, values in fields.items()})
                 for i, value in enumerate(ids)]
+        mode = form.get("source_mode") or "manual"
+        if mode not in ("manual", "receipts"):
+            raise ValueError("Origen de distribución inválido.")
+        fingerprint = str(form.get("receipt_fingerprint") or "") if mode == "receipts" else None
+        if mode == "receipts" and not fingerprint:
+            raise ValueError("Falta la huella de los recibos verificados.")
         item = confirm_allocation(db, employee_id=employee_id,
             allowed_company_ids=core.company_ids_for_user(db, user),
-            payroll_line_id=line_id, allocations=rows, reason=str(form.get("reason") or ""), actor=user.email)
+            payroll_line_id=line_id, allocations=rows, reason=str(form.get("reason") or ""),
+            actor=user.email, receipt_fingerprint=fingerprint)
         month = json.loads(item.snapshot_json)["month"]
+        evidence = f" Recibos verificados: {fingerprint}." if fingerprint else " Distribución documental manual."
         core.write_audit(db, user, "conciliar_nomina_vinculos", "funcionario", str(employee_id),
-            f"Conciliación #{item.id}; línea #{line_id}; mes {month}. Sin modificar importes.")
+            f"Conciliación #{item.id}; línea #{line_id}; mes {month}. Sin modificar importes." + evidence)
         db.commit()
     except (ValueError, IntegrityError) as exc:
         db.rollback()
