@@ -806,6 +806,11 @@ async def save_calculation(request: Request,
             or correction_origin.employee_id != scoped["employee"].id
             or correction_origin.status in {"Anulado", "Rectificado"}):
             raise HTTPException(409, "El cálculo de origen no pertenece a esta empresa y funcionario o ya fue sustituido.")
+        from .salary_data import validate_rectification_scope
+        try:
+            validate_rectification_scope(db,correction_origin,result["period"][:20],data,result)
+        except ValueError as exc:
+            raise HTTPException(409,str(exc)) from None
         if correction_origin.reference_period != result["period"][:20]:
             # A cross-month rectification corrects the original period, not
             # just the amount. Keep the original intact until the new draft
