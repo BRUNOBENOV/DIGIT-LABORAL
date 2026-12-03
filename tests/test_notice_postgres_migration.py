@@ -28,7 +28,8 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
 
     def verify():
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0031_payroll_reconciliation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0032_payroll_paid_days"
+            assert connection.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='payroll_compliance_details' AND column_name='days_paid'")) == "YES"
             assert connection.scalar(text("""
                 SELECT count(*) FROM information_schema.tables
                 WHERE table_schema='public' AND table_name IN ('employment_periods','employment_period_salaries','employment_vacation_links')
@@ -49,6 +50,7 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
     startup()  # Fresh metadata + stamp must also install seeds and policies.
     verify()
     with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE payroll_compliance_details DROP COLUMN days_paid"))
         connection.execute(text("DROP TABLE employment_payroll_reconciliations"))
         connection.execute(text("DROP TABLE employment_vacation_links"))
         connection.execute(text("DROP TABLE employment_period_salaries"))
