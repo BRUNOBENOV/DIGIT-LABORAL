@@ -10,7 +10,8 @@ from sqlalchemy import select, or_, func, case
 from .models import (Company, Employee, Payroll, PayrollLine, CalculationRecord,
                      ComplianceEvent, IntegrationBatch, FinalSettlement, EmployeeExit,
                      EmploymentPeriod, EmploymentPayrollReconciliation)
-from .salary_data import SALARY_TYPES, APPROVED, select_salary_versions
+from .salary_data import SALARY_TYPES, APPROVED, select_salary_versions, object_json
+from .salary_import_view import checked_progress
 
 
 def period_bounds(period, today):
@@ -21,6 +22,60 @@ def period_bounds(period, today):
     if first > today:
         raise ValueError("No se puede controlar un mes futuro.")
     return first, min(last,today)
+
+
+def reop_salary_progress(db, company_ids, period):
+    """Latest observed salary workflow per exact REOP document scope.
+
+    This is lot-level operational evidence, never a company-wide compliance
+    certificate. A successful prevalidation does not change official status.
+    """
+    counts = defaultdict(Counter)
+    seen = set()
+    query = select(IntegrationBatch.id, IntegrationBatch.company_id,
+        IntegrationBatch.status, IntegrationBatch.item_count, IntegrationBatch.payload_json
+    ).where(IntegrationBatch.company_id.in_(company_ids),
+        IntegrationBatch.period == period, IntegrationBatch.authority == "REOP",
+        IntegrationBatch.batch_type == "Importación de salarios"
+    ).order_by(IntegrationBatch.id.desc())
+    for batch_id, cid, status, rows, raw in db.execute(query):
+        data = object_json(raw)
+        documents = data.get("reop_documents")
+        scope = None
+        if isinstance(documents, list) and documents and all(
+            isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v.strip() for v in pair)
+            for pair in documents
+        ):
+            scope = tuple(sorted((p.strip(), d.strip()) for p, d in documents))
+        key = (cid, scope if scope is not None else batch_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if status in {"Presentado", "Aceptado"}:
+            counts[cid]["presented"] += 1
+            continue
+        if status == "Rechazado":
+            counts[cid]["corrections"] += 1
+            continue
+        if status in {"Anulado", "Cancelado"}:
+            continue
+        progress = data.get("assistant_progress")
+        phase = None
+        if isinstance(progress, dict) and type(rows) is int and rows > 0:
+            try:
+                if progress.get("rows") == rows:
+                    phase = checked_progress(progress, rows)["phase"]
+            except ValueError:
+                pass
+        if phase in {"prevalidated", "imported"}:
+            counts[cid][phase] += 1
+        elif phase == "corrections":
+            counts[cid]["corrections"] += 1
+        elif phase in {"attached", "validation-requested", "processing"}:
+            counts[cid]["processing"] += 1
+        else:
+            counts[cid]["pending"] += 1
+    return counts
 
 
 def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
@@ -156,6 +211,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
             IntegrationBatch.authority.in_(("REOP","REI")))
         .group_by(IntegrationBatch.company_id,IntegrationBatch.authority,IntegrationBatch.status)):
         batches[r[0]][(r[1],r[2])]=r[3]
+    reop_progress = reop_salary_progress(db, ids, period)
     rows=[]
     for c in companies:
         cid=c.id
@@ -177,6 +233,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
             pending=pending,overdue=overdue,unpaid=unpaid,issues=issues,rejected=rejected,
             mixed_pending=len(mixed_pending[cid]),
             reop=evidence("REOP"),rei=evidence("REI"),priority=priority,
+            reop_progress={k:reop_progress[cid][k] for k in ("prevalidated","imported","presented","processing","corrections","pending")},
             payroll_id=payrolls[cid].id if cid in payrolls else None))
     rows.sort(key=lambda r:(r["priority"],-r["overdue"],-r["issues"],-r["missing"],-r["review"],r["name"].casefold(),r["id"]))
     totals_all={k:sum(r[k] for r in rows) for k in ("expected","complete","missing","review","pending","overdue","unpaid","issues","rejected","mixed_pending")}
