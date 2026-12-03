@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from .employment_period_service import periods_for_employee
-from .labor_calculator import anniversary
+from .labor_calculator import anniversary, seniority_projection
 from .labor_rules import completed_years, vacation_entitlement_days
 from .notice_scale import service_tenure
 from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriod, EmploymentPeriodSalary, EmploymentVacationLink,
@@ -155,6 +155,8 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         # Physical relationship duration is independent of recognized seniority.
         service_years = completed_years(p.admission_date, reference) if p.status != "Preparado" and p.admission_date<=reference else None
         vacation_reference = vacation_entitlement_days(p.seniority_from, reference).value if tenure else None
+        # Reference only: earlier payments and vacation balances remain separate.
+        legal_projection = seniority_projection(p.seniority_from, reference) if tenure else None
         linked_exit = exits.get(p.employee_exit_id)
         if linked_exit and (linked_exit.status != "Efectivo" or linked_exit.effective_date != p.termination_date):
             linked_exit = None
@@ -182,6 +184,7 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         summaries.append(dict(id=p.id, status=p.status, admission=p.admission_date, termination=p.termination_date,
             seniority_from=p.seniority_from, readiness=readiness, entry_review=entry_review,
             service_years=service_years, tenure=tenure, vacation_reference=vacation_reference,
+            legal_projection=legal_projection,
             settlement_id=settlement.id if settlement else None,
             settlement_status=settlement.status if settlement else None,
             settlement_amount=settlement.approved_amount if settlement else None,
