@@ -825,3 +825,97 @@ async def settle_payment(
     core.write_audit(db, user, "registrar_pago_liquidacion", "liquidacion_final", str(settlement.id), f"Gs. {payment_amount}; comprobante #{document.id}")
     db.commit()
     return RedirectResponse(f"/app/final-settlements/{settlement.id}", status_code=303)
+
+
+@router.get("/app/reports/liquidaciones-salarios/{record_id}/external-rectifications")
+def external_rectifications_page(record_id: int, request: Request,
+    user: User = Depends(core.require_roles("administrador","contador")),
+    db: Session = Depends(core.get_db)):
+    from .models import IntegrationBatch, ExternalSalaryRectification
+    from .external_salary_rectification import eligible_batch, original_snapshot
+    item, company, employee = core._salary_report_record(db,user,record_id)
+    cases = list(db.scalars(select(ExternalSalaryRectification).where(
+        ExternalSalaryRectification.company_id==company.id,
+        ExternalSalaryRectification.calculation_record_id==item.id).order_by(ExternalSalaryRectification.id.desc())))
+    used = {case.original_batch_id for case in cases}
+    batches = [b for b in db.scalars(select(IntegrationBatch).where(
+        IntegrationBatch.company_id==company.id,
+        IntegrationBatch.calculation_record_id==item.id))
+        if eligible_batch(b,item) and b.id not in used]
+    try:
+        original=original_snapshot(item)
+    except ValueError:
+        original=None
+    from .salary_data import APPROVED
+    return core.render(request,"external_salary_rectifications.html",db,user,
+        item=item,company=company,employee=employee,batches=batches,
+        cases=[dict(case=x,original=json.loads(x.original_json),proposed=json.loads(x.proposed_json)) for x in cases],
+        original=original if item.status in APPROVED else None,
+        today=current_paraguay_date())
+
+
+@router.post("/app/reports/liquidaciones-salarios/{record_id}/external-rectifications")
+def create_external_rectification(record_id: int, batch_id: int=Form(...),
+    gross: int=Form(...), ips_base: int=Form(...), ips_employee: int=Form(...), net: int=Form(...),
+    reason: str=Form(...), acknowledgment: str=Form(...),
+    user: User=Depends(core.require_roles("administrador","contador")),
+    db: Session=Depends(core.get_db)):
+    from .external_salary_rectification import create_case
+    from sqlalchemy.exc import IntegrityError
+    core._salary_report_record(db,user,record_id)
+    if acknowledgment!="confirm":
+        raise HTTPException(422,"Confirmá la propuesta documental.")
+    try:
+        case=create_case(db,item_id=record_id,batch_id=batch_id,
+            allowed_company_ids=core.company_ids_for_user(db,user),
+            proposed=dict(gross=gross,ips_base=ips_base,ips_employee=ips_employee,net=net),
+            reason=reason,actor=user.email)
+        core.write_audit(db,user,"crear_rectificacion_externa","liquidacion_salario",str(record_id),
+            f"Expediente #{case.id}; {case.authority}; lote #{case.original_batch_id}. No se presenta ni sustituye el original.")
+        db.commit()
+    except (ValueError,IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "El expediente ya existe.") from exc
+    return RedirectResponse(f"/app/reports/liquidaciones-salarios/{record_id}/external-rectifications",status_code=303)
+
+
+@router.post("/app/reports/liquidaciones-salarios/{record_id}/external-rectifications/{case_id}/outcome")
+async def external_rectification_outcome(record_id: int, case_id: int,
+    outcome: str=Form(...), reference: str=Form(...), official_date: date=Form(...),
+    acknowledgment: str=Form(...), receipt: UploadFile=File(...),
+    user: User=Depends(core.require_roles("administrador","contador")),
+    db: Session=Depends(core.get_db)):
+    from .external_salary_rectification import record_outcome
+    core._salary_report_record(db,user,record_id)
+    if acknowledgment!="confirm":
+        raise HTTPException(422,"Confirmá la revisión del resultado externo.")
+    evidence=await receipt.read(5*1024*1024+1)
+    try:
+        case=record_outcome(db,case_id=case_id,item_id=record_id,
+            allowed_company_ids=core.company_ids_for_user(db,user),
+            outcome=outcome,reference=reference,official_date=official_date,
+            evidence=evidence,actor=user.email,today=current_paraguay_date())
+        core.write_audit(db,user,"registrar_resultado_rectificacion_externa","liquidacion_salario",str(record_id),
+            f"Expediente #{case.id}; resultado informado {case.status}; SHA256 {case.receipt_sha256}. Sin sustituir recibo original.")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc)) from exc
+    return RedirectResponse(f"/app/reports/liquidaciones-salarios/{record_id}/external-rectifications",status_code=303)
+
+
+@router.get("/app/reports/liquidaciones-salarios/{record_id}/external-rectifications/{case_id}/receipt")
+def external_rectification_receipt(record_id: int, case_id: int,
+    user: User=Depends(core.require_roles("administrador","contador")),
+    db: Session=Depends(core.get_db)):
+    from .models import ExternalSalaryRectification
+    item, company, _ = core._salary_report_record(db,user,record_id)
+    case=db.scalar(select(ExternalSalaryRectification).where(
+        ExternalSalaryRectification.id==case_id,
+        ExternalSalaryRectification.company_id==company.id,
+        ExternalSalaryRectification.calculation_record_id==item.id))
+    if not case or not case.receipt_bytes:
+        raise HTTPException(404,"Comprobante no encontrado.")
+    return StreamingResponse(io.BytesIO(case.receipt_bytes),media_type="application/pdf",
+        headers={"Content-Disposition":f'attachment; filename="rectificacion-{case.id}.pdf"',
+                 "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
