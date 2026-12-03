@@ -28,7 +28,7 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
 
     def verify():
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0033_payroll_paid_days"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0034_collective_rectifications"
             assert connection.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='payroll_compliance_details' AND column_name='days_paid'")) == "YES"
             assert connection.scalar(text("""
                 SELECT count(*) FROM information_schema.tables
@@ -44,7 +44,8 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
                 WHERE table_schema='public' AND table_name='aguinaldos' AND column_name='total_remunerations'
             """)) == "YES"
             assert connection.scalar(text("SELECT count(*) FROM pg_class WHERE relname='external_salary_rectifications' AND relrowsecurity")) == 1
-            assert connection.scalar(text("SELECT count(*) FROM pg_constraint WHERE conname='uq_external_rectification_batch'")) == 1
+            assert connection.scalar(text("SELECT count(*) FROM pg_constraint WHERE conname='uq_external_rectification_batch' AND array_length(conkey,1)=2")) == 1
+            assert connection.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='external_salary_rectifications' AND column_name='original_batch_fingerprint'")) == "NO"
             assert connection.scalar(text("SELECT count(*) FROM notice_rule_sets")) == 1
             assert list(connection.execute(text("SELECT max_service_months,notice_days FROM notice_rule_bands ORDER BY position"))) == [(12,30),(60,45),(120,60),(None,90)]
             assert connection.scalar(text("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('notice_rule_sets','notice_rule_bands') AND c.relrowsecurity")) == 2
