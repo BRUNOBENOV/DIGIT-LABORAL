@@ -54,7 +54,8 @@
 <section class="dl-payroll-review" aria-label="Automatización mensual">
 <h2>Completar asistencia del mes</h2>
 {% if calendar_proposals %}
-<p>{{ calendar_proposals|length }} funcionarios mensualeros sin datos guardados tienen una propuesta de calendario 2026. Revisá la distribución y los feriados antes de confirmar.</p>
+<p><b>{{ calendar_proposals|length }} de {{ lines|length }} funcionarios</b> tienen fechas, jornadas, días remunerados y horas propuestas. Los campos se precargan en sus fichas sin guardar ni declarar asistencia.</p>
+{% if calendar_proposals.values()|selectattr('assumed_profile')|list|length %}<p class="dl-payroll-review-issue">Los legajos sin modalidad o turno especificados usan una referencia mensual diurna provisional. Confirmá que corresponde a cada trabajador; si no, ajustá individualmente antes de guardar.</p>{% endif %}
 <div class="table-wrap"><table><thead><tr><th>Funcionario</th><th>Desde / hasta</th><th>Días pagados</th><th>Jornadas</th><th>Horas previstas</th><th>Horario</th></tr></thead><tbody>
 {% for line in lines %}{% set p = calendar_proposals.get(line.id) %}{% if p %}<tr><td>{{ line.employee.full_name }}</td><td>{{ p.start }} / {{ p.end }}</td><td>{{ p.paid }}</td><td>{{ p.days }}</td><td>{{ p.hours }}</td><td>{{ p.daily }} h L–V · {{ p.saturday }} h sáb. <small>{{ p.schedule_source }}</small></td></tr>{% endif %}{% endfor %}
 </tbody></table></div>
@@ -62,11 +63,12 @@
 {% if calendar_can_confirm %}<form method="post" action="/app/payrolls/{{ payroll.id }}/confirm-calendar" data-payroll-calendar-confirm>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="calendar_digest" value="{{ calendar_digest }}">
 <div class="dl-payroll-review-controls"><label>Medio real de pago <select name="payment_method" required><option value="">Seleccionar</option><option value="1">Efectivo</option><option value="2">Cheque</option><option value="3">Banco / transferencia</option><option value="4">Giro</option></select></label></div>
-<label><input type="checkbox" name="confirmed" value="si" required> Confirmo según registros de asistencia y pago que todos los funcionarios propuestos cumplieron esas jornadas, horas y días remunerados y que corresponde este medio de pago.</label>
+<label><input type="checkbox" name="confirmed" value="si" required> Confirmo que todos los funcionarios propuestos son mensualeros, que su jornada y horario corresponden a la propuesta, que las jornadas y horas coinciden con la asistencia real y que corresponde este medio de pago.</label>
 <div class="dl-actions"><button type="submit" class="dl-button">Confirmar asistencia y pago en bloque</button></div>
 </form>{% else %}<p>Mes en curso: se pueden consultar las horas previstas, pero no confirmarlas como asistencia efectiva hasta finalizar el período.</p>{% endif %}
 <p class="dl-caption">No sustituye recibos aprobados ni datos existentes. Jornalero, vínculo parcial, novedades, horario especial y demás excepciones requieren revisión individual.</p>
-{% else %}<p>No hay propuestas automáticas disponibles: los datos ya existen o requieren revisión individual (modalidad, horario, novedades o calendario no verificado).</p>{% endif %}
+{% else %}<p>No hay propuestas automáticas disponibles para el período seleccionado.</p>{% endif %}
+{% if calendar_reasons %}<details><summary>{{ calendar_reasons|length }} funcionarios sin propuesta · Ver motivos</summary><ul>{% for line in lines %}{% if calendar_reasons.get(line.id) %}<li>{{ line.employee.full_name }}: {{ calendar_reasons[line.id] }}</li>{% endif %}{% endfor %}</ul></details>{% endif %}
 </section>
 {% endif %}
 <p class="dl-caption">Guardá los cambios antes de descargar. Cada recibo PDF incluye original y duplicado. Completá las jornadas trabajadas y revisá los descuentos antes de firmar.</p>
@@ -77,8 +79,9 @@
 <details><summary>Revisar conceptos y datos del recibo</summary><form method="post" action="/app/payrolls/{{ payroll.id }}/lines/{{ line.id }}" data-payroll-edit>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% set proposal = calendar_proposals.get(line.id) %}
-{% if proposal and calendar_can_confirm and user.role in ['administrador','contador','auxiliar'] %}
-<div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-calendar-fill data-start="{{ proposal.start }}" data-end="{{ proposal.end }}" data-days="{{ proposal.days }}" data-paid="{{ proposal.paid }}" data-hours="{{ proposal.hours }}">Usar calendario del mes</button><small>Completá y verificá los datos reales antes de guardar. El medio de pago no se presume.</small></div>
+{% set auto = proposal if calendar_can_confirm and user.role in ['administrador','contador','auxiliar'] else none %}
+{% if auto %}
+<div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-calendar-fill data-start="{{ proposal.start }}" data-end="{{ proposal.end }}" data-days="{{ proposal.days }}" data-paid="{{ proposal.paid }}" data-hours="{{ proposal.hours }}">Usar calendario del mes</button><small>Valores precargados del calendario; verificá modalidad, horario, asistencia y medio de pago antes de guardar.</small></div>
 {% endif %}
 <fieldset class="dl-fields" {% if payroll.status == 'Cerrada' or user.role not in ['administrador','contador','auxiliar'] %}disabled{% endif %}>
 {% for name,label in [('base_salary','Salario base'),('overtime','Horas extras'),('commissions','Comisiones'),('bonuses','Bonificaciones'),('other_income','Otros ingresos'),('absences_discount','Ausencias'),('advances','Anticipos'),('other_discount','Otros descuentos')] %}<div class="dl-field"><label for="{{ name }}-{{ line.id }}">{{ label }} · Gs.</label><input id="{{ name }}-{{ line.id }}" type="number" name="{{ name }}" value="{{ line[name] }}" min="0" max="2147483647" step="1" required></div>{% endfor %}
@@ -86,14 +89,15 @@
 <div class="dl-field"><label for="rate-{{ line.id }}">Tasa IPS trabajador · %</label><input id="rate-{{ line.id }}" type="number" name="ips_rate" value="{{ line.ips_rate if line.ips_rate is not none else ips_rate }}" min="0" max="100" step="0.01"><small>{% if line.ips_rate is none %}Revisar tasa del período: se propone el parámetro actual.{% else %}Tasa guardada para este registro.{% endif %}</small></div>
 <div class="dl-field"><label for="basis-note-{{ line.id }}">Criterio de la base IPS</label><input id="basis-note-{{ line.id }}" name="ips_basis_note" value="{{ line.ips_basis_note }}" maxlength="300"><small>Obligatorio si la base difiere de los haberes.</small></div>
 <div class="dl-field"><label for="discount-note-{{ line.id }}">Respaldo de otros descuentos</label><input id="discount-note-{{ line.id }}" name="other_discount_note" value="{{ line.other_discount_note }}" maxlength="300"></div>
-<div class="dl-field"><label for="days-{{ line.id }}">Jornadas trabajadas</label><input id="days-{{ line.id }}" name="days_worked" type="number" min="0" max="31" step="1" value="{{ detail.days_worked if detail else '' }}"><small>Dato del recibo. No modifica el salario base ya liquidado.</small></div>
-<div class="dl-field"><label for="paid-{{ line.id }}">Días remunerados (mensualero)</label><input id="paid-{{ line.id }}" name="days_paid" type="number" min="0" max="30" step="1" value="{{ detail.days_paid if detail and detail.days_paid is not none else '' }}"><small>Independiente de las jornadas reales; mes completo, hasta 30. Dejar vacío para registros sin dato separado.</small></div>
-<div class="dl-field"><label for="hours-{{ line.id }}">Horas ordinarias efectivas</label><input id="hours-{{ line.id }}" name="hours_worked" type="number" min="0" max="744" step="0.01" value="{{ detail.hours_worked if detail else '' }}"><small>Dato real de asistencia, no estimado.</small></div>
-<div class="dl-field"><label for="method-{{ line.id }}">Forma de pago</label><input id="method-{{ line.id }}" name="payment_method" maxlength="60" value="{{ detail.payment_method if detail else '' }}" placeholder="Efectivo, transferencia..."></div>
-<div class="dl-field"><label for="start-{{ line.id }}">Desde</label><input id="start-{{ line.id }}" name="period_start" type="date" value="{{ detail.period_start.isoformat() if detail and detail.period_start else '' }}"></div>
-<div class="dl-field"><label for="end-{{ line.id }}">Hasta</label><input id="end-{{ line.id }}" name="period_end" type="date" value="{{ detail.period_end.isoformat() if detail and detail.period_end else '' }}"></div>
+<div class="dl-field"><label for="days-{{ line.id }}">Jornadas trabajadas</label><input id="days-{{ line.id }}" name="days_worked" type="number" min="0" max="31" step="1" value="{{ detail.days_worked if detail else auto.days if auto else '' }}"><small>Dato del recibo. No modifica el salario base ya liquidado.</small></div>
+<div class="dl-field"><label for="paid-{{ line.id }}">Días remunerados (mensualero)</label><input id="paid-{{ line.id }}" name="days_paid" type="number" min="0" max="30" step="1" value="{{ detail.days_paid if detail and detail.days_paid is not none else auto.paid if auto else '' }}"><small>Independiente de las jornadas reales; mes completo, hasta 30. Dejar vacío para registros sin dato separado.</small></div>
+<div class="dl-field"><label for="hours-{{ line.id }}">Horas ordinarias efectivas</label><input id="hours-{{ line.id }}" name="hours_worked" type="number" min="0" max="744" step="0.01" value="{{ detail.hours_worked if detail else auto.hours if auto else '' }}"><small>{{ "Propuesta de calendario: confirmar asistencia real." if auto else "Dato real de asistencia, no estimado." }}</small></div>
+<div class="dl-field"><label for="method-{{ line.id }}">Forma de pago</label><input id="method-{{ line.id }}" name="payment_method" maxlength="60" {% if auto %}required{% endif %} value="{{ detail.payment_method if detail else '' }}" placeholder="Efectivo, transferencia..."></div>
+<div class="dl-field"><label for="start-{{ line.id }}">Desde</label><input id="start-{{ line.id }}" name="period_start" type="date" value="{{ detail.period_start.isoformat() if detail and detail.period_start else auto.start if auto else '' }}"></div>
+<div class="dl-field"><label for="end-{{ line.id }}">Hasta</label><input id="end-{{ line.id }}" name="period_end" type="date" value="{{ detail.period_end.isoformat() if detail and detail.period_end else auto.end if auto else '' }}"></div>
 <div class="dl-field"><label>IPS guardado</label><p>Gs. {{ line.ips_employee|gs }}</p></div>
 </fieldset>
+{% if auto %}<label class="dl-caption"><input type="checkbox" name="calendar_line_confirmed" value="si" required> Confirmo modalidad mensual, horario, fechas, asistencia y forma de pago de este funcionario.</label>{% endif %}
 {% if payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-actions"><button class="dl-button">Guardar y recalcular</button><span class="dl-caption" data-payroll-dirty hidden>Cambios pendientes de guardar.</span></div>{% endif %}
 </form></details></article>
 {% else %}<p>No hay funcionarios en esta nómina.</p>{% endfor %}</div>

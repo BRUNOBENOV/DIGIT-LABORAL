@@ -8976,9 +8976,10 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     from .payroll_review import review_payroll
     review = review_payroll(db, payroll, lines, details)
     from .payroll_calendar import proposals_for_payroll, proposal_digest
-    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    calendar_reasons = {}
+    proposals = proposals_for_payroll(db, payroll, lines, details, review, reasons=calendar_reasons)
     return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
-                  calendar_proposals=proposals, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
+                  calendar_proposals=proposals, calendar_reasons=calendar_reasons, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
 
 
 @app.post("/app/payrolls/{payroll_id}/confirm-calendar")
@@ -9026,7 +9027,7 @@ def confirm_payroll_calendar(
             payment_method=REOP_PAYMENT_LABELS[method],
             employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
         write_audit(db, user, "confirmar_calendario", "linea_liquidacion", str(line.id),
-                    f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}.")
+                    f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}; {p['schedule_source']}.")
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(proposals)}", status_code=303)
 
@@ -9049,6 +9050,7 @@ def update_payroll_line(
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
     days_paid: Annotated[str | None, Form()] = None,
+    calendar_line_confirmed: Annotated[str, Form()] = "",
     hours_worked: Annotated[str, Form()] = "",
     payment_method: Annotated[str, Form()] = "",
     period_start: Annotated[str, Form()] = "",
@@ -9099,10 +9101,12 @@ def update_payroll_line(
                 raise ValueError
         except ValueError:
             raise HTTPException(422, "Los días remunerados deben estar entre 0 y 30.") from None
-        from .payroll_calendar import monthly_salary_type
+        from .payroll_calendar import monthly_salary_type, monthly_profile_candidate
         profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id == line.employee_id))
-        if not monthly_salary_type(profile.salary_type if profile else line.employee.payment_frequency):
+        if not monthly_profile_candidate(line.employee, profile):
             raise HTTPException(422, "Los días remunerados independientes corresponden a mensualeros.")
+        if not monthly_salary_type(profile.salary_type if profile else line.employee.payment_frequency) and calendar_line_confirmed != "si":
+            raise HTTPException(422, "Confirmá la modalidad mensual y la asistencia real antes de guardar.")
     hours_value = None
     if str(hours_worked).strip():
         try:
@@ -9190,6 +9194,12 @@ def update_payroll_line(
     line.net = net
 
     detail = db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id == line.id))
+    if detail is None and calendar_line_confirmed == "si":
+        if current_paraguay_date() < month_end or days_value is None or hours_value is None or not start_value or not payment_method.strip():
+            raise HTTPException(422, "Confirmá asistencia real, fechas y pago del mes finalizado.")
+        from .official_salary_import import reop_payment_code
+        if not reop_payment_code(payment_method):
+            raise HTTPException(422, "Seleccioná un medio de pago válido.")
     if detail is None and (days_value is not None or hours_value is not None or paid_value is not None or payment_method.strip() or start_value):
         if days_value is None:
             raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
@@ -9229,7 +9239,7 @@ def update_payroll_line(
         ) if employee_is_ips else 0
 
     recalculate_payroll(db, payroll)
-    write_audit(db, user, "editar", "linea_liquidacion", str(line.id), line.employee.full_name)
+    write_audit(db, user, "editar", "linea_liquidacion", str(line.id), line.employee.full_name + (" · Modalidad y asistencia confirmadas" if calendar_line_confirmed == "si" else ""))
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll_id}", status_code=303)
 
