@@ -116,3 +116,63 @@ def test_legacy_unknown_profile_autofill_and_known_jornalero_excluded(web_case, 
     assert db.query(PayrollComplianceDetail).count()==1
     assert worker.payment_frequency=="No especificado"
     assert db.query(PayrollComplianceDetail).one().days_paid==30
+
+
+def test_zero_night_placeholders_are_not_night_work():
+    from app.payroll_calendar import has_night_schedule
+    assert not has_night_schedule("Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: 00:00–00:00")
+    assert not has_night_schedule("Noche: 0–0 · Complementario: 00:00–00:00")
+    assert not has_night_schedule("Noche: —–—")
+    assert has_night_schedule("Noche: 22:00–06:00")
+    assert has_night_schedule("Mañana: 08:00–12:00 · Noche: 00:00–03:00")
+
+
+def test_calendar_seven_workers_with_empty_night_slots_and_common_schedule(web_case, monkeypatch):
+    from datetime import date
+    from app import main
+    from app.models import Employee, EmployeeComplianceProfile, Payroll, PayrollLine, PayrollComplianceDetail
+    from app.payroll_calendar import proposals_for_payroll, proposal_digest
+    from app.payroll_review import review_payroll
+    from tests.test_labor_suite import token
+    from bs4 import BeautifulSoup
+    client, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2020,1,1)
+    worker.payment_frequency = "No especificado"
+    worker.ips_contributor = True
+    workers = [worker]
+    for i in range(6):
+        workers.append(Employee(company_id=company.id, full_name=f"Funcionario {i}",
+            document_number=str(2000000+i), admission_date=date(2020,1,1),
+            payment_frequency="No especificado", ips_contributor=i==0))
+    db.add_all(workers); db.flush()
+    for p in workers:
+        db.add(EmployeeComplianceProfile(employee_id=p.id, salary_type="No especificado",
+            shift="No especificado", work_schedule="Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: 00:00–00:00",
+            daily_hours=8, weekly_hours=48))
+    payroll=Payroll(company_id=company.id,period="2026-11")
+    db.add(payroll); db.flush()
+    lines=[PayrollLine(payroll_id=payroll.id,employee_id=p.id,base_salary=1000000,gross=1000000,
+        ips_base=1000000 if p.ips_contributor else 0,net=910000 if p.ips_contributor else 1000000)
+        for p in workers]
+    db.add_all(lines); db.commit()
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,12,3))
+    path=f"/app/payrolls/{payroll.id}"
+    page=client.get(path)
+    assert page.status_code==200,page.text
+    assert "7 de 7 funcionarios" in page.text
+    soup=BeautifulSoup(page.text,"html.parser")
+    assert len(soup.select('input[name="hours_worked"][value="200"]'))==7
+    page=client.get(path+"?schedule_choice=44")
+    soup=BeautifulSoup(page.text,"html.parser")
+    assert page.status_code==200,page.text
+    assert len(soup.select('input[name="hours_worked"][value="184"]'))==7
+    assert len(soup.select('input[name="days_paid"][value="30"]'))==7
+    assert db.query(PayrollComplianceDetail).count()==0
+    proposals=proposals_for_payroll(db,payroll,lines,{},review_payroll(db,payroll,lines,{}),schedule_choice="44")
+    data={"csrf_token":token(client,path),"calendar_digest":proposal_digest(proposals),
+          "schedule_choice":"44","payment_method":"3","confirmed":"si"}
+    assert client.post(path+"/confirm-calendar",data=data,follow_redirects=False).status_code==303
+    db.expire_all()
+    assert db.query(PayrollComplianceDetail).count()==7
+    assert all(d.hours_worked==184 and d.days_paid==30 for d in db.query(PayrollComplianceDetail))
+    assert sum(p.ips_contributor for p in workers)==2

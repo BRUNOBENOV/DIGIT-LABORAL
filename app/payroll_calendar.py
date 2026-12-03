@@ -3,6 +3,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from hashlib import sha256
 import json
+import re
 
 from sqlalchemy import select
 from .models import EmployeeComplianceProfile
@@ -67,7 +68,23 @@ def monthly_profile_candidate(worker, profile):
     return all(monthly_salary_type(value) or unknown_profile_value(value) for value in values)
 
 
-def proposals_for_payroll(db, payroll, lines, details, review, reasons=None):
+def has_night_schedule(value):
+    """A zero-filled unused night slot is not evidence of night work."""
+    for match in re.finditer(r"(?:^|[·;])\s*noche\s*:\s*([^·;]*)", str(value or ""), re.IGNORECASE):
+        slot = match.group(1).strip()
+        zero = r"(?:0(?:[.,]0+)?|0{1,2}:00(?::00)?|—|-)"
+        if re.fullmatch(zero + r"\s*[–—-]\s*" + zero, slot) or re.fullmatch(zero, slot):
+            continue
+        if slot:
+            return True
+    return False
+
+
+def normalize_schedule_choice(value):
+    return str(value) if str(value) in {"40", "44", "48"} else "legajo"
+
+
+def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, schedule_choice="legajo"):
     if payroll.status == "Cerrada" or not lines:
         return {}
     try:
@@ -75,6 +92,7 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None):
         end = date(start.year, start.month, monthrange(start.year, start.month)[1])
     except ValueError:
         return {}
+    schedule_choice = normalize_schedule_choice(schedule_choice)
     profiles = {p.employee_id: p for p in db.scalars(select(EmployeeComplianceProfile).where(
         EmployeeComplianceProfile.employee_id.in_([line.employee_id for line in lines])))}
     proposals = {}
@@ -100,19 +118,28 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None):
             reasons[line.id] = "Modalidad no mensual o contrato parcial."
             continue
         shift = str(profile.shift or "").strip().casefold() if profile else ""
-        if (not unknown_profile_value(shift) and shift not in {"diurno", "diurna"}) or (profile and "noche:" in str(profile.work_schedule or "").casefold()):
+        if (not unknown_profile_value(shift) and shift not in {"diurno", "diurna"}) or (profile and has_night_schedule(profile.work_schedule)):
             reasons[line.id] = "Turno especial o nocturno; revisar horario."
-            continue
-        try:
-            proposal = calendar_proposal(payroll.period, profile.daily_hours if profile else 8,
-                                         profile.weekly_hours if profile else 48)
-        except (ValueError, TypeError):
-            reasons[line.id] = "Horario o calendario fuera de la cobertura automática."
             continue
         assumed = (not profile or unknown_profile_value(worker.payment_frequency)
                    or unknown_profile_value(profile.salary_type) or unknown_profile_value(shift))
-        proposal["assumed_profile"] = assumed
-        proposal["schedule_source"] = "Referencia provisional: confirmar modalidad mensual y horario" if assumed else "Legajo: jornada diurna"
+        try:
+            daily = profile.daily_hours if profile else 8
+            weekly = profile.weekly_hours if profile else 48
+            # A common schedule is an explicit proposal, never a permanent legajo edit.
+            # Respect individually confirmed schedules; use the common reference only
+            # when the profile or the shift is unconfirmed.
+            common = schedule_choice != "legajo" and (not profile or unknown_profile_value(shift))
+            if common:
+                daily, weekly = 8, int(schedule_choice)
+            proposal = calendar_proposal(payroll.period, daily, weekly)
+        except (ValueError, TypeError):
+            reasons[line.id] = ("Horario o calendario fuera de la cobertura automática. "
+                                "Si el turno no está confirmado, podés seleccionar una jornada de referencia.")
+            continue
+        proposal["assumed_profile"] = assumed or common
+        proposal["schedule_source"] = ("Referencia común seleccionada: confirmar horario y modalidad" if common else
+            "Referencia provisional: confirmar modalidad mensual y horario" if assumed else "Legajo: jornada diurna")
         proposals[line.id] = proposal
     return proposals
 
