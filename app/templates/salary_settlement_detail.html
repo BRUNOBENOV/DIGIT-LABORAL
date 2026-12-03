@@ -194,6 +194,7 @@
   <p class="salary-slip-alert" role="status"><strong>Importación REOP pendiente de aprobación interna:</strong> los importes se conservaron tal como figuran en el Excel. Verificá haberes, descuentos, identidad y período. Un administrador o contador puede aprobar esta liquidación desde el botón superior después de revisarla. Esta aprobación interna no equivale a presentación oficial en REOP.</p>
   {% endif %}
   <div class="salary-slip-actions">
+    {% if reop_can_manage %}<a class="btn outline" href="/app/reports/liquidaciones-salarios/{{ item.id }}/external-rectifications">Rectificaciones externas</a>{% endif %}
     <a class="btn ghost" href="/app/reports/liquidaciones-salarios">← Historial de liquidaciones</a>
     <a class="btn ghost" href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf">{{ 'Descargar copia histórica (PDF)' if model.is_annulled else 'Descargar PDF · Original y Duplicado' }}</a>
     {% if user.role in ['administrador','contador'] and item.status != 'Anulado' %}
