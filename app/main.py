@@ -143,7 +143,7 @@ from .notification_worker import (
     create_due_request_notifications,
 )
 from .post_import_reactivation import reactivation_issue
-from .employment_periods import historical_employment_periods
+from .employment_periods import historical_employment_periods, unified_employment_timeline
 
 from .report_export import build_employee_report_pdf
 from .report_center import REPORTS, REPORT_GROUPS, fetch_report, get_report, make_pdf, make_xlsx, report_sort_options, report_columns
@@ -4056,7 +4056,7 @@ def employee_detail_page(
             has_settlement=final_settlement is not None, has_exit=employee_exit is not None,
         ),
         historical_event_details=historical_event_details,
-        historical_periods=historical_employment_periods(events),
+        unified_periods=unified_employment_timeline(saved_periods, historical_employment_periods(events)),
         saved_periods=saved_periods, period_salaries=period_salaries,
     )
 

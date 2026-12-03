@@ -83,3 +83,16 @@ def historical_employment_periods(events) -> list[HistoricalEmploymentPeriod]:
         key=lambda p: (p.admission or p.termination or date.min, p.source_row, p.source),
         reverse=True,
     )
+
+
+def unified_employment_timeline(saved_periods, documentary_periods):
+    """One chronological presentation; never merges records or implies verified service."""
+    entries = [
+        dict(kind="verified", record=p, sort_date=p.admission_date or date.min)
+        for p in saved_periods
+    ]
+    entries.extend(
+        dict(kind="document", record=p, sort_date=p.admission or p.termination or date.min)
+        for p in documentary_periods
+    )
+    return sorted(entries, key=lambda entry: (entry["sort_date"], entry["kind"] == "verified"), reverse=True)
