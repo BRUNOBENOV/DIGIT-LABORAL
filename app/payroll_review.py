@@ -17,6 +17,7 @@ def review_payroll(db, payroll, lines, details):
     conflicts = set()
     sources = {}
     mixed_links = {}
+    mixed_allocations = {}
     ids = [line.employee_id for line in lines]
     if not ids:
         return dict(issues={}, conflicts=[], sources={}, pending=0, mixed_links={})
@@ -51,6 +52,7 @@ def review_payroll(db, payroll, lines, details):
     from .payroll_period_reconciliation import payroll_snapshot, validate_saved_allocation
     from .employment_period_service import payroll_period_intersections
     from .partial_month_salary import partial_payroll_issue
+    from .mixed_payroll_draft import is_mixed_line, verify_mixed_line
     period_groups=defaultdict(list)
     for period in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(ids))):
         period_groups[period.employee_id].append(period)
@@ -96,6 +98,17 @@ def review_payroll(db, payroll, lines, details):
                 mixed_links[line.id] = dict(state="Revisión necesaria",count=0)
                 messages.append("Conciliación de vínculos: "+str(exc))
                 continue
+        if payroll.status!="Cerrada" and is_mixed_line(line):
+            try:
+                allocations=verify_mixed_line(db,payroll,line,details.get(line.id),periods)
+                mixed_allocations[line.id]=allocations
+                mixed_links[line.id]=dict(state="Verificada",count=len(allocations))
+                messages.append("Importes conciliados con recibos por vínculo; no emitir un segundo pago ni exportar como línea única.")
+            except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+                conflicts.add(line.id)
+                mixed_links[line.id]=dict(state="Revisión necesaria",count=0)
+                messages.append(str(exc))
+            continue
         if payroll.status!="Cerrada" and sum(p.status in {"Vigente","Cerrado"} for p in periods)>1:
             try:
                 intersections=payroll_period_intersections(periods,start,end)
@@ -132,4 +145,4 @@ def review_payroll(db, payroll, lines, details):
         else:
             messages.append("Existe liquidación individual aprobada: no emitir un segundo pago.")
     return dict(issues=dict(issues), conflicts=sorted(conflicts), sources=sources,
-                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links)
+                pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links, mixed_allocations=mixed_allocations)

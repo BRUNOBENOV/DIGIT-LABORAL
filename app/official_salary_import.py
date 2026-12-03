@@ -152,6 +152,25 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
     ]
     start = date.fromisoformat(period + "-01")
     end = date(start.year, start.month, monthrange(start.year, start.month)[1])
+    # Never collapse two contracts into a single external salary row without
+    # a verified authority-specific adapter, regardless of the source choice.
+    from .models import EmploymentPeriod
+    from .employment_period_service import payroll_period_intersections
+    from collections import defaultdict
+    period_groups=defaultdict(list)
+    employee_ids={employee.id for _,employee,_ in records}
+    if employee_ids:
+        for link in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(employee_ids))):
+            period_groups[link.employee_id].append(link)
+    mixed_errors=[]
+    for _,employee,_ in records:
+        try:
+            if len(payroll_period_intersections(period_groups[employee.id],start,end))>1:
+                mixed_errors.append(f"{employee.full_name}: mes con varios vínculos; requiere comunicación oficial conciliada por tramo.")
+        except ValueError as exc:
+            mixed_errors.append(f"{employee.full_name}: {exc}")
+    if mixed_errors:
+        raise SalaryImportError(list(source_errors)+mixed_errors)
     errors: list[str] = list(source_errors)
     rows: list[list] = []
     if authority == "REOP":

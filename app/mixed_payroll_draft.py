@@ -85,3 +85,54 @@ def prepare_mixed_payroll(inventory):
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         return dict(ready=False,errors=[str(exc)],totals=None,rows=[],fingerprint="")
     return dict(ready=not errors,errors=errors,totals=totals,rows=ordered,fingerprint=signature)
+
+
+MIXED_PREFIX = "Nómina mixta verificada · SHA256: "
+
+
+def mixed_line_values(inventory, employee):
+    """Convert compatible, verified receipt snapshots to an internal accounting line.
+
+    The dates of the segments stay in the documentary allocation, not a
+    synthetic continuous attendance range. Never round or recalculate a receipt.
+    """
+    draft=prepare_mixed_payroll(inventory)
+    if not draft or not draft["ready"]:
+        raise ValueError("No se puede consolidar la nómina mixta: "+("; ".join(draft["errors"]) if draft else "faltan vínculos efectivos."))
+    rows,totals=draft["rows"],draft["totals"]
+    if any(row["ips_contributor"]!=bool(employee.ips_contributor) for row in rows):
+        raise ValueError("La condición IPS guardada difiere de la ficha; requiere revisión de los vínculos.")
+    values={k:totals[k] for k in MONEY}
+    values.update(employee_id=employee.id,ips_rate=totals["ips_rate"],
+        ips_basis_note=MIXED_PREFIX+draft["fingerprint"],
+        other_discount_note="Ver respaldo de descuentos en recibos individuales." if totals["other_discount"] else "")
+    detail={k:totals[k] for k in SUPPLEMENTS+("days_worked","hours_worked","payment_method")}
+    detail.update(period_start=None,period_end=None,vacation_pay=0,other_income_detail=0)
+    if detail["days_worked"]>31 or detail["hours_worked"]>744:
+        raise ValueError("La asistencia consolidada supera el período mensual.")
+    allocations=[dict(employment_period_id=row["employment_period_id"],start=row["start"].isoformat(),
+                      end=row["end"].isoformat(),receipt_id=row["receipt_id"],
+                      receipt_fingerprint=row["source_fingerprint"],**row["amounts"]) for row in rows]
+    return values,detail,allocations
+
+
+def is_mixed_line(line):
+    return str(getattr(line,"ips_basis_note","") or "").startswith(MIXED_PREFIX)
+
+
+def verify_mixed_line(db, payroll, line, detail, periods):
+    """Revalidate sources at closure, refusing changed amounts or attendance."""
+    from .mixed_payroll_sources import employee_mixed_receipt_inventory
+    from .salary_data import official_salary_period_submitted
+    if not is_mixed_line(line) or detail is None:
+        raise ValueError("La línea mixta no tiene respaldo de recibos verificados.")
+    if official_salary_period_submitted(db,payroll.company_id,payroll.period):
+        raise ValueError("El período ya fue presentado; requiere conciliación oficial independiente.")
+    year,month=map(int,payroll.period.split("-"))
+    inventory=employee_mixed_receipt_inventory(db,line.employee,periods,year,month)
+    values,expected_detail,allocations=mixed_line_values(inventory,line.employee)
+    if any(getattr(line,k,None)!=v for k,v in values.items()):
+        raise ValueError("Los recibos o conceptos de la nómina mixta cambiaron; no se puede cerrar.")
+    if any(getattr(detail,k,None)!=v for k,v in expected_detail.items()):
+        raise ValueError("La asistencia o los complementos de la nómina mixta cambiaron.")
+    return allocations

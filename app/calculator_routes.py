@@ -280,12 +280,18 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
 
 def calculate_scoped(data, db, scoped):
     data.update(settlement_defaults(data))
+    seniority_evidence = None
     if scoped.get("employee"):
         from .employment_period_service import validate_professional_period
         try:
             link = validate_professional_period(db, scoped["employee"], data)
             if link is not None:
                 data["employment_period_id"] = str(link.id)
+                if data.get("kind")=="settlement" and link.seniority_from is not None and link.seniority_from!=link.admission_date:
+                    from .recognized_seniority import verify_monetary_seniority
+                    from .employment_period_service import periods_for_employee
+                    seniority_evidence=verify_monetary_seniority(db,scoped["employee"],link,
+                        periods_for_employee(db,scoped["employee"].id),data)
             else:
                 data.pop("employment_period_id", None)
         except (ValueError, TypeError) as exc:
@@ -361,7 +367,10 @@ def calculate_scoped(data, db, scoped):
     judicial = verify_judicial_document(db, scoped.get("employee"), data)
     from .settlement_vacation_balance import verify_selection
     vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
-    result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None), proposal), annual), judicial)
+    recognized_start=date.fromisoformat(seniority_evidence["recognized_start"]) if seniority_evidence else None
+    result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), proposal), annual), judicial)
+    if seniority_evidence:
+        result["seniority_provenance"]=seniority_evidence
     if data.get("employment_period_id") and scoped.get("employee"):
         result["employment_period_id"] = int(data["employment_period_id"])
         result["facts"].append({"label":"Vínculo laboral","value":f"#{data['employment_period_id']}"})
@@ -1283,6 +1292,9 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
         raise HTTPException(404, "No hay recibos para emitir.")
     if len(lines) > 500:
         raise HTTPException(422, "Descargá los recibos por funcionario para nóminas de más de 500 personas.")
+    from .mixed_payroll_draft import is_mixed_line
+    if any(is_mixed_line(line) for line in lines):
+        raise HTTPException(409, "La nómina mixta consolida recibos existentes. Descargá los recibos individuales por vínculo; no emitas un nuevo recibo agregado.")
     details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     results = [payroll_result(payroll, line, details.get(line.id)) for line in lines]
