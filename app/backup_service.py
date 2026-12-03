@@ -23,6 +23,7 @@ from .models import (
     EmploymentPeriodSalary,
     EmploymentVacationLink,
     EmploymentPayrollReconciliation,
+    ExternalSalaryRectification,
     PayrollLine,
     Payroll,
     IntegrationBatch,
@@ -134,7 +135,10 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
         .join(Payroll, Payroll.id == PayrollLine.payroll_id)
         .where(Payroll.company_id.in_(company_ids))
         .order_by(EmploymentPayrollReconciliation.id))) if company_ids else []
+    external_rectifications = list(db.scalars(select(ExternalSalaryRectification).where(
+        ExternalSalaryRectification.company_id.in_(company_ids)).order_by(ExternalSalaryRectification.id))) if company_ids else []
     counts = {
+        "external_salary_rectifications": len(external_rectifications),
         "employment_payroll_reconciliations": len(payroll_reconciliations),
         "employment_vacation_links": len(vacation_links),
         "employment_periods": len(periods),
@@ -156,6 +160,12 @@ def build_studio_export(db: Session, studio: Studio, upload_dir: Path) -> bytes:
     output = io.BytesIO()
 
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        _write_csv(archive, "datos/rectificaciones_externas_salarios.csv",
+            ["id", "empresa_id", "recibo_id", "lote_original", "autoridad", "periodo", "huella_original", "original_json", "propuesto_json", "motivo", "estado", "referencia", "fecha_oficial", "sha256", "creado_por", "revisado_por", "creado", "revisado"],
+            ((x.id,x.company_id,x.calculation_record_id,x.original_batch_id,x.authority,x.period,x.original_fingerprint,x.original_json,x.proposed_json,x.reason,x.status,x.external_reference,x.official_date,x.receipt_sha256,x.created_by,x.reviewed_by,x.created_at,x.reviewed_at) for x in external_rectifications))
+        for case in external_rectifications:
+            if case.receipt_bytes:
+                archive.writestr(f"comprobantes/rectificacion_externa_{case.id}.pdf",case.receipt_bytes)
         _write_csv(archive, "datos/empresas.csv", ["id", "razon_social", "nombre_comercial", "ruc", "ciudad", "direccion", "telefono", "correo", "estado"], ((x.id, x.legal_name, x.trade_name, x.ruc, x.city, x.address, x.phone, x.email, x.status) for x in companies))
         _write_csv(archive, "datos/funcionarios.csv", ["id", "empresa_id", "nombre", "cedula", "cargo", "ingreso", "salario", "ips", "estado", "salida"], ((x.id, x.company_id, x.full_name, x.document_number, x.position, x.admission_date, x.base_salary, x.ips_contributor, x.status, x.termination_date) for x in employees))
         _write_csv(archive, "datos/usuarios.csv", ["id", "nombre", "correo", "rol", "empresa_id", "activo", "ultimo_acceso"], ((x.id, x.full_name, x.email, x.role, x.company_id, x.active, x.last_login_at) for x in users))
