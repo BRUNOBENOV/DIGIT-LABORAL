@@ -60,3 +60,32 @@ def test_history_download_names_and_audit_labels_belong_to_digit():
     assert "historico_preaviso_lspre.csv" not in routes
     assert "Exportación de historial de vacaciones CSV" in routes
     assert "Exportación de historial de preavisos" in routes
+
+
+def test_employee_workspace_no_source_classification():
+    views = ROOT / "app/templates"
+    employee = (views / "employees.html").read_text(encoding="utf-8")
+    dossier = (views / "employee_detail.html").read_text(encoding="utf-8")
+    filters = (views / "components/history_workspace.html").read_text(encoding="utf-8")
+    salary = (views / "salary_settlement_index.html").read_text(encoding="utf-8")
+    assert "Directorio único de legajos de Digit Laboral" in employee
+    assert "(legajo histórico)" not in employee
+    assert "Antecedentes importados (referencia)" not in dossier
+    assert "unified_periods" in dossier
+    assert "period.source" in dossier
+    assert 'name="history_source"' not in filters
+    assert "Antecedente DOS" not in filters
+    assert "Antecedente DOS" not in salary
+    assert "item.source_filename" in salary
+
+
+def test_unified_timeline_keeps_verified_and_documentary_evidence():
+    from datetime import date
+    from types import SimpleNamespace
+    from app.employment_periods import HistoricalEmploymentPeriod, unified_employment_timeline
+    active = SimpleNamespace(admission_date=date(2022, 1, 1), status="Vigente")
+    evidence = HistoricalEmploymentPeriod(9, date(2018, 1, 1), date(2021, 12, 31), 2500000, "Referencia", "")
+    rows = unified_employment_timeline([active], [evidence])
+    assert [r["record"] for r in rows] == [active, evidence]
+    assert [r["kind"] for r in rows] == ["verified", "document"]
+    assert evidence.source == "Referencia" and active.status == "Vigente"

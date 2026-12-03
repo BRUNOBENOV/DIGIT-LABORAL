@@ -43,12 +43,12 @@
 </style>
 {% if request.query_params.get('deleted') == '1' %}<div class="alert success" role="status">Funcionario eliminado definitivamente. La acción quedó registrada en auditoría.</div>{% endif %}
 <div class="page-header">
-  <div><span class="eyebrow">MANTENIMIENTOS</span><h1>Funcionarios</h1><p>Legajos personales, datos laborales e historial centralizado sin alterar los cálculos ya guardados.</p></div>
+  <div><span class="eyebrow">MANTENIMIENTOS</span><h1>Funcionarios</h1><p>Directorio único de legajos de Digit Laboral, con datos personales, laborales e historial centralizado.</p></div>
   <div class="header-actions">
     <a class="btn outline" href="/app/export/employees.csv">Exportar CSV</a>
     <a class="btn outline" href="/app/compliance/portal-reconciliation{% if selected_company %}?company_id={{ selected_company }}{% endif %}">Traer trabajadores IPS / REOP</a>
     {% if user.role in ['administrador', 'contador', 'auxiliar'] %}
-      <a class="btn outline" href="/app/import/legacy-employees">Importar base histórica</a>
+      <a class="btn outline" href="/app/import/legacy-employees">Incorporar registros laborales</a>
       <button class="btn outline" type="button" data-modal-open="importEmployeesModal">Importar Excel</button>
       {% if user.role in ['administrador','contador'] %}<button class="btn outline" type="button" data-modal-open="sectionsModal">Administrar secciones</button>{% endif %}
       <button class="btn primary" type="button" data-modal-open="employeeModal" id="newEmployeeButton">+ Nuevo funcionario</button>
@@ -63,8 +63,8 @@
 {% if request.query_params.get('form_error') %}<div class="alert danger v24-form-error" role="alert">{{ request.query_params.get('form_error') }}</div>{% endif %}
 {% if request.query_params.get('duplicate') %}<div class="alert danger" role="alert">Ya existe un funcionario con esa cédula dentro de la empresa.</div>{% endif %}
 {% if request.query_params.get('archived') %}<div class="alert success" role="status">El legajo fue archivado. Se conservan sus cálculos, nóminas, certificados y documentos vinculados.</div>{% endif %}
-{% if request.query_params.get('reactivated') is not none %}<div class="alert success" role="status"><b>Corrección post-importación finalizada:</b> {{ request.query_params.get('reactivated')|int }} legajos reactivados. Se preservaron sus fechas de ingreso y se limpiaron las fechas de egreso correspondientes. Cada cambio quedó registrado en auditoría.</div>{% endif %}
-{% if request.query_params.get('legacy_imported') is not none %}<div class="alert success" role="status">Importación histórica: {{ request.query_params.get('legacy_imported') }} legajos creados, {{ request.query_params.get('legacy_skipped') or 0 }} existentes omitidos, {{ request.query_params.get('legacy_events') or 0 }} antecedentes incorporados y {{ request.query_params.get('legacy_excluded') or 0 }} grupos pendientes de revisión.</div>{% endif %}
+{% if request.query_params.get('reactivated') is not none %}<div class="alert success" role="status"><b>Actualización de legajos finalizada:</b> {{ request.query_params.get('reactivated')|int }} legajos reactivados. Se preservaron sus fechas de ingreso y se limpiaron las fechas de egreso correspondientes. Cada cambio quedó registrado en auditoría.</div>{% endif %}
+{% if request.query_params.get('legacy_imported') is not none %}<div class="alert success" role="status">Incorporación finalizada: {{ request.query_params.get('legacy_imported') }} legajos creados, {{ request.query_params.get('legacy_skipped') or 0 }} existentes omitidos, {{ request.query_params.get('legacy_events') or 0 }} antecedentes incorporados y {{ request.query_params.get('legacy_excluded') or 0 }} grupos pendientes de revisión.</div>{% endif %}
 {% if request.query_params.get('import_error') %}<div class="alert danger" role="alert">{{ request.query_params.get('import_error') }}</div>{% endif %}
 {% if request.query_params.get('imported') is not none %}<div class="alert success" role="status">Importación finalizada: {{ request.query_params.get('imported') }} creados, {{ request.query_params.get('updated') or 0 }} actualizados y {{ request.query_params.get('skipped') or 0 }} omitidos.</div>{% endif %}
 {% if request.query_params.get('salary_changes')|int > 0 %}<div class="alert warning">{{ request.query_params.get('salary_changes') }} {{ 'cambio salarial no se aplicó' if request.query_params.get('salary_changes')|int == 1 else 'cambios salariales no se aplicaron' }}. El salario vigente se conserva y debe tramitarse mediante <a href="/app/requests">una solicitud salarial</a>.</div>{% endif %}
@@ -140,7 +140,7 @@
             {% endif %}
           {% elif employee.status == 'Desvinculado' %}
             {% if employee.id in reactivatable_employee_ids %}{% include 'components/employee_reactivate_form.html' %}{% endif %}
-            {% if settlements_by_employee.get(employee.id) %}<a href="/app/final-settlements/{{ settlements_by_employee[employee.id].id }}">Ver liquidación final</a>{% else %}<span class="employee-no-settlement">Liquidación no registrada (legajo histórico)</span>{% endif %}
+            {% if settlements_by_employee.get(employee.id) %}<a href="/app/final-settlements/{{ settlements_by_employee[employee.id].id }}">Ver liquidación final</a>{% else %}<span class="employee-no-settlement">Liquidación final no registrada</span>{% endif %}
           {% endif %}
           {% if employee.status == 'Archivado' %}
             <form method="post" action="/app/employees/{{ employee.id }}/restore"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">Restaurar legajo</button></form>
