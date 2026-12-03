@@ -8546,6 +8546,7 @@ def payrolls_page(
     employee_id: OptionalQueryId = None,
     q: str = "",
     status: str = "",
+    period: str = "",
     sort: str = "period",
     direction: str = "asc",
     page: int = 1,
@@ -8562,6 +8563,9 @@ def payrolls_page(
         payroll_query = payroll_query.where(Payroll.company_id == selected_company_id)
     if selected_employee_id:
         payroll_query = payroll_query.where(Payroll.lines.any(PayrollLine.employee_id == selected_employee_id))
+    period = period.strip()
+    if period:
+        payroll_query = payroll_query.where(Payroll.period == period)
     if status.strip():
         payroll_query = payroll_query.where(Payroll.status == status.strip())
     if q.strip():
@@ -8577,10 +8581,22 @@ def payrolls_page(
     if sort not in sort_columns:
         sort = "period"
     direction = "desc" if direction == "desc" else "asc"
-    total = db.scalar(select(func.count()).select_from(payroll_query.subquery())) or 0
+    filtered = payroll_query.subquery()
+    summary_rows = db.execute(select(filtered.c.status, func.count(),
+        func.coalesce(func.sum(filtered.c.total_gross), 0),
+        func.coalesce(func.sum(filtered.c.total_ips_employee), 0),
+        func.coalesce(func.sum(filtered.c.total_net), 0)).group_by(filtered.c.status)).all()
+    summary = {"count": sum(row[1] for row in summary_rows),
+               "gross": sum(row[2] for row in summary_rows),
+               "ips": sum(row[3] for row in summary_rows),
+               "net": sum(row[4] for row in summary_rows),
+               "states": {row[0]: row[1] for row in summary_rows}}
+    total = summary["count"]
+    has_filters = bool(q.strip() or period or status.strip() or selected_employee_id or
+                       (selected_company_id and user.role != "empresa"))
     pager = Pagination("/app/payrolls", total, page, page_size, {
         "company_id": selected_company_id, "employee_id": selected_employee_id, "q": q,
-        "status": status, "sort": sort, "direction": direction,
+        "status": status, "period": period, "sort": sort, "direction": direction,
     })
     ordered = sort_columns[sort].desc() if direction == "desc" else sort_columns[sort].asc()
     payrolls = list(db.scalars(payroll_query.options(selectinload(Payroll.company)).order_by(
@@ -8595,7 +8611,8 @@ def payrolls_page(
     return render(request, "payrolls.html", db, user, payrolls=payrolls, companies=companies,
                   filter_companies=filter_companies, filter_employees=filter_employees,
                   selected_company_id=selected_company_id, selected_employee_id=selected_employee_id,
-                  pager=pager, line_counts=line_counts, q=q, selected_status=status, selected_sort=sort, sort_direction=direction)
+                  pager=pager, line_counts=line_counts, q=q, selected_status=status, selected_sort=sort, sort_direction=direction,
+                  selected_period=period, payroll_summary=summary, has_filters=has_filters)
 
 
 @app.post("/app/payrolls")
