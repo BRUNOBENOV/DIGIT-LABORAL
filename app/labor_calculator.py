@@ -124,6 +124,23 @@ def vacation_days(start, end):
     return 18 if end <= anniversary(start, 10) else 30
 
 
+def seniority_projection(recognized_start, end):
+    """Calendar thresholds for an explicitly recognized seniority date.
+
+    This is not an entitlement, payment authorization or determination that
+    separate contracts are legally continuous. The caller owns that decision.
+    """
+    if end < recognized_start:
+        raise CalculationError("La fecha de corte es anterior a la antigüedad reconocida.", "end_date")
+    years = completed_years(recognized_start, end)
+    # Preserve the original anniversary, including leap-day admissions.
+    units = years + int(end > anniversary(recognized_start, years=years, months=6))
+    return dict(years=years, units=units, ordinary_days=15*units,
+                notice_days=notice_days(recognized_start,end),
+                stability_threshold=years>=10,
+                approaching_stability=anniversary(recognized_start,years=9,months=6)<=end<anniversary(recognized_start,years=10))
+
+
 def settlement_projection(data):
     """One authoritative projection for the form and the final calculation.
 
@@ -139,11 +156,9 @@ def settlement_projection(data):
     start, end = read_date(data, "start_date"), read_date(data, "end_date")
     if end < start:
         raise CalculationError("El egreso no puede ser anterior al ingreso.", "end_date")
-    years = completed_years(start, end)
-    # Calculate from the original admission date: a clamped February 29
-    # anniversary must not shift the subsequent six-month boundary to August 28.
-    units = years + int(end > anniversary(start, years=years, months=6))
-    approaching_stability = anniversary(start, years=9, months=6) <= end < anniversary(start, years=10)
+    seniority = seniority_projection(start, end)
+    years, units = seniority["years"], seniority["units"]
+    approaching_stability = seniority["approaching_stability"]
     regime = str(data.get("severance_regime") or "auto")
     if regime not in {"auto", "ordinary", "stability_double"}:
         raise CalculationError("Elegí un régimen de indemnización válido.", "severance_regime")
@@ -162,7 +177,7 @@ def settlement_projection(data):
             "contrato indefinido y prueba cumplida. Una protección adicional requiere revisión de su propio régimen.",
             "severance_regime",
         )
-    due = notice_days(start, end)
+    due = seniority["notice_days"]
     applicable = reason in {"dismissal", "worker_justified"}
     served = number(data, "notice_served", "días de preaviso cumplidos", maximum=str(due)) if applicable else ZERO
     average = number(data, "average_salary", "promedio salarial", decimals=2) if applicable else ZERO
