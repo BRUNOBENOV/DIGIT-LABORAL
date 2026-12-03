@@ -43,3 +43,23 @@ def test_history_filter_normalization():
     f=history_filter_params({"history_q":" x "*100,"history_month":"2026-99","history_source":"bad","history_order":"bad"})
     assert len(f["history_q"])==120 and f["history_month"]==""
     assert f["history_source"]=="all" and f["history_order"]=="recent"
+
+
+from tests.test_labor_suite import web_case
+
+
+def test_history_filters_render_and_keep_scope_in_three_views(web_case):
+    client,db,_,company,employee,other=web_case
+    saved=CalculationRecord(company_id=company.id,employee_id=employee.id,
+        calculation_type="notice",source="Calculadora",reference_period="2026-11",status="Revisar",amount=100)
+    db.add(saved);db.commit()
+    for url in (
+        f"/app/calculations?tipo=notice&company_id={company.id}&employee_id={employee.id}&history_q=1000001&history_source=current",
+        f"/app/liquidaciones?tipo=settlement&company_id={company.id}&employee_id={employee.id}&history_q=1000001&history_source=current",
+        f"/app/employee-history?company_id={company.id}&employee_id={employee.id}&history_q=1000001&history_source=current",
+    ):
+        response=client.get(url)
+        assert response.status_code==200,response.text
+        assert 'name="history_q" value="1000001"' in response.text
+        assert "1 registros encontrados" in response.text
+        assert "Persona ajena" not in response.text
