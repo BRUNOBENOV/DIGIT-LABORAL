@@ -167,6 +167,9 @@ GROUPS = {
                   help="Identificá el fuero o la disposición aplicable. No se equipara automáticamente a doble indemnización por estabilidad."),
             field("protection_evidence", "Respaldo del caso protegido", "textarea", maxlength="600",
                   help="Indicá el expediente, resolución o antecedente revisado. Este respaldo no activa una fórmula automática para el fuero.")]),
+        group("Antigüedad reconocida · continuidad documentada", [
+            field("seniority_reviewed", "Confirmo la revisión jurídica de continuidad, pagos anteriores y saldos manuales", "checkbox"),
+            field("seniority_review_reason", "Fundamento documental de la continuidad y revisión de pagos", "textarea", maxlength="500")], True),
         group("Indemnización y preaviso", [
             field("severance_regime", "Régimen de indemnización", "select", "auto",
                   help="Con diez años o más se propone el escenario doble según las fechas y la modalidad declaradas. Su aprobación exige documentar la procedencia; otras protecciones conservan revisión propia.", options=[
