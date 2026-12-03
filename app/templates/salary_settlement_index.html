@@ -88,7 +88,7 @@
     {% if item.origin == 'current' %}
       <a href="/app/reports/liquidaciones-salarios/{{ item.id }}">DL-LS-{{ "%06d"|format(item.id) }}</a>
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }} · #{{ item.id }}</span>
-      <span class="trace-origin">Digit Laboral · {{ item.record.source }}</span>
+      <span class="trace-origin">Digit Laboral · Origen: módulo Cálculo · {{ item.record.source }}</span>
     {% else %}
       <b>Registro salarial</b><small class="trace-origin trace-origin-dos">Antecedente DOS · #{{ item.id }}</small>
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }}</span>

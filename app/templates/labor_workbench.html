@@ -299,7 +299,7 @@
           </td>
           <td>{{ row.period }}{% if row.origin == 'imported' and row.detail and row.label != 'Salario' %}<small class="dl-trace-detail">{{ row.detail }}</small>{% endif %}</td>
           <td class="dl-trace-amount">{% if row.origin == 'current' %}{% if row.display_amount is none %}—{% else %}Gs. {{ row.display_amount|gs }}{% endif %}{% elif row.amount is none %}—{% elif row.label == 'Salario' %}Gs. {{ row.amount }}{% else %}{{ row.amount }}{% endif %}</td>
-          <td>{{ history_state("Sustituido" if row.superseded else row.status, row.display_status) }}</td>
+          <td><span class="dl-trace-status">{{ history_state("Sustituido" if row.superseded else row.status, row.display_status) }}</span></td>
           <td><div class="dl-trace-actions">
           {% if row.origin == 'current' %}
             {% if row.record.calculation_type in ['salary','suite_salary'] %}
