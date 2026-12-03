@@ -362,3 +362,25 @@ def test_payroll_after_rehire_uses_current_link_only_and_blocks_mixed_month(web_
         ComplianceEvent.source_key.like(f"payroll:{payroll.id}:%"))))
     assert events and all(json.loads(e.payload_json)["employment_period_id"] == new.id for e in events)
     assert settlement.approved_amount == 900000 and old.status == "Cerrado"
+
+
+def test_service_timeline_excludes_gaps_prepared_and_future_days():
+    from app.employment_period_review import service_timeline
+    old=Row(id=1,status="Cerrado",admission_date=date(2026,1,1),
+        termination_date=date(2026,1,10),seniority_from=date(2026,1,1))
+    current=Row(id=2,status="Vigente",admission_date=date(2026,1,20),
+        termination_date=None,seniority_from=None)
+    prepared=Row(id=3,status="Preparado",admission_date=date(2026,2,1),
+        termination_date=None,seniority_from=None)
+    cut=date(2026,1,25)
+    view=service_timeline([current,prepared,old],cut)
+    assert view["effective_days"]==16
+    assert view["gap_days"]==9 and view["unresolved"]==1
+    assert [r["period_id"] for r in view["rows"]]==[1,2]
+    assert view["gaps"]==[dict(start=date(2026,1,11),end=date(2026,1,19),days=9)]
+    current.admission_date=date(2026,1,10)
+    assert service_timeline([old,current],cut)["effective_days"] is None
+    assert any("superposición" in e for e in service_timeline([old,current],cut)["errors"])
+    old.termination_date=None
+    assert service_timeline([old],cut)["effective_days"] is None
+    assert service_timeline([prepared],cut)["effective_days"] is None

@@ -17,6 +17,45 @@ from .models import (ComplianceEvent, Employee, EmployeeExit, EmploymentPeriod, 
                      FinalSettlement, Payroll, PayrollLine, Vacation)
 
 
+def service_timeline(periods, today):
+    """Calendar coverage of recorded effective relationships, not legal tenure.
+
+    Count both boundary dates, exclude prepared links and future days.
+    Refuse totals when historical intervals overlap or are inconsistent.
+    """
+    effective=sorted((p for p in periods if p.status in {"Cerrado","Vigente"}),
+                     key=lambda p:(p.admission_date,p.id))
+    rows, gaps, errors=[], [], []
+    previous=None
+    if sum(p.status=="Vigente" for p in effective)>1:
+        errors.append("Hay más de un vínculo vigente.")
+    for p in effective:
+        end=p.termination_date
+        if ((p.status=="Cerrado" and end is None)
+                or (end is not None and end<p.admission_date)
+                or (p.status=="Cerrado" and end>today)):
+            errors.append(f"Vínculo #{p.id}: fechas efectivas incoherentes.")
+            continue
+        if p.admission_date>today:
+            errors.append(f"Vínculo #{p.id}: ingreso efectivo posterior al corte.")
+            continue
+        last=min(end or today,today)
+        if previous is not None:
+            if p.admission_date<=previous:
+                errors.append(f"Vínculo #{p.id}: superposición en el historial efectivo.")
+            elif (p.admission_date-previous).days>1:
+                gaps.append(dict(start=previous+timedelta(days=1),
+                    end=p.admission_date-timedelta(days=1),
+                    days=(p.admission_date-previous).days-1))
+        rows.append(dict(period_id=p.id,start=p.admission_date,end=last,
+                         days=(last-p.admission_date).days+1))
+        previous=max(previous,last) if previous is not None else last
+    return dict(rows=rows,gaps=gaps,errors=errors,
+        effective_days=sum(r["days"] for r in rows) if rows and not errors else None,
+        gap_days=sum(r["days"] for r in gaps) if rows and not errors else None,
+        unresolved=sum(p.seniority_from is None for p in effective))
+
+
 def monthly_segments(periods, salaries, year, month, *, include_prepared=False):
     start = date(year, month, 1)
     end = date(year, month, monthrange(year, month)[1])
@@ -68,14 +107,25 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
     if not employee:
         raise ValueError("Funcionario no encontrado.")
     periods = periods_for_employee(db, employee.id)
+    timeline = service_timeline(periods,today)
     ids = [p.id for p in periods]
     salaries = {}
     if ids:
         for row in db.scalars(select(EmploymentPeriodSalary).where(
             EmploymentPeriodSalary.employment_period_id.in_(ids))):
             salaries.setdefault(row.employment_period_id, []).append(row)
-    actual = monthly_segments(periods, salaries, year, month)
-    projected = monthly_segments(periods, salaries, year, month, include_prepared=True)
+    segment_errors=[]
+    try:
+        actual=monthly_segments(periods,salaries,year,month)
+    except ValueError as exc:
+        actual=[]
+        segment_errors.append(str(exc))
+    try:
+        projected=monthly_segments(periods,salaries,year,month,include_prepared=True)
+    except ValueError as exc:
+        projected=[]
+        if str(exc) not in segment_errors:
+            segment_errors.append(str(exc))
     payroll = db.execute(select(PayrollLine, Payroll).join(Payroll, Payroll.id == PayrollLine.payroll_id)
         .where(PayrollLine.employee_id == employee.id, Payroll.company_id == employee.company_id,
                Payroll.period == f"{year:04d}-{month:02d}")).first()
@@ -103,7 +153,7 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
         tenure = service_tenure(p.seniority_from, reference) if (
             p.status != "Preparado" and p.seniority_from and p.admission_date <= reference) else None
         # Physical relationship duration is independent of recognized seniority.
-        service_years = completed_years(p.admission_date, reference) if p.status != "Preparado" else None
+        service_years = completed_years(p.admission_date, reference) if p.status != "Preparado" and p.admission_date<=reference else None
         vacation_reference = vacation_entitlement_days(p.seniority_from, reference).value if tenure else None
         linked_exit = exits.get(p.employee_exit_id)
         if linked_exit and (linked_exit.status != "Efectivo" or linked_exit.effective_date != p.termination_date):
@@ -145,6 +195,7 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
     from .mixed_payroll_draft import prepare_mixed_payroll
     mixed_draft = prepare_mixed_payroll(mixed_receipts)
     return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
+                timeline=timeline, segment_errors=segment_errors,
                 allocation_proposal=allocation_proposal,
                 mixed_receipts=mixed_receipts, mixed_draft=mixed_draft,
                 allocation=allocation,
@@ -249,6 +300,8 @@ def rehire_readiness(db, *, employee, periods, proposed, salaries, vacations, to
                 FinalSettlement.company_id == employee.company_id))
             if not settlement or settlement.status != "Pagada":
                 warnings.append(f"Vínculo #{p.id}: pago de liquidación no acreditado; conservar su trámite independiente.")
+    # Check the entire effective history, not only the proposed month.
+    blockers.extend(service_timeline(others,today)["errors"])
     if proposed.seniority_from is None:
         blockers.append("Falta reconocer documentalmente la antigüedad del nuevo vínculo.")
     initial = [s for s in salaries.get(proposed.id, []) if s.effective_from == proposed.admission_date and s.amount > 0]

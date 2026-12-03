@@ -6,6 +6,21 @@
 <section class="panel">
   <div class="panel-head"><div><span>CONTROL POR VÍNCULO · CONCILIACIÓN</span><h2>{{ review.employee.full_name }}</h2><p>{{ review.employee.company.legal_name }} · Legajo {{ review.employee.employee_code }}</p></div></div>
   <p class="alert">Consultar la conciliación no cambia los datos. El alta interna requiere confirmación expresa y controles operativos; no presenta comunicaciones ante organismos externos.</p>
+  {% if review.timeline.rows or review.timeline.errors %}
+  <section class="panel" aria-label="Tiempo efectivo documentado">
+    <h3>Historial de servicio documentado</h3>
+    <p>Se cuentan días calendario de contratos efectivos, incluyendo ingreso y egreso. No constituye antigüedad jurídica reconocida, indemnización ni saldo vacacional.</p>
+    {% for issue in review.timeline.errors %}<p class="alert" role="alert">{{ issue }}</p>{% endfor %}
+    {% if review.timeline.effective_days is not none %}
+      <dl class="info-list">
+        <div><dt>Días en vínculos registrados</dt><dd>{{ review.timeline.effective_days|gs }}</dd></div>
+        <div><dt>Días entre vínculos</dt><dd>{{ review.timeline.gap_days|gs }}</dd></div>
+        <div><dt>Antigüedades por determinar</dt><dd>{{ review.timeline.unresolved }}</dd></div>
+      </dl>
+      {% if review.timeline.gaps %}<details><summary>Ver intervalos sin vínculo registrado</summary>{% for gap in review.timeline.gaps %}<p>{{ gap.start|fecha }} a {{ gap.end|fecha }} · {{ gap.days|gs }} días calendario</p>{% endfor %}</details>{% endif %}
+    {% else %}<p>No se totaliza un historial con fechas inconsistentes.</p>{% endif %}
+  </section>
+  {% endif %}
   {% for p in review.periods %}
   <article class="panel">
     <h3>Vínculo #{{ p.id }} · {{ p.status }}</h3>
@@ -67,6 +82,7 @@
 <section class="panel">
   <div class="panel-head"><div><span>NÓMINA · TRAMOS DE VIGENCIA</span><h2>Conciliación mensual</h2></div></div>
   <form method="get" class="form-grid"><label>Mes<input name="month" type="month" value="{{ selected_month }}" required></label><button class="btn primary" type="submit">Consultar</button></form>
+  {% for issue in review.segment_errors %}<p class="alert" role="alert">{{ issue }} No se muestran tramos que no se puedan determinar.</p>{% endfor %}
   {% if review.payroll_id %}<p>Nómina registrada: <a href="/app/payrolls/{{ review.payroll_id }}">#{{ review.payroll_id }}</a> · {{ review.payroll_status }} · Bruto guardado Gs. {{ review.payroll_gross|gs }} (sin recalcular).</p>{% endif %}
   {% if review.allocation and (review.allocation.intervals|length > 1 or review.allocation.confirmed or review.allocation.errors) %}
   <section id="payroll-reconciliation" class="panel">
