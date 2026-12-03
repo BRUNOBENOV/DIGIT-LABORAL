@@ -39,6 +39,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='company-logo-display.css') }}?v={{ app_version }}">
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-polish-2744.css') }}?v={{ app_version }}">{% endif %}
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-refine-285.css') }}?v={{ app_version }}-ui1">{% endif %}
+  {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='minimal-workspace.css') }}?v={{ app_version }}-compact1">{% endif %}
   {% if kind == 'salary' and active_path.startswith('/app/liquidaciones') %}<link rel="stylesheet" href="{{ url_for('static', path='salary-novelties.css') }}?v={{ app_version }}-novedades3">{% endif %}
   <style>
     .app-version-indicator{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;margin-left:auto;padding:7px 10px;border:1px solid #E1E7F0;border-radius:9px;background:#F2F5FA;color:#667085;font:650 .64rem/1.1 "Aptos","Segoe UI",Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}

@@ -20,12 +20,12 @@
     <small class="work-detail">{{ w.reop_totals.processing }} en proceso · {{ w.reop_totals.pending }} pendientes registrados · {{ w.reop_done_companies }} empresas con al menos un lote realizado.</small>
   </section>
   {% if t.mixed_pending %}<div class="work-coverage-note"><b>{{ t.mixed_pending }}</b><span>funcionarios con varios vínculos que requieren conciliación antes de considerarse completos.</span></div>{% endif %}
-  <div class="work-priorities"><div><h3>Prioridades de atención</h3><p>Incidencias internas detectadas, no certificación de cumplimiento.</p></div>
+  <details class="dl-compact-section work-priority-detail" {% if t.overdue or t.issues or t.unpaid or t.rejected %}open{% endif %}><summary>Prioridades de atención · {{ t.overdue + t.issues + t.unpaid + t.rejected }}</summary><div class="work-priorities"><div><p>Incidencias internas detectadas, no certificación de cumplimiento.</p></div>
     <a href="/app/compliance?status=Vencidas"><b>{{ t.overdue }}</b> comunicaciones vencidas</a>
     {% if user.role=='administrador' %}<a href="/app/audit/integrity?period={{ w.period }}"><b>{{ t.issues }}</b> diferencias de nómina</a>{% else %}<a href="/app/payrolls"><b>{{ t.issues }}</b> diferencias de nómina</a>{% endif %}
     <a href="/app/reports/liquidacion-haberes"><b>{{ t.unpaid }}</b> liquidaciones de egreso sin pago registrado</a>
     <a href="/app/compliance?tab=batches"><b>{{ t.rejected }}</b> lotes rechazados del mes</a>
-  </div>
+  </div></details>
   <div class="work-table-head"><div><h3>Empresas y próximos pasos</h3><small>{{ w.salary_complete_companies }} empresas con respaldo salarial interno completo · {{ w.filtered_count }} resultados</small></div><small>Página {{ w.page }} de {{ w.pages }}</small></div>
   <nav class="work-filter-tabs" aria-label="Filtros rápidos del trabajo mensual">
     {% for key,label in [('pending','Pendientes'),('critical','Urgentes'),('salary_pending','Salarios'),('reop_done','REOP realizado'),('reop_review','REOP revisión'),('all','Todas')] %}

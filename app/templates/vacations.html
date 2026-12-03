@@ -112,7 +112,7 @@
           <td>{% if period.warnings %}{% for warning in period.warnings %}<small style="display:block">{{ warning }}</small>{% endfor %}{% else %}Sin alertas en los registros actuales{% endif %}</td></tr>
       {% else %}<tr><td colspan="8">Todavía no hay aniversarios adquiridos ni movimientos actuales.</td></tr>{% endfor %}</tbody>
     </table></div>
-    <p class="vac-meta-note">*Saldo de registros actuales, no saldo jurídico conciliado. Programados no equivale a usufructuados. Verificá continuidad, días hábiles, beneficios especiales, fraccionamientos y pagos antes de liquidar. El vencimiento del plazo no extingue por sí solo el derecho.</p>
+    <p class="vac-meta-note">*Saldo registrado, no saldo jurídico conciliado.</p><details class="dl-compact-info"><summary>Criterios de revisión</summary><p>Programados no equivale a usufructuados. Verificá continuidad, días hábiles, beneficios especiales, fraccionamientos y pagos antes de liquidar. El vencimiento del plazo no extingue por sí solo el derecho.</p></details>
   </details>
   {% endif %}
   <section class="vac-records panel table-panel trace-workspace" id="vacations-records" data-server-search aria-labelledby="vac-records-title">

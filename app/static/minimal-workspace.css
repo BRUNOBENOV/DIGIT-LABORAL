@@ -1,0 +1,52 @@
+/* Minimal daily workspace: screen-only, no changes to printed documents. */
+@media screen {
+.app-body .main-content{--dl-quiet-line:#dce4ef;--dl-quiet-ink:#18335a;--dl-quiet-muted:#53677f}
+.app-body .main-content :is(.page-header,.dl-workbench-head,.reports-hero,.report-detail-hero) h1{font-size:clamp(1.45rem,2.5vw,2.05rem);line-height:1.22;letter-spacing:-.025em;overflow-wrap:anywhere}
+.app-body .main-content :is(.page-header,.dl-workbench-head) p{font-size:.84rem;line-height:1.5}
+.app-body .main-content .page-header{padding-bottom:12px;margin-bottom:14px}
+.app-body .main-content :is(.panel,.dl-payroll-review,.dl-payroll-docs,.dl-payroll-person){box-shadow:none;border-color:var(--dl-quiet-line)}
+.app-body .main-content :is(.panel-head,.work-table-head) h2{font-size:1.05rem;line-height:1.35}
+.app-body .main-content .dl-compact-info{margin:5px 0 7px;min-width:0;line-height:1.5}
+.app-body .main-content .dl-compact-info>summary{width:fit-content;max-width:100%;cursor:pointer;color:#31567e;font-size:.76rem;font-weight:650;padding:4px 0}
+.app-body .main-content .dl-compact-info[open]>summary{margin-bottom:6px}
+.app-body .main-content .dl-compact-info>p{font-size:.8rem;color:var(--dl-quiet-muted);margin:5px 0}
+.app-body .main-content .dl-compact-section{background:#fff;border:1px solid var(--dl-quiet-line);border-radius:10px;padding:12px;margin:0 0 12px;min-width:0}
+.app-body .main-content .dl-compact-section>summary{font-size:.9rem;font-weight:750;color:var(--dl-quiet-ink);cursor:pointer}
+.app-body .main-content .dl-compact-section[open]>summary{margin-bottom:12px}
+.app-body .main-content .dl-compact-warning{padding:9px 12px!important;font-size:.79rem;line-height:1.45;margin:9px 0 12px}
+.app-body .main-content .dl-compact-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--dl-quiet-muted)}
+.app-body .main-content .dl-payroll-compact .dl-workbench-head{margin-top:12px!important;margin-bottom:12px}
+.app-body .main-content .dl-payroll-compact .dl-payroll-docs{margin:10px 0;padding:13px}
+.app-body .main-content .dl-payroll-compact .dl-payroll-review{padding:13px;margin:10px 0}
+.app-body .main-content .dl-payroll-compact .dl-payroll-person{padding:14px;margin:10px 0}
+.app-body .main-content .dl-payroll-compact .dl-payroll-person header h2{font-size:.96rem;line-height:1.35}
+.app-body .main-content .dl-payroll-compact .dl-payroll-person header p{font-size:.76rem;margin:4px 0}
+.app-body .main-content .dl-compact-review{padding:7px 10px;margin:8px 0;border-radius:6px;font-size:.78rem}
+.app-body .main-content .dl-compact-review>summary{cursor:pointer;font-weight:650}
+.app-body .main-content .dl-compact-review ul{margin:5px 0}
+.app-body .main-content .dl-payroll-compact .dl-field small:empty{display:none}
+.app-body .main-content .payroll-hero{padding:16px 18px!important}
+.app-body .main-content .payroll-hero .eyebrow{color:#c4d5ff!important}
+.app-body .main-content .payroll-workspace{gap:10px}
+.app-body .main-content .work-priority-detail{margin:0;padding:10px 12px}
+.app-body .main-content .work-priority-detail .work-priorities{margin:0}
+.app-body .main-content .home-operational .home-quick-work{gap:8px;margin-bottom:10px}
+.app-body .main-content .home-operational .home-welcome{padding:14px 18px}
+.app-body .main-content .home-operational .home-stat-grid{margin:0}
+.app-body .main-content .home-operational .home-areas{margin:0}
+.app-body .main-content .report-module-card{position:relative;min-height:0!important;padding:13px 36px 13px 13px!important;gap:5px!important;justify-content:flex-start}
+.app-body .main-content .report-module-card h3{font-size:.88rem;margin:0;line-height:1.35}
+.app-body .main-content .report-module-card p{font-size:.75rem;line-height:1.4;margin:4px 0 0}
+.app-body .main-content .report-module-card .dl-report-arrow{position:absolute;right:12px;top:13px;font-size:1rem}
+.app-body .main-content .reports-grid{gap:8px!important}
+.app-body .main-content .reports-hero{padding:15px 18px!important}
+.app-body .main-content .trace-filterbar{gap:8px;padding:10px}
+.app-body .main-content .trace-result-meta{margin:6px 0}
+.app-body .main-content :is(button,a,input,select,summary):focus-visible{outline:2px solid #2d69bf;outline-offset:2px}
+@media(max-width:680px){
+.app-body .main-content :is(.dl-payroll-compact .dl-payroll-person,.dl-payroll-compact .dl-payroll-review,.dl-compact-section){padding:10px}
+.app-body .main-content .dl-payroll-compact .dl-output-actions{gap:6px;flex-wrap:wrap}
+.app-body .main-content .report-module-card{padding:11px 30px 11px 11px!important}
+}
+@media(prefers-reduced-motion:reduce){.app-body .main-content .dl-compact-section,.app-body .main-content .dl-compact-info{transition:none}}
+}
