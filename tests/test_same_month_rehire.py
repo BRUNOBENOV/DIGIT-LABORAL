@@ -50,6 +50,9 @@ def test_same_month_rehire_separates_approved_salary_segments(web_case):
         expected_termination=worker.termination_date,reason="Reingreso con tramos y egreso revisados")
     with pytest.raises(ValueError,match="recibo salarial"):
         activate_verified_rehire(db,**args)
+    # Match the HTTP failure path: end the outer transaction after the rejected savepoint.
+    # The request client uses an independent SQLite connection.
+    db.rollback()
     def save_and_approve(link,base,start,end,days):
         path=f"/app/liquidaciones?tipo=salary&company_id={company.id}&employee_id={worker.id}&month=2026-01"
         form=salary(company_id=str(company.id),employee_id=str(worker.id),month="2026-01",
@@ -58,13 +61,16 @@ def test_same_month_rehire_separates_approved_salary_segments(web_case):
             partial_link_reviewed="on",partial_link_evidence="Asistencia y remuneración de este tramo verificadas",
             csrf_token=token(client,path))
         assert validate_professional_period(db,worker,form).id==link.id
+        db.rollback()  # Release fixture connection before the independent HTTP write.
         response=client.post("/app/liquidaciones/guardar",data=form,follow_redirects=False)
         assert response.status_code==303,response.text[:500]
         db.expire_all()
         item=db.scalar(select(CalculationRecord).where(CalculationRecord.employee_id==worker.id,
             CalculationRecord.calculation_type=="suite_salary").order_by(CalculationRecord.id.desc()))
-        csrf=token(client,f"/app/liquidaciones/{item.id}")
-        response=client.post(f"/app/calculations/{item.id}/status",data={"csrf_token":csrf,"status":"Aprobado"},follow_redirects=False)
+        item_id=item.id
+        db.rollback()  # Do not hold a reader transaction during approval.
+        csrf=token(client,f"/app/liquidaciones/{item_id}")
+        response=client.post(f"/app/calculations/{item_id}/status",data={"csrf_token":csrf,"status":"Aprobado"},follow_redirects=False)
         assert response.status_code==303,response.text[:500]
         db.expire_all()
         assert item.status=="Aprobado"
