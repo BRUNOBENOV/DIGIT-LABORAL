@@ -327,6 +327,14 @@ def rehire_readiness(db, *, employee, periods, proposed, salaries, vacations, to
         CalculationRecord.reference_period >= first_month,
         CalculationRecord.reference_period <= last_month,
         CalculationRecord.calculation_type.in_(("salary", "suite_salary")))))
+    from .same_month_rehire import verified_prior_receipt, prior_same_month
+    if prior_same_month(periods,proposed):
+        try:
+            prior_receipt=verified_prior_receipt(db,employee,periods,proposed)
+            if prior_receipt:
+                receipts=[r for r in receipts if r.id!=prior_receipt.id]
+        except (ValueError,TypeError,ArithmeticError,KeyError) as exc:
+            blockers.append("Reingreso en el mismo mes: "+str(exc))
     if receipts:
         blockers.append("Existen cálculos salariales en meses afectados: " +
             ", ".join(f"#{r.id} ({r.reference_period}, {r.status})" for r in receipts) + ". Requieren conciliación.")
