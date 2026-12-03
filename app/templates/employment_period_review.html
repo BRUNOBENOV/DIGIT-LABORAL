@@ -31,6 +31,18 @@
       <div><dt>Referencia anual vacacional (no saldo)</dt><dd>{{ p.vacation_reference if p.vacation_reference is not none else 'Sin determinar' }}</dd></div>
       <div><dt>Liquidación final vinculada</dt><dd>{% if p.settlement_id %}<a href="/app/final-settlements/{{ p.settlement_id }}">#{{ p.settlement_id }} · {{ p.settlement_status }}</a>{% if p.settlement_status in ['Aprobada','Pagada'] %} · Gs. {{ p.settlement_amount|gs }}{% endif %}{% else %}Sin liquidación identificada{% endif %}</dd></div>
     </dl>
+    {% if p.legal_projection %}
+    <section aria-label="Proyección jurídica de antigüedad">
+      <h4>Referencia según antigüedad reconocida</h4>
+      <dl class="info-list">
+        <div><dt>Escala de preaviso</dt><dd>{{ p.legal_projection.notice_days }} días</dd></div>
+        <div><dt>Unidades de indemnización ordinaria</dt><dd>{{ p.legal_projection.units }}</dd></div>
+        <div><dt>Referencia de días indemnizatorios</dt><dd>{{ p.legal_projection.ordinary_days }}</dd></div>
+        <div><dt>Umbral temporal de estabilidad</dt><dd>{% if p.legal_projection.stability_threshold %}10 años alcanzados · revisar continuidad jurídica{% elif p.legal_projection.approaching_stability %}Revisión preventiva{% else %}No alcanzado{% endif %}</dd></div>
+      </dl>
+      <p>Proyección referencial, no autorización de pago ni saldo. Verificar causal, continuidad jurídica y compensaciones anteriores.</p>
+    </section>
+    {% endif %}
     {% if p.seniority_from %}
       <p>Fecha reconocida: {{ p.seniority_from|fecha }}{% if p.status == 'Preparado' %} · Aún sin efectos operativos{% endif %}</p>
     {% elif user.role in ['administrador','contador'] %}
