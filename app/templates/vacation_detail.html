@@ -20,10 +20,12 @@
       <dl><dt>Legajo</dt><dd>{{ employee.employee_code if employee.employee_code is not none else 'Sin código' }}</dd></dl>
       <dl><dt>Empresa</dt><dd>{{ company.legal_name }}</dd></dl>
       <dl><dt>Período devengado</dt><dd>{{ period_from|fecha if period_from else '—' }} – {{ period_to|fecha if period_to else '—' }} ({{ item.period_year }})</dd></dl>
+      <dl><dt>Vínculo laboral</dt><dd>{{ period_context.state }}{% if period_context.period_id %} · #{{ period_context.period_id }}{% endif %}</dd></dl>
       <dl><dt>Estado registrado</dt><dd><span class="vac-status vac-status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></dd></dl>
       <dl><dt>Fecha de creación</dt><dd>{{ item.created_at|fecha }}</dd></dl>
     </div>
   </section>
+  {% if period_context.issue %}<div class="vac-detail-note" role="status">{{ period_context.issue }}{% if period_context.state != 'Ficha histórica' %} <a href="/app/employees/{{ employee.id }}/period-review#vacation-attribution">Revisar atribución por vínculo</a>{% endif %}</div>{% endif %}
   <section class="panel vac-detail-panel" aria-label="Días y fechas">
     <h2>Derecho y utilización</h2>
     <div class="vac-detail-grid">

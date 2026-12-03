@@ -125,6 +125,23 @@
     {% else %}<p role="status">Faltan fuentes verificadas; no se calcula un total parcial como si fuera la nómina completa.</p>{% endif %}
   </section>
   {% endif %}
+  {% if review.mixed_draft and review.mixed_draft.totals %}
+  <section class="panel" id="mixed-payroll-draft">
+    <div class="panel-head"><div><span>PROPUESTA DE NÓMINA · SIN GUARDAR</span><h3>Consolidación de conceptos por vínculo</h3></div></div>
+    <p>Importes copiados de los recibos aprobados, sin prorrateo ni recálculo. No implica pago, cierre ni comunicación oficial.</p>
+    {% for error in review.mixed_draft.errors %}<p class="alert" role="alert">{{ error }}</p>{% endfor %}
+    <div class="table-wrap"><table><thead><tr><th>Concepto</th>{% for row in review.mixed_draft.rows %}<th>Vínculo #{{ row.employment_period_id }}</th>{% endfor %}<th>Total</th></tr></thead><tbody>
+    {% for key,label in [('base_salary','Salario'),('overtime','Horas extraordinarias'),('commissions','Comisiones'),('bonuses','Bonificaciones y recargos'),('other_income','Otros haberes'),('gross','Bruto'),('ips_base','Base IPS'),('ips_employee','IPS obrero'),('absences_discount','Ausencias'),('advances','Anticipos'),('other_discount','Otros descuentos'),('total_discounts','Descuentos totales'),('net','Neto')] %}
+      <tr><th scope="row">{{ label }}</th>{% for row in review.mixed_draft.rows %}<td class="money">{{ row.concepts[key]|gs }}</td>{% endfor %}<td class="money"><b>{{ review.mixed_draft.totals[key]|gs }}</b></td></tr>
+    {% endfor %}
+    {% for key,label in [('days_worked','Jornadas'),('hours_worked','Horas'),('employer_ips','IPS patronal')] %}
+      <tr><th scope="row">{{ label }}</th>{% for row in review.mixed_draft.rows %}<td class="numeric">{{ row.attendance[key] if key != 'employer_ips' else row.attendance[key]|gs }}</td>{% endfor %}<td class="numeric">{{ review.mixed_draft.totals[key] if key != 'employer_ips' else review.mixed_draft.totals[key]|gs }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    <p role="status">{{ 'Conceptos compatibles para revisión de nómina.' if review.mixed_draft.ready else 'Consolidación informativa: requiere separar los tramos.' }} Aún no se habilita su grabación.</p>
+    <small>Huella de fuentes: {{ review.mixed_draft.fingerprint[:16] }}</small>
+  </section>
+  {% endif %}
   <h3>Tramos efectivos</h3>
   <div class="compact-list">{% for s in review.actual %}<div><div><b>Vínculo #{{ s.period_id }} · {{ s.start|fecha }} a {{ s.end|fecha }}</b><small>{{ s.days }} días calendario · Salario de referencia: {{ 'Gs. ' ~ (s.salary|gs) if s.salary is not none else 'Sin evidencia fechada' }}</small></div></div>{% else %}<p>Sin tramos efectivos registrados.</p>{% endfor %}</div>
   <h3>Simulación incluyendo propuestas</h3>

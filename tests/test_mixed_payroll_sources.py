@@ -18,7 +18,7 @@ def receipt(period,ident,status="Aprobado"):
     inputs=dict(kind="salary",month="2026-01",employment_period_id=str(period.id),
         pay_basis="monthly",apply_ips="on",ips_rate="9",ips_base="1000000",
         period_start=start.isoformat(),period_end=end.isoformat(),days_paid=str(days),
-        days_worked=str(days),hours_worked=str(days*8),
+        days_worked=str(days),hours_worked=str(days*8),payment_method="Transferencia",
         partial_link_reviewed="on",partial_link_evidence="Recibo original y asistencia verificados")
     result=dict(kind="salary",employment_period_id=period.id,
         partial_link_provenance=verify_partial_salary(period,first,last,inputs),
@@ -77,3 +77,46 @@ def test_proposal_prefills_only_exact_documented_original_totals():
     assert not matching_allocation_proposal(report,allocation|{"snapshot":snapshot|{"net":1819999}})
     assert not matching_allocation_proposal(report,allocation|{"intervals":intervals[:1]})
     assert not matching_allocation_proposal(inventory(receipt(old,1)),allocation)
+
+
+def test_mixed_draft_consolidates_concepts_and_attendance_without_recalculating():
+    from app.mixed_payroll_draft import prepare_mixed_payroll
+    report=inventory(receipt(old,1),receipt(new,2))
+    draft=prepare_mixed_payroll(report)
+    assert draft["ready"] and draft["totals"]["base_salary"]==2000000
+    assert draft["totals"]["ips_employee"]==180000
+    assert draft["totals"]["net"]==1820000
+    assert draft["totals"]["days_worked"]==22
+    assert draft["totals"]["hours_worked"]==176
+    assert draft["totals"]["employer_ips"]==330000
+    assert len(draft["fingerprint"])==64
+    assert prepare_mixed_payroll(inventory(receipt(old,1)))["totals"] is None
+
+
+def test_mixed_draft_rejects_incompatible_rates_and_payment_methods():
+    from app.mixed_payroll_draft import prepare_mixed_payroll
+    report=inventory(receipt(old,1),receipt(new,2))
+    report["rows"][1]["attendance"]["payment_method"]="Efectivo"
+    draft=prepare_mixed_payroll(report)
+    assert not draft["ready"] and draft["totals"]["net"]==1820000
+    assert any("formas de pago" in err for err in draft["errors"])
+    report["rows"][1]["concepts"]["ips_rate"]=8
+    assert any("tasa IPS" in err for err in prepare_mixed_payroll(report)["errors"])
+    report["rows"][1]["receipt_id"]=report["rows"][0]["receipt_id"]
+    assert prepare_mixed_payroll(report)["totals"] is None
+
+
+def test_mixed_draft_preserves_rounding_difference_instead_of_recalculating():
+    from app.mixed_payroll_draft import prepare_mixed_payroll
+    report=inventory(receipt(old,1),receipt(new,2))
+    for row in report["rows"]:
+        row["concepts"]["ips_base"]=1000006
+        row["concepts"]["ips_employee"]=90001
+        row["concepts"]["total_discounts"]=90001
+        row["concepts"]["net"]=909999
+    # Each 90,000.54 rounds to 90,001; the combined 180,001.08 rounds to 180,001.
+    report["totals"].update(ips_employee=180002,total_discounts=180002,net=1819998)
+    draft=prepare_mixed_payroll(report)
+    assert not draft["ready"]
+    assert draft["totals"]["ips_employee"]==180002
+    assert any("redondeada" in err for err in draft["errors"])
