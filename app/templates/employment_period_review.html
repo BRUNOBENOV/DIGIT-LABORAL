@@ -95,7 +95,11 @@
     {% elif review.allocation.can_confirm and user.role in ['administrador','contador'] %}
       <form method="post" action="/app/employees/{{ review.employee.id }}/period-review/payroll/{{ review.allocation.line_id }}/reconcile" class="form-grid" data-reconciliation-preview data-expected-gross="{{ review.allocation.snapshot.gross }}" data-expected-ips-employee="{{ review.allocation.snapshot.ips_employee }}" data-expected-total-discounts="{{ review.allocation.snapshot.total_discounts }}" data-expected-net="{{ review.allocation.snapshot.net }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        {% if review.allocation_proposal %}<p class="alert" role="status">Propuesta precargada de recibos verificados. Los cuatro totales coinciden con la nómina original. Revisá el respaldo y confirmá únicamente si corresponde; no se guarda automáticamente.</p>{% endif %}
+        {% if review.allocation_proposal and review.mixed_draft and review.mixed_draft.fingerprint %}
+        <p class="alert" role="status">Propuesta precargada de recibos verificados. Al guardar, se comprueba que las fuentes y los importes no hayan cambiado.</p>
+        <input type="hidden" name="receipt_fingerprint" value="{{ review.mixed_draft.fingerprint }}">
+        <label>Origen de distribución<select name="source_mode"><option value="receipts">Recibos verificados (recomendado)</option><option value="manual">Distribución documental manual</option></select></label>
+        {% endif %}
         {% for a in review.allocation.intervals %}
           {% set suggested = review.allocation_proposal.get(a.employment_period_id, {}) %}
           <fieldset><legend>Vínculo #{{ a.employment_period_id }} · {{ a.start|fecha }} a {{ a.end|fecha }}</legend>
