@@ -147,9 +147,12 @@
             </td>
             <td data-label="Período" class="vac-period-cell">
               <small>Período devengado</small>
-              <strong title="{{ 'Período calculado por aniversario de ingreso' if row.origin == 'current' else 'Período registrado' }}">
+              <strong title="{{ (row.period_context.issue or row.period_context.state) if row.origin == 'current' else 'Período registrado' }}">
                 {% if row.period_from and row.period_to %}{{ row.period_from|fecha }} – {{ row.period_to|fecha }}{% else %}{{ row.period }}{% endif %}
               </strong>
+              {% if row.origin == 'current' and row.period_context.state != 'Ficha histórica' %}
+                <span class="vac-person-sub">{{ row.period_context.state }}{% if row.period_context.period_id %} · Vínculo #{{ row.period_context.period_id }}{% endif %}</span>
+              {% endif %}
               <span class="vac-date-range"><small>Goce:</small>
                 {{ row.goce_start|fecha if row.goce_start else '—' }} – {{ row.goce_end|fecha if row.goce_end else '—' }}
               </span>

@@ -142,9 +142,11 @@ def review_periods(db, *, employee_id, allowed_company_ids, year, month, today):
     mixed_receipts = employee_mixed_receipt_inventory(db, employee, periods, year, month)
     from .mixed_payroll_sources import matching_allocation_proposal
     allocation_proposal = matching_allocation_proposal(mixed_receipts, allocation)
+    from .mixed_payroll_draft import prepare_mixed_payroll
+    mixed_draft = prepare_mixed_payroll(mixed_receipts)
     return dict(employee=employee, periods=summaries, actual=actual, projected=projected, vacations=vacations,
                 allocation_proposal=allocation_proposal,
-                mixed_receipts=mixed_receipts,
+                mixed_receipts=mixed_receipts, mixed_draft=mixed_draft,
                 allocation=allocation,
                 payroll_id=payroll[1].id if payroll else None,
                 payroll_gross=payroll[0].gross if payroll else None,
