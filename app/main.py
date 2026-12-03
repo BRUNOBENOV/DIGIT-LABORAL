@@ -7920,6 +7920,54 @@ def report_page_export(
 
 
 
+@app.get("/app/payrolls/{payroll_id}/documentacion.zip")
+def payroll_company_documents(
+    payroll_id: int,
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa")),
+    db: Session = Depends(get_db),
+):
+    """Internal employer package, all employees, never a REOP/REI export."""
+    from .calculator_routes import payroll_result
+    from .liquidation_export import build_liquidation_pdf
+    payroll = db.get(Payroll, payroll_id)
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if payroll.status != "Cerrada":
+        raise HTTPException(409, "Cerrá la nómina antes de descargar el paquete empresarial definitivo.")
+    lines = list(db.scalars(select(PayrollLine).join(Employee, Employee.id == PayrollLine.employee_id)
+        .where(PayrollLine.payroll_id == payroll.id, Employee.company_id == payroll.company_id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
+    if not lines or len(lines) > 500:
+        raise HTTPException(422, "Para descargar el paquete se requieren entre 1 y 500 funcionarios.")
+    details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
+    from .mixed_payroll_draft import is_mixed_line
+    if any(is_mixed_line(line) for line in lines):
+        raise HTTPException(409, "La nómina contiene tramos consolidados; descargá los recibos originales por vínculo y los informes por separado.")
+    receipts = [(line.id, payroll_result(payroll, line, details.get(line.id))) for line in lines]
+    keys = ("planilla-de-pago", "orden-pago-salarial", "costo-laboral-mensual", "asistencia-nomina")
+    metadata = {"Empresa": payroll.company.legal_name, "Período": payroll.period, "Estado": payroll.status,
+                "Funcionario": "Todos (IPS Sí y No)", "Emitido": current_paraguay_date().strftime("%d/%m/%Y")}
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for key in keys:
+            spec = get_report(key)
+            rows, count = _all_report_export_rows(db, spec, [payroll.company_id], payroll.company_id,
+                                                  None, "", "Cerrada", None, payroll.period, "employee")
+            if count != len(lines):
+                raise HTTPException(409, "El informe no coincide con el conjunto de la nómina.")
+            archive.writestr(key + ".xlsx", make_xlsx(spec, rows, metadata=metadata))
+            archive.writestr(key + ".pdf", make_pdf(spec, rows, payroll.company.legal_name, metadata=metadata))
+        for line_id, result in receipts:
+            archive.writestr(f"recibos/recibo-{line_id}.pdf", build_liquidation_pdf(result))
+        archive.writestr("LEEME.txt", "Documentación interna de nómina cerrada. Incluye todos los funcionarios. No acredita pago, firma ni presentación oficial. Los aportes faltantes se dejan sin dato. REOP y REI se preparan por separado con sus propios filtros.")
+    write_audit(db, user, "descargar", "documentacion_nomina", str(payroll.id), f"funcionarios={len(lines)}")
+    db.commit()
+    return Response(output.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="documentacion-nomina-{payroll.id}-{payroll.period}.zip"',
+        "Cache-Control": "private, no-store"})
+
+
 # Submódulo dedicado de recibos internos de liquidación salarial.
 _SALARY_REPORT_TYPES = ("salary", "suite_salary")
 

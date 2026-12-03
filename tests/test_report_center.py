@@ -34,7 +34,8 @@ def _login(client: TestClient) -> None:
 
 
 def test_reports_catalog_lists_every_requested_submodule():
-    assert len(REPORTS) == 35
+    assert len(REPORTS) == 38
+    assert {"orden-pago-salarial", "costo-laboral-mensual", "asistencia-nomina"} <= set(REPORTS)
     assert len(set(REPORTS)) == len(REPORTS)
     with TestClient(app) as client:
         _login(client)
@@ -42,8 +43,8 @@ def test_reports_catalog_lists_every_requested_submodule():
         assert catalog.status_code == 200
         payload = catalog.json()
         keys = [report["key"] for group in payload["groups"] for report in group["reports"]]
-        assert payload["total"] == 35
-        assert len(keys) == 35
+        assert payload["total"] == 38
+        assert len(keys) == 38
         assert set(keys) == set(REPORTS)
         page = client.get("/app/reports")
         assert page.status_code == 200
