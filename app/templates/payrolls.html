@@ -1,25 +1,140 @@
 {% extends "base.html" %}
 {% from "components/pagination.html" import render_pagination %}
-{% block title %}Liquidaciones | Digit Laboral{% endblock %}
-{% block page_name %}Liquidaciones{% endblock %}
+{% block title %}Nóminas mensuales | Digit Laboral{% endblock %}
+{% block page_name %}Nóminas mensuales{% endblock %}
 {% block content %}
-<div class="dl"><a class="dl-button dl-payroll-link" href="/app/liquidaciones">Calcular y emitir una liquidación →</a></div>
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0"><a class="btn ghost" href="/app/reports/liquidaciones-salarios">Consultar liquidaciones y remuneraciones históricas</a></div>
-<div class="page-header"><div><span class="eyebrow">CÁLCULOS MENSUALES</span><h1>Liquidaciones de salarios</h1><p>Creá borradores por empresa y periodo. El cierre queda reservado al administrador o contador.</p></div>{% if user.role in ['administrador','contador','auxiliar'] %}<button class="btn primary" type="button" data-modal-open="payrollModal">+ Nueva liquidación</button>{% endif %}</div>
-<div class="legal-warning"><b>Control profesional obligatorio:</b> los importes son borradores operativos. Antes de cerrar, verificá actividad, jornada, conceptos imponibles, IPS y normativa aplicable.</div>
-<form method="get" action="/app/payrolls" id="payrollFilters" data-paginated-filters class="module-selection-form panel" data-module-selection>
-<input type="hidden" name="direction" value="{{ sort_direction }}">
-    <label>Buscar<input type="search" name="q" value="{{ q }}" placeholder="Empresa, funcionario o período"></label>
-  <label>Empresa<select name="company_id" data-module-company data-searchable-entity="company" data-entity-scope="all"><option value="">Todas las empresas</option>{% for company in filter_companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label>
-  <label>Funcionario<select name="employee_id" data-module-employee data-searchable-entity="employee" data-entity-scope="all"><option value="">Todos los funcionarios</option>{% for employee in filter_employees|entity_choices %}<option value="{{ employee.id }}" data-company="{{ employee.company_id }}" {{ 'selected' if selected_employee_id == employee.id }}>{{ employee.employee_code if employee.employee_code is not none else 'Sin legajo' }} - {{ employee.full_name }}</option>{% endfor %}</select></label>
-  <label>Estado<select name="status"><option value="">Todos</option>{% for value in ['Borrador','En revisión','Cerrada'] %}<option value="{{ value }}" {{ 'selected' if selected_status == value }}>{{ value }}</option>{% endfor %}</select></label>
-  <label>Ordenar por<select id="payrollSort" name="sort" data-sort-control data-sort-server="true" data-sort-direction="{{ sort_direction }}">{% for key, label in [('period','Período'),('company','Empresa'),('employees','Funcionarios'),('gross','Bruto'),('ips','IPS trabajador'),('net','Neto'),('status','Estado')] %}<option value="{{ key }}" {{ 'selected' if selected_sort == key }}>{{ label }}</option>{% endfor %}</select></label>
-  <button class="btn ghost" type="submit">Aplicar filtro</button>
-</form>
-<section class="panel table-panel"><div class="table-wrap"><table id="payrollTable" data-server-paginated data-sort-selector="payrollSort">
-  <thead><tr><th data-sort-key="period">Periodo</th><th data-sort-key="company">Empresa</th><th data-sort-key="employees">Funcionarios</th><th data-sort-key="gross">Bruto</th><th data-sort-key="ips">IPS trabajador</th><th data-sort-key="net">Neto</th><th data-sort-key="status">Estado</th><th></th></tr></thead>
-  <tbody>{% for item in payrolls %}<tr><td><b>{{ item.period }}</b></td><td>{{ item.company.legal_name }}</td><td>{{ line_counts.get(item.id, 0) }}</td><td>Gs. {{ item.total_gross|gs }}</td><td>Gs. {{ item.total_ips_employee|gs }}</td><td><b>Gs. {{ item.total_net|gs }}</b></td><td><span class="status-pill {{ item.status|lower }}">{{ item.status }}</span></td><td><a class="card-link" href="/app/payrolls/{{ item.id }}">Abrir →</a></td></tr>{% else %}<tr><td colspan="8" class="empty-state">No hay liquidaciones creadas.</td></tr>{% endfor %}</tbody>
-</table></div></section>
-{{ render_pagination(pager, 'payrollFilters', 'payrollTable', 'liquidaciones') }}
-{% if user.role in ['administrador','contador','auxiliar'] %}<div class="modal" id="payrollModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close>×</button><span class="eyebrow">NUEVO PERIODO</span><h2>Crear liquidación mensual</h2><form method="post" action="/app/payrolls" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="span-2">Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="active"><option value="" disabled {{ 'selected' if not selected_company_id }}>Seleccioná una empresa</option>{% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label><label>Periodo<input type="month" name="period" required></label><label>Estado inicial<input value="Borrador" disabled></label><label class="span-2">Observaciones<textarea name="notes" rows="4"></textarea></label><div class="form-actions span-2"><button class="btn ghost" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit">Crear borrador</button></div></form></section></div>{% endif %}
+{% macro company_options(items, selected) %}
+  {% for company in items|entity_choices %}
+    <option value="{{ company.id }}" {{ 'selected' if selected == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} · {{ company.legal_name }}</option>
+  {% endfor %}
+{% endmacro %}
+{% set statuses = [('', 'Todas'), ('Borrador', 'Borradores'), ('En revisión', 'En revisión'), ('Cerrada', 'Cerradas')] %}
+<div class="payroll-workspace">
+  <header class="payroll-heading">
+    <div>
+      <h1>Nóminas mensuales</h1>
+      <p>{% if can_prepare %}Prepará y revisá los salarios de cada empresa por período.{% else %}Consultá los importes y recibos de tu empresa por período.{% endif %}</p>
+    </div>
+    {% if can_prepare and companies %}
+    <details class="payroll-create" id="payroll-create" {% if draft_error %}open{% endif %}>
+      <summary class="btn primary"><span class="payroll-create-closed">+ Nueva nómina</span><span class="payroll-create-open">Cerrar formulario</span></summary>
+      <form method="post" action="/app/payrolls" class="panel payroll-draft" aria-labelledby="payroll-draft-title">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="payroll-draft-heading">
+          <h2 id="payroll-draft-title">Preparar nómina mensual</h2>
+          <p>Elegí la empresa y el mes. Si la nómina ya existe, se abrirá la guardada.</p>
+        </div>
+        {% if draft_error %}
+        <div class="payroll-draft-error" role="alert"><strong>No se creó el borrador.</strong> {{ draft_error }}
+          <a href="/app/employees?company_id={{ selected_company_id }}">Ver legajos de la empresa</a>
+        </div>
+        {% endif %}
+        <label>Empresa
+          <select name="company_id" required data-searchable-entity="company" data-entity-scope="active">
+            <option value="">Seleccioná una empresa</option>{{ company_options(companies, selected_company_id) }}
+          </select>
+        </label>
+        <label>Período<input type="month" name="period" value="{{ draft_period }}" required></label>
+        <label class="payroll-notes">Observaciones (opcional)<textarea name="notes" rows="2">{{ draft_notes }}</textarea></label>
+        <div class="payroll-draft-actions"><button class="btn primary" type="submit">Preparar nómina</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </header>
+
+  <form method="get" action="/app/payrolls" id="payrollFilters" class="panel payroll-filters" data-paginated-filters data-module-selection aria-label="Filtrar nóminas">
+    <input type="hidden" name="direction" value="{{ sort_direction }}">
+    <input type="hidden" name="status" value="{{ selected_status }}">
+    <label>Empresa
+      <select name="company_id" data-module-company data-searchable-entity="company" data-entity-scope="all">
+        <option value="">Todas las empresas</option>{{ company_options(filter_companies, selected_company_id) }}
+      </select>
+    </label>
+    <label>Período<input type="month" name="period" value="{{ period }}"></label>
+    <label>Funcionario
+      <select name="employee_id" data-module-employee data-searchable-entity="employee" data-entity-scope="all">
+        <option value="">Todos los funcionarios</option>
+        {% for employee in filter_employees|entity_choices %}
+        <option value="{{ employee.id }}" data-company="{{ employee.company_id }}" {{ 'selected' if selected_employee_id == employee.id }}>{{ employee.employee_code if employee.employee_code is not none else 'Sin legajo' }} · {{ employee.full_name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="payroll-search">Buscar en nóminas<input type="search" name="q" value="{{ q }}" placeholder="Nombre, cédula, legajo o RUC" autocomplete="off"></label>
+    <div class="payroll-filter-actions">
+      {% if filtered %}<a class="payroll-link" href="/app/payrolls">Limpiar filtros</a>{% endif %}
+      <button class="btn ghost" type="submit">Aplicar filtros</button>
+    </div>
+  </form>
+
+  <section class="panel table-panel payroll-results" data-server-search aria-label="Nóminas guardadas">
+    {% if all_count or selected_status %}
+    <div class="payroll-results-head">
+      <nav class="payroll-statuses" aria-label="Filtrar nóminas por estado">
+        {% for value, label in statuses %}
+        <a href="{{ pager.url(page=1, status=value) }}" data-list-filter="status" data-filter-form="payrollFilters" data-filter-value="{{ value }}" {% if selected_status == value %}aria-current="page"{% endif %}>
+          {{ label }} <span>{{ status_counts.get(value, 0) if value else all_count }}</span>
+        </a>
+        {% endfor %}
+      </nav>
+      <label class="payroll-sort">Ordenar por
+        <select id="payrollSort" name="sort" form="payrollFilters" data-sort-control data-sort-server="true" data-sort-direction="{{ sort_direction }}">
+          {% for key, label in [('period','Período'),('company','Empresa'),('employees','Funcionarios'),('gross','Bruto'),('ips','IPS trabajador'),('net','Neto'),('status','Estado')] %}
+          <option value="{{ key }}" {{ 'selected' if selected_sort == key }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    {% else %}<input type="hidden" name="sort" value="{{ selected_sort }}" form="payrollFilters">{% endif %}
+    {% if payroll_rows %}
+    <div class="table-wrap">
+      <table id="payrollTable" data-server-paginated data-sort-selector="payrollSort" aria-label="Nóminas por empresa y período">
+        <thead><tr>
+          <th scope="col" data-sort-key="period">Período</th><th scope="col" data-sort-key="company">Empresa</th>
+          <th scope="col" data-sort-key="employees">Funcionarios</th><th scope="col" data-sort-key="gross">Bruto</th>
+          <th scope="col" data-sort-key="ips">IPS trabajador</th><th scope="col" data-sort-key="net">Neto</th>
+          <th scope="col" data-sort-key="status">Estado</th><th scope="col" data-no-sort><span class="payroll-sr">Acción</span></th>
+        </tr></thead>
+        <tbody>
+          {% for item, line_count in payroll_rows %}
+          {% set action = 'Continuar' if can_prepare and item.status == 'Borrador' else ('Revisar' if can_prepare and item.status == 'En revisión' else 'Ver nómina') %}
+          <tr>
+            <td class="payroll-month"><time datetime="{{ item.period }}">{{ item.period }}</time></td>
+            <td class="payroll-company"><strong>{{ item.company.legal_name }}</strong>
+              {% set code = item.company.legacy_code or item.company.company_code %}
+              {% if code is not none %}<small>Cód. {{ code }}</small>{% endif %}
+            </td>
+            <td class="payroll-amount"><span class="payroll-field-label">Funcionarios</span>{{ line_count }}</td>
+            <td class="payroll-amount"><span class="payroll-field-label">Bruto</span>Gs. {{ item.total_gross|gs }}</td>
+            <td class="payroll-amount"><span class="payroll-field-label">IPS trabajador</span>Gs. {{ item.total_ips_employee|gs }}</td>
+            <td class="payroll-amount payroll-net"><span class="payroll-field-label">Neto</span>Gs. {{ item.total_net|gs }}</td>
+            <td class="payroll-state"><span class="payroll-badge" data-status="{{ item.status }}">{{ item.status }}</span></td>
+            <td class="payroll-row-action"><a class="payroll-link" href="/app/payrolls/{{ item.id }}" aria-label="{{ action }} · {{ item.company.legal_name }} · {{ item.period }}">{{ action }} <span aria-hidden="true">→</span></a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="payroll-empty" id="payrollTable" role="status">
+      {% if filtered %}
+        <h2>No se encontraron nóminas con estos filtros</h2>
+        <p>{% if can_prepare and companies and selected_company_id and period and not (q or selected_status or selected_employee_id) %}Podés preparar el borrador desde «Nueva nómina» con la empresa y el período elegidos.{% else %}Probá con otro período, empresa o estado.{% endif %}</p>
+      {% else %}
+        <h2>Todavía no hay nóminas mensuales</h2>
+        <p>{% if can_prepare and companies %}Elegí «Nueva nómina» para preparar el primer borrador de una empresa.{% elif can_prepare %}Necesitás una empresa activa para preparar la primera nómina.{% else %}Las nóminas de tu empresa aparecerán aquí cuando el estudio las prepare.{% endif %}</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="payroll-pager" {% if pager.total <= pager.sizes[0] %}hidden{% endif %}>
+    {{ render_pagination(pager, 'payrollFilters', 'payrollTable', 'nóminas') }}
+  </div>
+  <footer class="payroll-footer">
+    <div class="payroll-related">
+      <a class="payroll-link" href="{{ report_url }}">Histórico de liquidaciones individuales <span aria-hidden="true">→</span></a>
+      {% if can_prepare and (not period or period.startswith('20')) %}<a class="payroll-link" href="{{ salary_url }}">Calcular salario individual <span aria-hidden="true">→</span></a>{% endif %}
+    </div>
+    {% if can_prepare %}<p><strong>Antes del cierre</strong> · Revisá la actividad, las jornadas, los conceptos imponibles y el IPS según la normativa aplicable. El cierre corresponde al administrador o contador.</p>{% endif %}
+  </footer>
+</div>
 {% endblock %}

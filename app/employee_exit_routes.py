@@ -248,13 +248,15 @@ def _make_exit_effective(db: Session, exit_record: EmployeeExit, employee: Emplo
         _issue_work_certificate(db, employee, exit_record)
     return True
 
-def sync_due_employee_exits(db: Session, *, employee_id: int | None = None) -> int:
+def sync_due_employee_exits(db: Session, *, employee_id: int | None = None, company_id: int | None = None) -> int:
     """Idempotently activate due notices; caller owns the transaction."""
     today = current_paraguay_date()
     query = select(EmployeeExit).where(
         EmployeeExit.status == "Programado",
         EmployeeExit.effective_date <= today,
     ).order_by(EmployeeExit.effective_date, EmployeeExit.id)
+    if company_id is not None:
+        query = query.where(EmployeeExit.company_id == company_id)
     if employee_id is not None:
         query = query.where(EmployeeExit.employee_id == employee_id)
     changed = 0

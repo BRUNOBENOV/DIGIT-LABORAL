@@ -8532,6 +8532,82 @@ def ai_assistance(
     return RedirectResponse(f"/app/ai?result={item.id}", status_code=303)
 
 
+def _payroll_period_start(period: str) -> date:
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", period):
+            raise ValueError
+        return date.fromisoformat(period + "-01")
+    except ValueError as exc:
+        raise HTTPException(400, "Seleccioná un período válido (año y mes).") from exc
+
+
+def _render_payrolls(request, db, user, *, company_id=None, employee_id=None, period="", q="",
+                     status="", sort="period", direction="desc", page=1, page_size=100,
+                     draft_error="", draft_notes=""):
+    company_ids = company_ids_for_user(db, user)
+    company_id, employee_id = default_labor_context(request, db, user, company_ids, company_id, employee_id)
+    period, q, status = period.strip(), q.strip(), status.strip()
+    query = select(Payroll).join(Payroll.company).where(Payroll.company_id.in_(company_ids))
+    if company_id:
+        query = query.where(Payroll.company_id == company_id)
+    if period:
+        _payroll_period_start(period)
+        query = query.where(Payroll.period == period)
+    if employee_id:
+        query = query.where(Payroll.lines.any(PayrollLine.employee_id == employee_id))
+    if q:
+        company_terms = [field.icontains(q, autoescape=True) for field in (
+            Company.legal_name, Company.ruc, Company.legacy_code, Payroll.period, Payroll.notes, Payroll.status,
+        )]
+        employee_terms = [field.icontains(q, autoescape=True) for field in (Employee.full_name, Employee.document_number)]
+        if re.fullmatch(r"[0-9]{1,10}", q) and int(q) <= 2_147_483_647:
+            company_terms.append(Company.company_code == int(q))
+            employee_terms.append(Employee.employee_code == int(q))
+        query = query.where(or_(*company_terms, Payroll.lines.any(PayrollLine.employee.has(or_(*employee_terms)))))
+
+    # All status tabs describe the same company, employee, month and search, across every page.
+    counts = dict(db.execute(query.with_only_columns(Payroll.status, func.count()).group_by(Payroll.status)).all())
+    all_count = sum(counts.values())
+    if status:
+        query = query.where(Payroll.status == status)
+    line_count = select(func.count(PayrollLine.id)).where(PayrollLine.payroll_id == Payroll.id).correlate(Payroll).scalar_subquery()
+    sort_columns = {"period": Payroll.period, "company": func.lower(Company.legal_name), "employees": line_count,
+                    "gross": Payroll.total_gross, "ips": Payroll.total_ips_employee, "net": Payroll.total_net, "status": Payroll.status}
+    if sort not in sort_columns:
+        sort = "period"
+    direction = "asc" if direction == "asc" else "desc"
+    pager = Pagination("/app/payrolls", counts.get(status, 0) if status else all_count, page, page_size, {
+        "company_id": company_id, "employee_id": employee_id, "period": period, "q": q,
+        "status": status, "sort": sort, "direction": direction,
+    })
+    ordered = sort_columns[sort].desc() if direction == "desc" else sort_columns[sort].asc()
+    rows = db.execute(query.add_columns(line_count.label("line_count")).options(selectinload(Payroll.company))
+                      .order_by(ordered.nulls_last(), Payroll.id.asc()).limit(pager.page_size).offset(pager.offset)).all()
+
+    can_prepare = user.role in ("administrador", "contador", "auxiliar")
+    companies_query = select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name)
+    companies = seed_choices(db, companies_query.where(Company.status == "Activa"), Company,
+                             selected_ids=[company_id]) if can_prepare else []
+    employees_query = select(Employee).where(Employee.company_id.in_([company_id] if company_id else company_ids))
+    context = {key: value for key, value in (("company_id", company_id), ("employee_id", employee_id)) if value}
+    report_query = urlencode({**context, **({"period": period} if period else {})})
+    salary_query = urlencode({"tipo": "salary", **context, **({"month": period} if period else {})})
+
+    response = render(
+        request, "payrolls.html", db, user, payroll_rows=rows, companies=companies, can_prepare=can_prepare,
+        filter_companies=seed_choices(db, companies_query, Company, selected_ids=[company_id]),
+        filter_employees=seed_choices(db, employees_query.order_by(Employee.full_name), Employee, selected_ids=[employee_id]),
+        selected_company_id=company_id, selected_employee_id=employee_id, period=period, q=q, selected_status=status,
+        selected_sort=sort, sort_direction=direction, pager=pager, status_counts=counts, all_count=all_count,
+        filtered=bool((company_id and user.role != "empresa") or employee_id or period or q or status),
+        draft_period=period or current_paraguay_date().strftime("%Y-%m"), draft_notes=draft_notes, draft_error=draft_error,
+        salary_url=f"/app/liquidaciones?{salary_query}", report_url="/app/reports/liquidaciones-salarios" + ("?" + report_query if report_query else ""),
+    )
+    if draft_error:
+        response.status_code = 409
+    return response
+
+
 @app.get("/app/payrolls", response_class=HTMLResponse)
 def payrolls_page(
     request: Request,
@@ -8540,55 +8616,15 @@ def payrolls_page(
     q: str = "",
     status: str = "",
     sort: str = "period",
-    direction: str = "asc",
+    direction: str = "desc",
     page: int = 1,
     page_size: int = 100,
+    period: str = "",
     user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa")),
     db: Session = Depends(get_db),
 ):
-    company_ids = company_ids_for_user(db, user)
-    selected_company_id, selected_employee_id = default_labor_context(
-        request, db, user, company_ids, company_id, employee_id
-    )
-    payroll_query = select(Payroll).join(Company).where(Payroll.company_id.in_(company_ids)) if company_ids else select(Payroll).join(Company).where(False)
-    if selected_company_id:
-        payroll_query = payroll_query.where(Payroll.company_id == selected_company_id)
-    if selected_employee_id:
-        payroll_query = payroll_query.where(Payroll.lines.any(PayrollLine.employee_id == selected_employee_id))
-    if status.strip():
-        payroll_query = payroll_query.where(Payroll.status == status.strip())
-    if q.strip():
-        term = f"%{q.strip()}%"
-        payroll_query = payroll_query.where(or_(
-            Company.legal_name.ilike(term), Company.ruc.ilike(term), Payroll.period.ilike(term),
-            Payroll.notes.ilike(term), Payroll.status.ilike(term),
-            Payroll.lines.any(PayrollLine.employee.has(or_(Employee.full_name.ilike(term), Employee.document_number.ilike(term)))),
-        ))
-    line_count = select(func.count(PayrollLine.id)).where(PayrollLine.payroll_id == Payroll.id).correlate(Payroll).scalar_subquery()
-    sort_columns = {"period": Payroll.period, "company": func.lower(Company.legal_name), "employees": line_count,
-                    "gross": Payroll.total_gross, "ips": Payroll.total_ips_employee, "net": Payroll.total_net, "status": Payroll.status}
-    if sort not in sort_columns:
-        sort = "period"
-    direction = "desc" if direction == "desc" else "asc"
-    total = db.scalar(select(func.count()).select_from(payroll_query.subquery())) or 0
-    pager = Pagination("/app/payrolls", total, page, page_size, {
-        "company_id": selected_company_id, "employee_id": selected_employee_id, "q": q,
-        "status": status, "sort": sort, "direction": direction,
-    })
-    ordered = sort_columns[sort].desc() if direction == "desc" else sort_columns[sort].asc()
-    payrolls = list(db.scalars(payroll_query.options(selectinload(Payroll.company)).order_by(
-        ordered.nulls_last(), Payroll.id.asc()
-    ).limit(pager.page_size).offset(pager.offset)))
-    line_counts = dict(db.execute(select(PayrollLine.payroll_id, func.count(PayrollLine.id)).where(
-        PayrollLine.payroll_id.in_([payroll.id for payroll in payrolls])
-    ).group_by(PayrollLine.payroll_id)).all()) if payrolls else {}
-    companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids), Company.status == "Activa").order_by(Company.legal_name), Company, request=request) if company_ids else []
-    filter_companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
-    filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
-    return render(request, "payrolls.html", db, user, payrolls=payrolls, companies=companies,
-                  filter_companies=filter_companies, filter_employees=filter_employees,
-                  selected_company_id=selected_company_id, selected_employee_id=selected_employee_id,
-                  pager=pager, line_counts=line_counts, q=q, selected_status=status, selected_sort=sort, sort_direction=direction)
+    return _render_payrolls(request, db, user, company_id=company_id, employee_id=employee_id, period=period,
+                            q=q, status=status, sort=sort, direction=direction, page=page, page_size=page_size)
 
 
 @app.post("/app/payrolls")
@@ -8601,15 +8637,8 @@ def create_payroll(
     db: Session = Depends(get_db),
 ):
     company_allowed(db, user, company_id)
-    try:
-        if not re.fullmatch(r"\d{4}-\d{2}", period):
-            raise ValueError
-        date.fromisoformat(period + "-01")
-    except ValueError:
-        raise HTTPException(400, "Periodo inválido")
-    period_year, period_month = (int(part) for part in period.split("-"))
-    period_start = date(period_year, period_month, 1)
-    period_end = date(period_year, period_month, calendar.monthrange(period_year, period_month)[1])
+    period_start = _payroll_period_start(period)
+    period_end = period_start.replace(day=calendar.monthrange(period_start.year, period_start.month)[1])
     payroll = Payroll(company_id=company_id, period=period, notes=notes.strip(), created_by=user.email)
     db.add(payroll)
     try:
@@ -8617,18 +8646,20 @@ def create_payroll(
     except IntegrityError:
         db.rollback()
         existing = db.scalar(select(Payroll).where(Payroll.company_id == company_id, Payroll.period == period))
-        return RedirectResponse(f"/app/payrolls/{existing.id}" if existing else "/app/payrolls", status_code=303)
+        if existing is None:
+            raise
+        return RedirectResponse(f"/app/payrolls/{existing.id}?existing=1", status_code=303)
     from .employee_exit_routes import sync_due_employee_exits
     # Reconcile notified exits before payroll generation; the period window,
     # not the date of accounting payment, determines participation.
-    sync_due_employee_exits(db)
+    sync_due_employee_exits(db, company_id=company_id)
     employees = list(db.scalars(
         select(Employee).where(
             Employee.company_id == company_id,
             Employee.status.in_(("Activo", "Desvinculado")),
             Employee.admission_date <= period_end,
-            or_(Employee.termination_date.is_(None), Employee.termination_date >= period_start),
-            or_(Employee.status == "Activo", Employee.termination_date <= period_end),
+            or_(Employee.termination_date >= period_start,
+                (Employee.termination_date.is_(None) & (Employee.status == "Activo"))),
         ).order_by(Employee.full_name)
     ))
     # Compare persisted effective periods against the legacy payroll selection.
@@ -8659,6 +8690,12 @@ def create_payroll(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(409, str(exc)) from exc
+    if not employees:
+        db.rollback()
+        return _render_payrolls(
+            request, db, user, company_id=company_id, period=period, draft_notes=notes,
+            draft_error="No hay funcionarios incluidos en este período. Revisá las fechas de ingreso y egreso en los legajos o elegí otro mes.",
+        )
     ips_rate = Decimal(str(get_parameter(db, "ips_employee_rate_general", 9)))
     if not ips_rate.is_finite() or not Decimal("0") <= ips_rate <= Decimal("100") or ips_rate != ips_rate.quantize(Decimal("0.01")):
         raise HTTPException(422, "El parámetro de aporte IPS obrero es inválido.")
