@@ -246,7 +246,8 @@ def validate_professional_period(db: Session, employee: Employee, data):
                     or record.status != "Efectivo" or record.effective_date != end or record.reason != data.get("reason")):
                 raise ValueError("La causal y fecha de egreso no corresponden al vínculo.")
             if selected.seniority_from != start:
-                raise ValueError("La antigüedad reconocida requiere tratamiento jurídico específico.")
+                from .recognized_seniority import verify_monetary_seniority
+                verify_monetary_seniority(db, employee, selected, effective, data)
             if not period_salary_on(db, selected, end):
                 raise ValueError("Falta el salario fechado del vínculo al egreso.")
             # Existing monthly sources are person-level; require manual review
