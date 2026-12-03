@@ -144,7 +144,7 @@
     <div><dt>Egreso de la ficha</dt><dd>{{ employee.termination_date|fecha if employee.termination_date else 'Sin fecha registrada' }}</dd></div>
     <div><dt>Estado registrado</dt><dd>{{ employee.status }}</dd></div>
   </dl>
-  <h3>Cronología de períodos laborales</h3>
+  <h3>Períodos registrados · Cronología laboral</h3>
   {% if user.role in ["administrador", "contador", "auxiliar"] %}<p><a class="btn outline" href="/app/employees/{{ employee.id }}/period-review">Conciliar períodos laborales</a></p>{% endif %}
   <div class="compact-list">
     {% for entry in unified_periods %}
