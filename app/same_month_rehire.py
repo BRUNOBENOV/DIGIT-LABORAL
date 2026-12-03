@@ -3,7 +3,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 from sqlalchemy import select
-from .models import CalculationRecord, FinalSettlement
+from .models import CalculationRecord, FinalSettlement, Document
 from .salary_data import APPROVED, salary_query, object_json, official_salary_period_submitted
 from .partial_month_salary import approved_partial_payroll_values
 from .final_settlement_snapshot import validate_snapshot
@@ -37,6 +37,9 @@ def verified_prior_receipt(db,employee,periods,proposed):
         FinalSettlement.employee_id==employee.id,FinalSettlement.company_id==employee.company_id))
     if not settlement or settlement.status!="Pagada" or not settlement.payment_date or not settlement.receipt_document_id:
         raise ValueError("Acreditá la liquidación final pagada del tramo anterior antes del reingreso mixto.")
+    document=db.get(Document,settlement.receipt_document_id)
+    if not document or document.company_id!=employee.company_id or document.employee_id!=employee.id:
+        raise ValueError("El comprobante de pago del egreso no pertenece al funcionario.")
     item=db.get(CalculationRecord,settlement.calculation_record_id)
     if (not item or item.company_id!=employee.company_id or item.employee_id!=employee.id
             or item.calculation_type!="suite_settlement" or item.status not in APPROVED
