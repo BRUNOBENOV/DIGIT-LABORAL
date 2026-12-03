@@ -393,6 +393,9 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
             errors.append(f"Cálculo #{item.id}: el funcionario ya no pertenece a esta empresa.")
             continue
         inputs, saved = _obj(item.input_json), _obj(item.result_json)
+        if saved.get("external_rectification_provenance"):
+            errors.append(f"Cálculo #{item.id}: corresponde a una sustitución externa ya documentada; no se reexporta desde este flujo.")
+            continue
         item_errors: list[str] = []
         if not inputs or not saved:
             item_errors.append("faltan datos de entrada o resultado guardados")
