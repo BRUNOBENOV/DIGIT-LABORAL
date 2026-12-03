@@ -26,7 +26,7 @@ def eligible_intervals(db, employee, month):
 
 
 def confirm_allocation(db, *, employee_id, allowed_company_ids, payroll_line_id,
-                       allocations, reason, actor):
+                       allocations, reason, actor, receipt_fingerprint=None):
     """Closed amounts are the source of truth. No payroll edits or payments.
 
     Each effective interval must be represented exactly once. The user's
@@ -75,6 +75,17 @@ def confirm_allocation(db, *, employee_id, allowed_company_ids, payroll_line_id,
     if db.scalar(select(EmploymentPayrollReconciliation.id).where(
         EmploymentPayrollReconciliation.payroll_line_id == line.id)) is not None:
         raise ValueError("Esta línea ya fue conciliada; no se sustituye el respaldo anterior.")
+    if receipt_fingerprint is not None:
+        from .mixed_payroll_sources import mixed_receipt_inventory, verify_allocation_proposal
+        from .salary_data import salary_query
+        year, month = map(int, payroll.period.split("-"))
+        records = list(db.scalars(salary_query(employee.company_id, payroll.period, employee.id)
+            .with_for_update().execution_options(populate_existing=True)))
+        inventory = mixed_receipt_inventory(employee, periods_for_employee(db, employee.id),
+            year, month, records)
+        verify_allocation_proposal(inventory,
+            dict(can_confirm=True, snapshot=snapshot, intervals=intervals),
+            rows, receipt_fingerprint)
     item = EmploymentPayrollReconciliation(payroll_line_id=line.id,
         snapshot_json=json.dumps(snapshot, sort_keys=True),
         allocations_json=json.dumps(rows, sort_keys=True),
