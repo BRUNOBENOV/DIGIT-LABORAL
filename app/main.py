@@ -8775,7 +8775,60 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     from .payroll_review import review_payroll
     review = review_payroll(db, payroll, lines, details)
-    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9))
+    from .payroll_calendar import proposals_for_payroll, proposal_digest
+    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
+                  calendar_proposals=proposals, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
+
+
+@app.post("/app/payrolls/{payroll_id}/confirm-calendar")
+def confirm_payroll_calendar(
+    payroll_id: int,
+    calendar_digest: Annotated[str, Form()],
+    payment_method: Annotated[str, Form()],
+    confirmed: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(get_db),
+):
+    from .payroll_calendar import proposals_for_payroll, proposal_digest
+    from .payroll_review import review_payroll
+    from .official_salary_import import reop_payment_code, REOP_PAYMENT_LABELS
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if payroll.status == "Cerrada":
+        raise HTTPException(409, "No se modifica una nómina cerrada.")
+    method = reop_payment_code(payment_method)
+    if confirmed != "si" or not method:
+        raise HTTPException(422, "Confirmá asistencia real y medio de pago de los funcionarios propuestos.")
+    lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
+    details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
+    review = review_payroll(db, payroll, lines, details)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    if not proposals or proposal_digest(proposals) != calendar_digest:
+        raise HTTPException(409, "La propuesta cambió. Volvé a abrir la nómina antes de confirmar.")
+    if current_paraguay_date() < date.fromisoformat(next(iter(proposals.values()))["end"]):
+        raise HTTPException(409, "El mes todavía no terminó; la asistencia prevista no puede confirmarse como efectiva.")
+    employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
+    if not employer_rate.is_finite() or not 0 <= employer_rate <= 100:
+        raise HTTPException(422, "Tasa patronal IPS inválida.")
+    for line in lines:
+        p = proposals.get(line.id)
+        if p is None:
+            continue
+        if line.employee.ips_contributor and line.ips_base is None:
+            raise HTTPException(409, "Falta base IPS guardada; revisá los importes antes de confirmar.")
+        db.add(PayrollComplianceDetail(payroll_line_id=line.id,
+            period_start=date.fromisoformat(p["start"]), period_end=date.fromisoformat(p["end"]),
+            days_worked=p["days"], days_paid=p["paid"], hours_worked=p["hours"],
+            payment_method=REOP_PAYMENT_LABELS[method],
+            employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
+        write_audit(db, user, "confirmar_calendario", "linea_liquidacion", str(line.id),
+                    f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}.")
+    db.commit()
+    return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(proposals)}", status_code=303)
 
 
 @app.post("/app/payrolls/{payroll_id}/lines/{line_id}")
@@ -8795,6 +8848,7 @@ def update_payroll_line(
     ips_basis_note: Annotated[str, Form()] = "",
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
+    days_paid: Annotated[str | None, Form()] = None,
     hours_worked: Annotated[str, Form()] = "",
     payment_method: Annotated[str, Form()] = "",
     period_start: Annotated[str, Form()] = "",
@@ -8834,6 +8888,18 @@ def update_payroll_line(
         if not 0 <= days_value <= calendar_days:
             raise HTTPException(422, f"Las jornadas trabajadas deben estar entre 0 y {calendar_days} para el mes liquidado.")
 
+    paid_value = None
+    if days_paid is not None and days_paid.strip():
+        try:
+            paid_value = int(days_paid)
+            if not 0 <= paid_value <= 30:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "Los días remunerados deben estar entre 0 y 30.") from None
+        from .payroll_calendar import monthly_salary_type
+        profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id == line.employee_id))
+        if not monthly_salary_type(profile.salary_type if profile else line.employee.payment_frequency):
+            raise HTTPException(422, "Los días remunerados independientes corresponden a mensualeros.")
     hours_value = None
     if str(hours_worked).strip():
         try:
@@ -8921,7 +8987,7 @@ def update_payroll_line(
     line.net = net
 
     detail = db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id == line.id))
-    if detail is None and (days_value is not None or hours_value is not None or payment_method.strip() or start_value):
+    if detail is None and (days_value is not None or hours_value is not None or paid_value is not None or payment_method.strip() or start_value):
         if days_value is None:
             raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
         detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=days_value, hours_worked=0, payment_method="")
@@ -8935,6 +9001,12 @@ def update_payroll_line(
             raise HTTPException(422, "Las jornadas exceden las fechas efectivas declaradas.")
         if effective_hours > Decimal(effective_days) * 24:
             raise HTTPException(422, "Las horas ordinarias no son compatibles con las jornadas declaradas.")
+        if days_paid is not None:
+            if paid_value is not None and (effective_start != month_start or effective_end != month_end or line.employee.admission_date > month_start or (line.employee.termination_date and line.employee.termination_date < month_end)):
+                raise HTTPException(422, "Para meses parciales utilizá el recibo individual aprobado con respaldo de días.")
+            if paid_value is not None and (not start_value and not (detail.period_start and detail.period_end)):
+                raise HTTPException(422, "Confirmá las fechas completas antes de guardar los días remunerados.")
+            detail.days_paid = paid_value
         if days_value is not None:
             detail.days_worked = days_value
         if hours_value is not None:
@@ -8963,6 +9035,7 @@ def update_payroll_line(
 def payroll_status(
     payroll_id: int,
     status_value: Annotated[str, Form(alias="status")],
+    next_step: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
@@ -8997,6 +9070,8 @@ def payroll_status(
         payroll.reviewed_by = user.email
     write_audit(db, user, "actualizar_estado", "liquidacion_mensual", str(payroll.id), status_value)
     db.commit()
+    if status_value == "Cerrada" and next_step == "reop":
+        return RedirectResponse(f"/app/compliance/salary-import?company_id={payroll.company_id}&period={payroll.period}&authority=REOP&source_type=payroll", status_code=303)
     return RedirectResponse(f"/app/payrolls/{payroll_id}", status_code=303)
 
 
