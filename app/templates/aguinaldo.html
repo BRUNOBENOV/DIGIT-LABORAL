@@ -109,7 +109,7 @@
         <div class="agu-metric"><small>Días calendario del ejercicio (referencia)</small><strong>{{ reference_days }}</strong></div>
         <div class="agu-metric accent"><small>Aguinaldo orientativo sobre la base preliminar revisada</small><strong>{{ ('Gs. ' ~ (suggested_amount|gs)) if suggested_amount is not none else 'Pendiente' }}</strong></div>
       </div>
-      <p class="agu-caption"><strong>Origen de los registros:</strong> {{ coverage.closed_count }} nómina(s) cerrada(s) y {{ coverage.receipt_count }} recibo(s) individual(es) de salario; {{ coverage.receipt_approved_count }} recibo(s) incorporable(s) al subtotal preliminar. <strong>Fórmula:</strong> remuneraciones computables ÷ 12. Los días calendario no son un divisor legal; el sueldo actual no reemplaza los salarios devengados.</p>
+      <details class="dl-compact-info"><summary>Fuentes y fórmula de cálculo</summary><p class="agu-caption"><strong>Origen de los registros:</strong> {{ coverage.closed_count }} nómina(s) cerrada(s) y {{ coverage.receipt_count }} recibo(s) individual(es) de salario; {{ coverage.receipt_approved_count }} recibo(s) incorporable(s) al subtotal preliminar. <strong>Fórmula:</strong> remuneraciones computables ÷ 12. Los días calendario no son un divisor legal; el sueldo actual no reemplaza los salarios devengados.</p></details>
     </section>
   </div>
   {% if coverage %}

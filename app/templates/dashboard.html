@@ -7,7 +7,7 @@
   <section class="home-welcome">
     <div class="home-welcome-copy"><span class="eyebrow">PANEL DE TRABAJO</span>
       <h1>{% if is_company %}Tu empresa, sin vueltas{% elif is_lawyer %}Tu trabajo jurídico-laboral, ordenado{% else %}Centro de operaciones laborales{% endif %}</h1>
-      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Controlá el trabajo mensual, detectá pendientes y accedé a las operaciones de cada empresa.{% endif %}</p>
+      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Control mensual de empresas y salarios.{% endif %}</p>
     </div>
     <div class="home-welcome-actions"><a class="btn outline" href="/app/guia">Guía de uso</a>
       {% if is_company %}<a class="btn primary" href="/app/requests">+ Nueva solicitud</a>{% elif is_lawyer %}<a class="btn primary" href="/app/requests?assigned_filter=mine">Mis trámites asignados</a>{% elif user.role in ['administrador', 'contador'] %}<a class="btn primary" href="/app/companies?open=companyModal">+ Nueva empresa</a>{% else %}<a class="btn primary" href="/app/employees?open=employeeModal">+ Nuevo funcionario</a>{% endif %}
@@ -27,6 +27,7 @@
   </nav>
   {% include 'monthly_dashboard.html' %}
   {% endif %}
+  {% if monthly_work is not none %}<details class="dl-compact-section"><summary>Resumen del estudio</summary>{% endif %}
   <section class="home-stat-grid" aria-label="Resumen del espacio">
     {% if is_company %}
       <a class="home-stat" href="/app/companies"><span>Mi empresa</span><b>{{ companies_count }}</b><small>Expediente vinculado</small><i>↗</i></a>
@@ -46,6 +47,7 @@
     {% endif %}
   </section>
 
+  {% if monthly_work is not none %}</details><details class="dl-compact-section"><summary>Todos los módulos</summary>{% endif %}
   <section class="home-areas" aria-label="Áreas de trabajo">
     <div class="home-section-heading"><div><span class="eyebrow">NAVEGACIÓN PRINCIPAL</span><h2>Áreas de trabajo</h2></div><p>Elegí un área para ver sus funciones y subsecciones.</p></div>
     <div class="home-module-grid">
@@ -109,6 +111,7 @@
     </div>
   </section>
 
+  {% if monthly_work is not none %}</details>{% endif %}
   <section class="home-followup-grid">
     <article class="home-followup-panel">
       <header><div><span class="eyebrow">SEGUIMIENTO</span><h2>Requieren atención</h2></div></header>

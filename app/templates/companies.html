@@ -22,7 +22,7 @@
   @media(max-width:900px){.company-maintenance-filters{grid-template-columns:1fr 1fr}.company-maintenance-filters .search-field{grid-column:1/-1}}
   @media(max-width:560px){.company-maintenance-filters{grid-template-columns:1fr}.company-maintenance-filters .search-field{grid-column:auto}.company-card-actions{display:grid;grid-template-columns:1fr 1fr}.company-card-actions .btn{width:100%}}
 </style>
-<div class="page-header"><div><span class="eyebrow">MANTENIMIENTOS</span><h1>Empresas</h1><p>Ficha patronal, datos de contacto, ubicación y registros de la empresa.</p></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
+<div class="page-header"><div><span class="eyebrow">MANTENIMIENTOS</span><h1>Empresas</h1><p>Directorio y fichas patronales.</p></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
 <nav class="maintenance-subnav" aria-label="Subsecciones de mantenimiento">
   <a class="is-active" href="/app/companies" aria-current="page">Empresas <span>Directorio patronal</span></a>
   <a href="/app/employees">Funcionarios <span>Legajos y secciones</span></a>

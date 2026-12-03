@@ -43,7 +43,7 @@
 </style>
 {% if request.query_params.get('deleted') == '1' %}<div class="alert success" role="status">Funcionario eliminado definitivamente. La acción quedó registrada en auditoría.</div>{% endif %}
 <div class="page-header">
-  <div><span class="eyebrow">MANTENIMIENTOS</span><h1>Funcionarios</h1><p>Directorio único de legajos de Digit Laboral, con datos personales, laborales e historial centralizado.</p></div>
+  <div><span class="eyebrow">MANTENIMIENTOS</span><h1>Funcionarios</h1><p>Directorio único de legajos de Digit Laboral.</p></div>
   <div class="header-actions">
     <a class="btn outline" href="/app/export/employees.csv">Exportar CSV</a>
     <a class="btn outline" href="/app/compliance/portal-reconciliation{% if selected_company %}?company_id={{ selected_company }}{% endif %}">Traer trabajadores IPS / REOP</a>
@@ -81,7 +81,7 @@
 {% if user.role == 'abogado' %}
   <div class="v24-professional-note"><span class="v24-note-icon">§</span><div><b>Vista de consulta jurídica.</b> Revisá identidad, ingreso, estado y antecedentes autorizados. Las modificaciones del legajo corresponden al equipo habilitado.</div></div>
 {% elif user.role in ['administrador','contador','auxiliar'] %}
-  <div class="v24-professional-note"><span class="v24-note-icon">✓</span><div><b>Control del legajo.</b> El Código Legajo es único dentro de cada empresa. Los cambios de salario siguen requiriendo una solicitud aprobada y quedan registrados en el historial.</div></div>
+  <details class="dl-compact-info"><summary>Reglas de mantenimiento</summary><div class="v24-professional-note"><span class="v24-note-icon">✓</span><div><b>Control del legajo.</b> El Código Legajo es único dentro de cada empresa. Los cambios de salario siguen requiriendo una solicitud aprobada y quedan registrados en el historial.</div></div></details>
 {% endif %}
 <div class="plan-counter"><b>{{ total_count }}</b><span>funcionarios en el resultado · <b id="employeeResultCount">{{ employees|length }}</b> en esta página</span></div>
 <div class="maintenance-list-toolbar" aria-label="Herramientas del directorio de funcionarios">
