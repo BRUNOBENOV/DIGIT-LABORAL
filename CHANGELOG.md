@@ -1,3 +1,17 @@
+## 2.8.6 — Consolidación de conciliaciones y espacios de trabajo
+
+- Verifica distribuciones de nóminas cerradas entre vínculos y propone importes desde recibos aprobados identificados; mantiene intactos los importes históricos.
+- Presenta propuestas de consolidación de nóminas mixtas, con controles de conceptos, asistencia, tasas, redondeos y medios de pago.
+- Conserva los períodos vacacionales documentados por vínculo, incluso después de un reingreso; concilia antecedentes DOS únicamente cuando la evidencia coincide.
+- Mejora el panel mensual, la búsqueda de empresas y los indicadores de cobertura contractual.
+- Aplica controles de atribución a las vacaciones registradas por formulario y API; protege comunicaciones validadas.
+- Impide trasladar rectificaciones salariales entre contratos distintos o a meses ya presentados.
+- Mejora el centro de informes, los filtros aplicados, los totales, el contraste y la protección contra exportaciones con filtros pendientes.
+- Muestra días de servicio documentado e intervalos sin vínculo y detecta inconsistencias antes de activar reingresos.
+- Reduce consultas patronales repetidas durante la preparación de archivos salariales por sucursal, sin cambiar el contenido exportado.
+
+Límites: la generación y cierre de nóminas mixtas sigue restringida; la antigüedad jurídica acumulada requiere determinación documentada y adaptación de los motores de cálculo. No se presentan ni rectifican declaraciones ante organismos de forma automática. Los casos no soportados conservan sus controles de bloqueo.
+
 ## 2.8.5 — Reingresos y conciliación de salarios
 
 - Integra vínculos laborales persistentes, activación auditada y borradores REOP/IPS.

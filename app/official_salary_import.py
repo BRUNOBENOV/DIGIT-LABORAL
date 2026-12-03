@@ -173,6 +173,9 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         if rei_category and not re.fullmatch(r"[A-Za-z0-9]{1,3}", rei_category):
             errors.append("REI: categoría de asegurado inválida.")
     identities: dict[tuple[str, str], str] = {}
+    # The employer registration is common to all employees of the same
+    # branch within this company and authority. Cache only for this preflight.
+    patronal_cache: dict[int | None, str] = {}
     for line, employee, detail in records:
         context = f"{employee.full_name} (legajo {employee.employee_code or employee.id})"
         err: list[str] = []
@@ -202,7 +205,10 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 row_payment = payment_code
             if not row_payment and (effective_source != "approved" or saved_method):
                 err.append("falta una forma de pago reconocida en el salario guardado")
-        registered_patronal = _patronal(db, company, employee, authority)
+        branch_id=employee.branch_id
+        if branch_id not in patronal_cache:
+            patronal_cache[branch_id]=_patronal(db,company,employee,authority)
+        registered_patronal=patronal_cache[branch_id]
         patronal = registered_patronal.replace(".", "") if authority == "REOP" else registered_patronal
         if not registered_patronal:
             err.append("falta número patronal del organismo")

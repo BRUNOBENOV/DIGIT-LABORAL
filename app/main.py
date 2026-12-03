@@ -6412,6 +6412,13 @@ def calculation_status(
                     or origin.source != "Centro laboral"
                 ):
                     raise HTTPException(409, "La rectificación no coincide con la empresa y funcionario originales.")
+                from .salary_data import validate_rectification_scope
+                if item.status not in {"Aprobado","Validado"}:
+                    try:
+                        validate_rectification_scope(db,origin,item.reference_period,
+                            stored_inputs,json_dict(item.result_json))
+                    except ValueError as exc:
+                        raise HTTPException(409,str(exc)) from None
                 if origin.reference_period != item.reference_period:
                     if origin.status in {"Anulado", "Rectificado"}:
                         raise HTTPException(409, "La liquidación del mes original ya fue anulada o sustituida.")

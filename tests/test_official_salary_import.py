@@ -434,3 +434,25 @@ def test_payroll_export_reports_overlapping_periods_without_crashing(monkeypatch
     _, errors = service.prepare_import(None,company,"2026-10","REOP",
                                       source_type="payroll",payment_code="1")
     assert any("superpuestos" in error for error in errors)
+
+
+def test_preflight_reuses_patronal_lookup_per_branch_without_cross_branch_reuse(monkeypatch):
+    company,line,employee,detail=fixture_records(monkeypatch)
+    employee.branch_id=7
+    other=SimpleNamespace(**vars(employee))
+    other.id,other.document_number,other.full_name=4,"7654321","OTRO TRABAJADOR"
+    third=SimpleNamespace(**vars(employee))
+    third.id,third.document_number,third.full_name,third.branch_id=5,"9999999","TERCER TRABAJADOR",8
+    monkeypatch.setattr(service,"_source",lambda *args:(SimpleNamespace(status="Cerrada"),
+        [(line,employee,detail),(line,other,detail),(line,third,detail)]))
+    calls=[]
+    def patronal(db,company,worker,authority):
+        calls.append((worker.branch_id,authority))
+        return "123" if worker.branch_id==7 else "456"
+    monkeypatch.setattr(service,"_patronal",patronal)
+    rows,errors=service.prepare_import(None,company,"2026-10","REOP",payment_code="auto")
+    assert not errors,errors
+    assert [row[0] for row in rows]==["123","123","456"]
+    assert calls==[(7,"REOP"),(8,"REOP")]
+    rows,errors=service.prepare_import(None,company,"2026-10","REOP",payment_code="auto")
+    assert not errors and len(calls)==4  # no cache between requests
