@@ -294,6 +294,12 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                     err.append("las jornadas superan los días calendario del período informado")
                 if not hours_invalid and days >= 0 and hours > Decimal(days) * 24:
                     err.append("las horas ordinarias superan las jornadas efectivamente registradas")
+        # Confirmed monthly paid days are distinct from effective attendance.
+        confirmed_paid = getattr(detail, "days_paid", None) if effective_source == "payroll" else None
+        if confirmed_paid is not None:
+            if (not isinstance(confirmed_paid, int) or not 0 <= confirmed_paid <= 30
+                    or dstart != start or dend != end):
+                err.append("días remunerados de nómina inválidos o fuera de mes completo")
         if authority == "REI":
             if not employee.ips_contributor:
                 err.append("funcionario no identificado como aportante IPS")
@@ -315,7 +321,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 given, surname = " ".join(parts[:boundary]), " ".join(parts[boundary:])
             # REI informa los días remunerados guardados, que pueden incluir
             # vacaciones pagadas; no reutilizar las jornadas efectivas REOP.
-            rei_days = getattr(detail, "days_rei", days) if detail is not None else days
+            rei_days = confirmed_paid if confirmed_paid is not None else (getattr(detail, "days_rei", days) if detail is not None else days)
             if not isinstance(rei_days, int) or not 0 <= rei_days <= 31:
                 err.append("días remunerados REI ausentes o fuera del rango admitido")
             fields = [
@@ -385,7 +391,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 # Las 32 columnas corresponden a la plantilla proporcionada por el usuario.
                 continue_row = [
                     patronal, ci, dstart, dend, int(row_payment) if row_payment in REOP_PAYMENT_LABELS else 0,
-                    getattr(detail, "days_reop", days), 0,
+                    confirmed_paid if confirmed_paid is not None else getattr(detail, "days_reop", days), 0,
                     int(hours) if hours == int(hours) else float(hours),
                     int(extra_hours) if extra_hours == int(extra_hours) else float(extra_hours),
                     line.base_salary, line.commissions, overtime_day,
