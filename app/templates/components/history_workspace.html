@@ -1,0 +1,17 @@
+{% macro history_filters(feed, action, anchor, context, page_key='history_page', versions=false) %}
+{% set f=feed.filters %}
+<form method="get" action="{{ action }}#{{ anchor }}" class="trace-filterbar" aria-label="Filtrar historial completo">
+  {% for key,val in context.items() %}{% if val is not none and val != '' %}<input type="hidden" name="{{ key }}" value="{{ val }}">{% endif %}{% endfor %}
+  <input type="hidden" name="{{ page_key }}" value="1">
+  <label class="trace-search">Buscar<input type="search" name="history_q" value="{{ f.history_q }}" maxlength="120" placeholder="Nombre, CI, legajo, empresa, período o #ID"></label>
+  <label>Origen<select name="history_source">{% for key,label in [('all','Todos'),('current','Digit Laboral'),('imported','Antecedentes DOS')] %}<option value="{{ key }}" {{ 'selected' if f.history_source==key }}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Estado operativo<select name="history_status">{% for key,label in [('all','Todos'),('Borrador','Borrador'),('Revisar','Por revisar'),('Aprobado','Aprobado'),('Validado','Validado'),('Anulado','Eliminado')] + ([('Sustituido','Sustituido')] if versions else []) %}<option value="{{ key }}" {{ 'selected' if f.history_status==key }}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Mes del registro<input type="month" name="history_month" value="{{ f.history_month }}"></label>
+  <label>Orden<select name="history_order"><option value="recent" {{ 'selected' if f.history_order=='recent' }}>Más recientes</option><option value="oldest" {{ 'selected' if f.history_order=='oldest' }}>Más antiguos</option></select></label>
+  <div class="trace-filter-actions"><button class="btn primary" type="submit">Buscar</button><a href="{{ action }}?{% for key,val in context.items() %}{% if val is not none and val != '' %}{{ key }}={{ val|urlencode }}&amp;{% endif %}{% endfor %}{{ page_key }}=1#{{ anchor }}">Limpiar</a></div>
+</form>
+<div class="trace-result-meta"><b>{{ feed.total }} registros encontrados</b><span>{{ feed.first }}–{{ feed.last }} · Página {{ feed.page }} de {{ feed.pages }}</span></div>
+{% if f.history_status != 'all' %}<p class="trace-note">El filtro de estado operativo solo muestra cálculos de Digit Laboral; los antecedentes DOS se consultan con estado «Todos».</p>{% endif %}
+{% endmacro %}
+{% macro history_origin(row) %}<small class="trace-origin {{ 'trace-origin-dos' if row.origin=='imported' else '' }}">{{ 'Antecedente DOS' if row.origin=='imported' else 'Digit Laboral' }} · #{{ row.id }}</small>{% endmacro %}
+{% macro history_state(status, label=none) %}<span class="trace-state {{ 'trace-state-ok' if status in ['Aprobado','Aprobada','Validado','Cerrada','Completada','Pagada'] else 'trace-state-void' if status in ['Anulado','Anulada','Sustituido','Rectificado','Borrado en origen','Cancelado','Cancelada','Rechazado','Rechazada'] else 'trace-state-review' if status in ['Borrador','Revisar','En revisión','Pendiente','Sin conciliar'] else '' }}">{{ label or status }}</span>{% endmacro %}

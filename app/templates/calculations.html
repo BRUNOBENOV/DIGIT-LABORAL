@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ calculation_module.title if calculation_module else "Módulo Cálculo" }} | Digit Laboral{% endblock %}
+{% from "components/history_workspace.html" import history_filters, history_origin, history_state %}
 {% block content %}
 {% if request.query_params.get('deleted') %}<div class="alert success" role="status">Carga eliminada de los cálculos vigentes. Se conserva en auditoría.</div>{% endif %}
 <style>.dl-calculation-delete[open] form{display:grid;gap:8px;padding:10px;min-width:190px;background:#fff;border:1px solid #dce5f1;border-radius:8px}.dl-calculation-delete textarea{max-width:260px;width:100%;display:block}</style>
@@ -26,12 +27,13 @@
 {% include "calculation_notice.html" %}
 {% endif %}
 </section>
-<section class="panel calculation-history" id="calculation-history">
+<section class="panel calculation-history trace-workspace" id="calculation-history">
   <div class="panel-head" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
     <div><span>TRAZABILIDAD</span><h2>Cálculos guardados</h2></div>
     <span style="font-size:.8rem;color:#617188">{{ unified_calculations.total }} registro(s)</span>
   </div>
-  <div class="table-wrap"><table>
+  {{ history_filters(unified_calculations, "/app/calculations", "calculation-history", {"tipo":active_calculation_type,"company_id":selected_company,"employee_id":selected_employee,"reference_date":notice_reference.isoformat() if active_calculation_type=="notice" else none}) }}
+  <div class="table-wrap"><table class="trace-data-table" data-ui-no-enhance>
     <thead><tr><th>Fecha</th><th>Empresa / funcionario</th><th>Tipo</th><th>Período / detalle</th><th>Monto</th><th>Estado</th><th>Acciones</th></tr></thead>
     <tbody>
     {% for row in unified_calculations.rows %}
@@ -39,7 +41,7 @@
         <td>{{ row.date|fecha }}</td>
         <td>
           <b>{{ row.employee.full_name if row.employee else row.company.legal_name }}</b>
-          <small class="table-sub">{{ row.company.legal_name }}</small>
+          <small class="table-sub">{{ row.company.legal_name }}{% if row.employee %} · CI {{ row.employee.document_number }} · Legajo {{ row.employee.employee_code if row.employee.employee_code is not none else "—" }}{% endif %}</small>{{ history_origin(row) }}
         </td>
         <td>{{ row.label }}</td>
         <td>
@@ -54,31 +56,27 @@
           {% else %}—{% endif %}
         </td>
         <td>
-          {% if row.origin == 'imported' %}
-            <span class="status-pill">{{ row.status }}</span>
-          {% else %}
-            <span class="status-pill {{ row.status|lower }}">{{ row.status }}</span>
-          {% endif %}
+          {{ history_state(row.status, row.display_status) }}
         </td>
         <td>
           <div class="document-row-actions">
           {% if row.origin == 'current' %}
-            <a href="{{ row.url }}">Usar en documento</a>
+            <a href="{{ row.url }}">Ver registro</a>
             {% set item = row.record %}
             {% if item.calculation_type == 'salary' and item.status == 'Aprobado' %}
               {% if item.employee_id %}
                 <a href="/app/liquidaciones?tipo=salary&amp;company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id }}&amp;month={{ item.reference_period }}">Liquidar haberes del mes</a>
               {% endif %}
-              <a href="/app/compliance/salary-import?company_id={{ item.company_id }}&amp;period={{ item.reference_period }}&amp;source_type=approved{% if item.employee_id %}&amp;employee_id={{ item.employee_id }}{% endif %}">Exportar REOP / REI</a>
+              {% if row.employee and row.employee.ips_contributor %}<a href="/app/compliance/salary-import?company_id={{ item.company_id }}&amp;period={{ item.reference_period }}&amp;source_type=approved&amp;employee_id={{ item.employee_id }}">Exportar REOP / REI</a>{% endif %}
             {% endif %}
-            {% if user.role in ['administrador','contador'] %}
+            {% if user.role in ['administrador','contador'] and item.status not in ['Anulado','Rectificado'] and not row.superseded %}
               <form method="post" action="/app/calculations/{{ item.id }}/status">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <select name="status" onchange="this.form.submit()">
+                <select name="status" aria-label="Estado de cálculo {{ item.id }}">
                   <option {{ 'selected' if item.status == 'Revisar' }}>Revisar</option>
                   <option {{ 'selected' if item.status == 'Aprobado' }}>Aprobado</option>
 
-                </select>
+                </select><button class="btn ghost" type="submit">Actualizar</button>
               </form>
               {% if item.status != 'Anulado' %}
               <details class="dl-calculation-delete">
@@ -94,7 +92,7 @@
             {% endif %}
           {% else %}
             <a href="{{ row.url }}">Ver</a>
-            {% if row.label == 'Salario' and row.status == 'Aprobado' and row.employee %}
+            {% if row.label == 'Salario' and row.status == 'Aprobado' and row.employee and row.employee.ips_contributor %}
               <a href="/app/compliance/salary-import?company_id={{ row.company.id }}&amp;period={{ row.period }}&amp;source_type=approved&amp;employee_id={{ row.employee.id }}">Exportar REOP / REI</a>
             {% endif %}
           {% endif %}

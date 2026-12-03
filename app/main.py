@@ -167,7 +167,7 @@ from .legacy_notice_import import (
 from .historical_notice_context import (
     notice_history_summary, notice_history_detail, notice_history_page, notice_history_csv,
 )
-from .unified_labor_history import calculation_history_page, vacation_history_page
+from .unified_labor_history import calculation_history_page, vacation_history_page, history_filter_params
 from .legacy_salary_mov_import import EVENT_TYPE as LEGACY_MOV_EVENT_TYPE, historical_mov_detail
 from .legacy_liq_import import EVENT_TYPE as LEGACY_LIQ_EVENT_TYPE, historical_liq_detail
 from .legacy_notice_exceptions import list_notice_exceptions
@@ -5905,14 +5905,16 @@ def calculations_page(
         if company_ids else select(Employee).where(False)
     )
     employees = seed_choices(db, employees_query.order_by(Employee.full_name), Employee, request=request, selected_ids=[employee_id])
+    trace_filters = history_filter_params(request.query_params)
     unified_calculations = calculation_history_page(
         db, company_ids, tipo=tipo, company_id=company_id,
-        employee_id=employee_id, page=history_page, page_size=40,
+        employee_id=employee_id, page=history_page, page_size=40, **trace_filters,
     )
     history_filters = {key: value for key, value in {
         "tipo": tipo, "company_id": company_id, "employee_id": employee_id,
         "reference_date": reference_date if tipo == "notice" else None,
     }.items() if value is not None}
+    history_filters.update(trace_filters)
     history_previous_query = urlencode({**history_filters, "history_page": unified_calculations["page"] - 1})
     history_next_query = urlencode({**history_filters, "history_page": unified_calculations["page"] + 1})
     prefill_total_remunerations = 0
@@ -10468,6 +10470,7 @@ def employee_history_page(
         directory = list(db.scalars(query.options(selectinload(Employee.company))
             .order_by(Employee.full_name, Employee.id).offset(directory_pager.offset).limit(directory_pager.page_size)))
     if selected:
+        trace_filters = history_filter_params(request.query_params)
         from .employee_company_change_routes import related_employers
         related_records = related_employers(db, user, selected)
         current_salary = salary_at(db, selected, today)
@@ -10479,7 +10482,7 @@ def employee_history_page(
             "salary_history": list(db.scalars(select(SalaryHistory).where(SalaryHistory.employee_id == selected.id).order_by(SalaryHistory.effective_from.desc()).limit(100))),
             "calculation_feed": calculation_history_page(
                 db, company_ids, company_id=selected.company_id, employee_id=selected.id, page=calc_page, page_size=40,
-                include_center_calculations=True, include_mov_salary=True, include_liq_settlement=True,
+                include_center_calculations=True, include_mov_salary=True, include_liq_settlement=True, **trace_filters,
             ),
             "operations": list(db.scalars(select(LaborOperation).where(LaborOperation.employee_id == selected.id, LaborOperation.company_id == selected.company_id).order_by(LaborOperation.effective_date.desc(), LaborOperation.id.desc()).limit(100))),
             "vacation_feed": vacation_history_page(
@@ -10514,8 +10517,8 @@ def employee_history_page(
             LaborOperation.company_id == selected.company_id, LaborOperation.employee_id == selected.id,
             LaborOperation.operation_type == "advance").order_by(LaborOperation.effective_date.desc(), LaborOperation.id.desc()).limit(30)).all()
         history["timeline"] = history["events"][:20]
-        history["calc_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "vac_page": history["vacation_feed"]["page"]})
-        history["vac_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "calc_page": history["calculation_feed"]["page"]})
+        history["calc_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "vac_page": history["vacation_feed"]["page"], **trace_filters})
+        history["vac_query"] = urlencode({"company_id": selected.company_id, "employee_id": selected.id, "calc_page": history["calculation_feed"]["page"], **trace_filters})
     return render(request, "employee_history.html", db, user, companies=companies, employees=employees,
                   selected_company=selected_company, selected_employee=selected.id if selected else None,
                   current_salary=current_salary, today=today, related_records=related_records,
