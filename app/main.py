@@ -9063,6 +9063,26 @@ def payroll_status(
         review = review_payroll(db, payroll, lines, details)
         if review["conflicts"]:
             raise HTTPException(409, "Existen discrepancias de importes, vínculos o asistencia. Revisá las líneas marcadas antes de cerrar la nómina.")
+        if next_step == "reop":
+            from .official_salary_import import reop_payment_code
+            from .approved_salary_import import salary_export_employee_eligible
+            first = date.fromisoformat(payroll.period + "-01")
+            last = date(first.year, first.month, calendar.monthrange(first.year, first.month)[1])
+            if current_paraguay_date() < last:
+                raise HTTPException(409, "El período no terminó. No se puede confirmar asistencia futura para REOP.")
+            eligible = [line for line in lines if salary_export_employee_eligible(line.employee, "REOP")]
+            if not eligible:
+                raise HTTPException(409, "No hay funcionarios elegibles para REOP (IPS Sí).")
+            for line in eligible:
+                detail = details.get(line.id)
+                if (detail is None or not detail.period_start or not detail.period_end
+                        or not first <= detail.period_start <= detail.period_end <= last
+                        or detail.period_start < line.employee.admission_date
+                        or (line.employee.termination_date and detail.period_end > line.employee.termination_date)
+                        or not 0 <= detail.days_worked <= (detail.period_end-detail.period_start).days+1
+                        or detail.hours_worked is None or not 0 <= detail.hours_worked <= detail.days_worked * 24
+                        or not reop_payment_code(detail.payment_method)):
+                    raise HTTPException(409, "Completá y guardá los datos reales de asistencia, fechas y pago de todos los funcionarios elegibles antes de cerrar para REOP.")
         recalculate_payroll(db, payroll)
     payroll.status = status_value
     if status_value == "Cerrada":
