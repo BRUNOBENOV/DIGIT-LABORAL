@@ -1053,6 +1053,32 @@ class IntegrationBatch(Base):
     calculation_record: Mapped[Optional["CalculationRecord"]] = relationship()
 
 
+class ExternalSalaryRectification(Base):
+    """Separate documentary record; never replaces the original declaration."""
+    __tablename__ = "external_salary_rectifications"
+    __table_args__ = (UniqueConstraint("original_batch_id", name="uq_external_rectification_batch"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    calculation_record_id: Mapped[int] = mapped_column(ForeignKey("calculation_records.id"), index=True)
+    original_batch_id: Mapped[int] = mapped_column(ForeignKey("integration_batches.id"))
+    authority: Mapped[str] = mapped_column(String(20))
+    period: Mapped[str] = mapped_column(String(20))
+    original_fingerprint: Mapped[str] = mapped_column(String(64))
+    original_json: Mapped[str] = mapped_column(Text)
+    proposed_json: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(20), default="Pendiente")
+    external_reference: Mapped[str] = mapped_column(String(160), default="")
+    official_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    receipt_bytes: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    receipt_sha256: Mapped[str] = mapped_column(String(64), default="")
+    created_by: Mapped[str] = mapped_column(String(180))
+    reviewed_by: Mapped[str] = mapped_column(String(180), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class IntegrationBatchItem(Base):
     __tablename__ = "integration_batch_items"
     __table_args__ = (UniqueConstraint("batch_id", "compliance_event_id", name="uq_batch_event"),)
