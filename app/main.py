@@ -6127,9 +6127,20 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                     raise ValueError("El cálculo no conserva el vínculo laboral verificado; volvé a calcularlo.")
                 if saved_inputs.get("kind")=="salary" and link:
                     from .partial_month_salary import verify_partial_salary
-                    from .same_month_rehire import needs_partial_evidence
+                    from .same_month_rehire import needs_partial_evidence, mixed_month_context
                     first=date.fromisoformat(saved_inputs["month"]+"-01")
                     last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
+                    if mixed_month_context(all_periods,first,last):
+                        # Serialize approvals for the same employee; different
+                        # approved links are independent, but never duplicate one.
+                        db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
+                        from .salary_data import salary_query, object_json, APPROVED
+                        for other in db.scalars(salary_query(worker.company_id,saved_inputs["month"],worker.id)):
+                            if other.id==item.id or other.status not in APPROVED:
+                                continue
+                            identity=object_json(other.result_json).get("employment_period_id")
+                            if identity is None or identity==link.id:
+                                raise ValueError("Ya existe un recibo aprobado de este tramo o sin vínculo identificado; requiere conciliación.")
                     if needs_partial_evidence(all_periods,link,first,last):
                         partial_evidence=verify_partial_salary(link,first,last,saved_inputs)
                         if partial_evidence and (saved_results.get("partial_link_provenance")!=partial_evidence
