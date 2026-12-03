@@ -76,11 +76,15 @@ def _unified_page(
             )
         )
     } if archive_ids and live_model is CalculationRecord else {}
+    vacation_contexts = {}
+    if live_model is Vacation and live:
+        from .vacation_control import record_period_contexts
+        vacation_contexts = record_period_contexts(db, live.values())
     rows = []
     for kind, record_id in keys:
         if kind == "current" and record_id in live:
             rows.append(_live_calculation(live[record_id])
-                        if live_model is CalculationRecord else _live_vacation(live[record_id]))
+                        if live_model is CalculationRecord else _live_vacation(live[record_id], vacation_contexts[record_id]))
         elif kind == archived_kind and record_id in archive:
             record = archive[record_id]
             if archived_kind == "vacation" or record.event_type == VACATION_EVENT_TYPE:
@@ -204,15 +208,15 @@ def _vac_date(value):
         return None
 
 
-def _live_vacation(record: Vacation) -> dict:
-    period_from, period_to = vacation_period_dates(record.employee, record.period_year)
+def _live_vacation(record: Vacation, period_context: dict) -> dict:
+    period_from, period_to = period_context["period_from"], period_context["period_to"]
     return dict(
         origin="current", id=record.id,
         date=record.start_date or record.created_at,
         employee=record.employee, company=record.employee.company,
         label="Vacaciones", period=str(record.period_year),
         amount=record.paid_amount, status=record.status, display_status=record.status,
-        period_from=period_from, period_to=period_to,
+        period_from=period_from, period_to=period_to, period_context=period_context,
         goce_start=record.start_date, goce_end=record.end_date,
         detail="", source=None, days=record.entitled_days,
         used_days=record.used_days,
@@ -392,10 +396,14 @@ def matching_vacation_evidence(db, live, archive):
         EmployeeEvent.id.in_(archive.with_only_columns(EmployeeEvent.id).order_by(None)),
         Vacation.status == "Completada", Vacation.end_date.is_not(None))
         .options(selectinload(Vacation.employee)))
+    candidates = list(candidates)
+    from .vacation_control import record_period_contexts
+    contexts = record_period_contexts(db, [vac for vac,event in candidates])
     by_event, by_live = {}, {}
     for vac,event in candidates:
         data = event_legacy_data(event) or {}
-        start,end = vacation_period_dates(vac.employee,vac.period_year)
+        context=contexts[vac.id]
+        start,end = context["period_from"],context["period_to"]
         if not start or not end or not vac.start_date or not vac.end_date:
             continue
         if (data.get("period_from") != start.isoformat() or data.get("period_to") != end.isoformat()

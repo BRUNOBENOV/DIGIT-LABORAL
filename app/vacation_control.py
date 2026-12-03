@@ -110,18 +110,41 @@ def duplicate_go(db, employee_id, start, end, status, exclude_id=None):
 
 
 def record_period_context(db, record):
-    """Resolve the earned interval from its documented contract, not the current legajo.
+    """Resolve the earned interval from its documented contract."""
+    return record_period_contexts(db, [record])[record.id]
 
-    A single candidate is advisory until confirmed. No changes to the record
-    or assumptions about accrued rights, recognized continuity or payments.
+
+def record_period_contexts(db, records):
+    """Batch document attribution; only the requested movements are projected.
+
+    Use bounded queries so histories and duplicate matching do not perform
+    one query per vacation or exceed a database's parameter limit.
     """
-    from .employment_period_service import periods_for_employee
+    from .models import EmploymentPeriod, EmploymentVacationLink
+    records={r.id:r for r in records}
+    if not records:
+        return {}
+    employee_ids=sorted({r.employee_id for r in records.values()})
+    record_ids=sorted(records)
+    groups=defaultdict(list)
+    links={}
+    for offset in range(0,len(employee_ids),500):
+        for period in db.scalars(select(EmploymentPeriod).where(
+                EmploymentPeriod.employee_id.in_(employee_ids[offset:offset+500])
+        ).order_by(EmploymentPeriod.admission_date, EmploymentPeriod.id)):
+            groups[period.employee_id].append(period)
+    for offset in range(0,len(record_ids),500):
+        for link in db.scalars(select(EmploymentVacationLink).where(
+                EmploymentVacationLink.vacation_id.in_(record_ids[offset:offset+500]))):
+            links[link.vacation_id]=link
+    return {rid:_record_period_context(record,groups[record.employee_id],links.get(rid))
+            for rid,record in records.items()}
+
+
+def _record_period_context(record, periods, link):
     from .employment_period_review import vacation_candidates
-    from .models import EmploymentVacationLink
     from .unified_labor_history import vacation_period_dates
     employee=record.employee
-    periods=periods_for_employee(db,employee.id)
-    link=db.scalar(select(EmploymentVacationLink).where(EmploymentVacationLink.vacation_id==record.id))
     context=dict(period_from=None,period_to=None,period_id=None,state="Pendiente",issue="")
     if not periods and not link:
         start,end=vacation_period_dates(employee,record.period_year)

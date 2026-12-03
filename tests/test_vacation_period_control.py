@@ -54,6 +54,12 @@ def test_historical_vacation_detail_uses_confirmed_link_not_rehire_date(web_case
     db.commit()
     before=record_period_context(db,historical)
     assert before["period_from"] is None and before["state"]=="Pendiente"
+    from app.unified_labor_history import vacation_history_page
+    def history_row():
+        page=vacation_history_page(db,[company.id],employee_id=worker.id,source="current")
+        return next(row for row in page["rows"] if row["id"]==historical.id)
+    assert history_row()["period_from"] is None
+    assert history_row()["period_context"]["state"]=="Pendiente"
     url=f"/app/vacations/{historical.id}"
     response=client.get(url)
     assert response.status_code==200,response.text
@@ -66,6 +72,9 @@ def test_historical_vacation_detail_uses_confirmed_link_not_rehire_date(web_case
     assert context["period_from"]==date(2024,1,1)
     assert context["period_to"]==date(2025,1,1)
     assert context["period_id"]==old.id
+    assert history_row()["period_from"]==date(2024,1,1)
+    assert history_row()["period_to"]==date(2025,1,1)
+    assert history_row()["period_context"]["period_id"]==old.id
     assert "Vínculo confirmado" in client.get(url).text
     old.seniority_from=date(2017,1,1)
     assert record_period_context(db,historical)["state"]=="Revisión necesaria"
