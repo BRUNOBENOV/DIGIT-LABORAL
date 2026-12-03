@@ -154,7 +154,14 @@
       <tr><th scope="row">{{ label }}</th>{% for row in review.mixed_draft.rows %}<td class="numeric">{{ row.attendance[key] if key != 'employer_ips' else row.attendance[key]|gs }}</td>{% endfor %}<td class="numeric">{{ review.mixed_draft.totals[key] if key != 'employer_ips' else review.mixed_draft.totals[key]|gs }}</td></tr>
     {% endfor %}
     </tbody></table></div>
-    <p role="status">{{ 'Conceptos compatibles para revisión de nómina.' if review.mixed_draft.ready else 'Consolidación informativa: requiere separar los tramos.' }} Aún no se habilita su grabación.</p>
+    <p role="status">{{ 'Conceptos compatibles para revisión de nómina interna. La generación y el cierre vuelven a verificar los recibos y la condición IPS.' if review.mixed_draft.ready else 'Consolidación informativa: requiere separar los tramos.' }} No habilita una declaración oficial ni un nuevo pago.</p>
+    {% if review.mixed_draft.ready and not review.payroll_id and user.role in ['administrador','contador','auxiliar'] %}<form method="post" action="/app/payrolls">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="company_id" value="{{ review.employee.company_id }}">
+      <input type="hidden" name="period" value="{{ selected_month }}">
+      <button class="btn outline" type="submit">Generar nómina de la empresa</button>
+      <small>Incluye a los demás funcionarios del mes. Si faltan respaldos, se cancela la generación completa.</small>
+    </form>{% endif %}
     <small>Huella de fuentes: {{ review.mixed_draft.fingerprint[:16] }}</small>
   </section>
   {% endif %}

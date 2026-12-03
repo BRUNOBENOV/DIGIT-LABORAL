@@ -149,12 +149,15 @@ def test_verified_mixed_payroll_closes_with_immutable_source_distribution(web_ca
             status="Aprobado",amount=sample.amount,input_json=sample.input_json,result_json=sample.result_json))
     db.commit()
     values,detail,rows,signature=verified_mixed_values(db,worker,[old,new],date(2026,1,1),date(2026,1,31))
-    p=Payroll(company_id=company.id,period="2026-01",status="Borrador")
-    db.add(p);db.flush()
-    line=PayrollLine(payroll_id=p.id,**values)
-    db.add(line);db.flush()
-    db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
-    db.commit()
+    response=client.post("/app/payrolls",data=dict(csrf_token=token(client,"/app/payrolls"),
+        company_id=str(company.id),period="2026-01"),follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    p=db.scalar(select(Payroll).where(Payroll.company_id==company.id,Payroll.period=="2026-01"))
+    line=db.scalar(select(PayrollLine).where(PayrollLine.payroll_id==p.id,PayrollLine.employee_id==worker.id))
+    assert line.net==1820000 and line.ips_base==2000000
+    stored=db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id==line.id))
+    assert stored.days_worked==22 and stored.employer_ips==330000
     path=f"/app/payrolls/{p.id}"
     form=dict(csrf_token=token(client,path),status="Cerrada")
     assert "Lista para cierre" in client.get(path).text

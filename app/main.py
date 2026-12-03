@@ -8667,6 +8667,9 @@ def create_payroll(
         for employee in employees:
             periods=period_groups.get(employee.id,[])
             if len(payroll_period_intersections(periods,period_start,period_end))>1:
+                from .salary_data import official_salary_period_submitted
+                if official_salary_period_submitted(db,company_id,period):
+                    raise ValueError("El mes ya tiene una presentación oficial; requiere rectificación documentada.")
                 mixed_sources[employee.id]=verified_mixed_values(db,employee,periods,period_start,period_end)
                 continue
             link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
