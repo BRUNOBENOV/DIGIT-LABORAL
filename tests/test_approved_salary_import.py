@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from app import approved_salary_import as source
 from app import official_salary_import as exporter
-from app.models import CalculationRecord, Employee, IntegrationBatch, Payroll, SalaryImportDetail
+from app.models import CalculationRecord, Employee, EmploymentPeriod, IntegrationBatch, Payroll, SalaryImportDetail
 
 
 class FakeSession:
@@ -30,6 +30,8 @@ class FakeSession:
             return self.records
         if entity is Employee:
             return [self.employee]
+        if entity is EmploymentPeriod:
+            return getattr(self, "periods", [])
         if entity is IntegrationBatch:
             return []
         if entity is SalaryImportDetail:

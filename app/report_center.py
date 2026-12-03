@@ -88,6 +88,9 @@ _REPORT_LIST = [
     ("informes-salario", "Informes Salario", "Liquidaciones y remuneraciones", "Historial de resultados de cálculos de salario.", "calculation", "salary", ""),
     ("seguro-social", "Seguro Social", "IPS y cumplimiento", "Nóminas y datos de aportes al seguro social registrados.", "payroll_line", "ips", "Los valores son los registrados en DIGIT-LABORAL; confirmar con los documentos oficiales de IPS."),
     ("planilla-de-pago", "Planilla de Pago", "Liquidaciones y remuneraciones", "Detalle de conceptos, descuentos y neto de nómina.", "payroll_line", "", ""),
+    ("orden-pago-salarial", "Planilla de pago simplificada", "Liquidaciones y remuneraciones", "Importes netos guardados para organizar el pago a todos los funcionarios.", "payroll_line", "net_payment", "Documento interno; no acredita que el salario fue pagado."),
+    ("costo-laboral-mensual", "Costo laboral mensual", "Liquidaciones y remuneraciones", "Haberes y aportes patronales guardados, sin inferir costos faltantes.", "payroll_line", "labor_cost", "Costo salarial directo: bruto más aporte patronal guardado. No incluye otras cargas, provisiones ni beneficios no registrados."),
+    ("asistencia-nomina", "Asistencia de nómina", "Liquidaciones y remuneraciones", "Jornadas y horas guardadas de todos los funcionarios, incluso registros sin completar.", "payroll_line", "attendance_all", "Los campos vacíos indican datos no registrados; no acreditan asistencia."),
     ("liquidacion-aguinaldo", "Liquidación Aguinaldo", "Vacaciones y aguinaldo", "Recibos de aguinaldo guardados, con vista previa, original y copia, impresión y PDF.", "calculation", "aguinaldo", "No reemplaza la validación de remuneraciones computables del periodo."),
     ("planilla-de-horas", "Planilla de Horas", "Liquidaciones y remuneraciones", "Horas trabajadas y conceptos horarios asociados a nóminas registradas.", "payroll_line", "hours", ""),
     ("listado-vacacion", "Listado Vacación", "Vacaciones y aguinaldo", "Saldos y periodos de vacaciones registrados.", "vacation", "", "El saldo mostrado se obtiene de los días registrados; debe revisarse antes de liquidar."),
@@ -149,6 +152,14 @@ def report_columns(spec: ReportSpec) -> list[str]:
         "deadline": ["Vencimiento", "Empresa", "Funcionario", "Tipo", "Descripción", "Prioridad", "Estado", "Observaciones"],
         "family_allowance": ["Periodo", "Empresa", "Funcionario", "Bonificación familiar (Gs.)", "Días trabajados", "Fecha de cierre de nómina", "Estado de nómina"],
     }
+    if spec.dataset == "payroll_line":
+        variants = {
+            "net_payment": ["Periodo", "Empresa", "Funcionario", "Documento", "Aportante IPS", "Neto (Gs.)", "Estado de nómina"],
+            "labor_cost": ["Periodo", "Empresa", "Funcionario", "Aportante IPS", "Bruto (Gs.)", "IPS trabajador (Gs.)", "IPS empleador (Gs.)", "Neto (Gs.)", "Costo directo (Gs.)", "Estado de nómina"],
+            "attendance_all": ["Periodo", "Empresa", "Funcionario", "Aportante IPS", "Desde", "Hasta", "Días trabajados", "Horas trabajadas", "Estado de nómina"],
+        }
+        if spec.variant in variants:
+            return variants[spec.variant]
     if spec.dataset == "employee" and spec.variant == "profile":
         return columns["employee"] + ["Dirección", "Fecha de nacimiento"]
     return columns.get(spec.dataset, [])
@@ -532,6 +543,18 @@ def _row(spec: ReportSpec, value: Any) -> dict[str, Any]:
         return row
     if dataset == "payroll_line":
         line, payroll, employee, company, detail = value
+        prefix = [payroll.period, company.legal_name, employee.full_name]
+        ips = _bool(employee.ips_contributor)
+        if spec.variant == "net_payment":
+            return dict(zip(report_columns(spec), prefix + [employee.document_number, ips, line.net, payroll.status]))
+        if spec.variant == "labor_cost":
+            employer = detail.employer_ips if detail else None
+            cost = line.gross + employer if employer is not None else None
+            return dict(zip(report_columns(spec), prefix + [ips, line.gross, line.ips_employee, employer, line.net, cost, payroll.status]))
+        if spec.variant == "attendance_all":
+            return dict(zip(report_columns(spec), prefix + [ips, _date(detail.period_start) if detail else "",
+                _date(detail.period_end) if detail else "", detail.days_worked if detail else "",
+                str(detail.hours_worked) if detail else "", payroll.status]))
         values = [payroll.period, company.legal_name, employee.full_name, employee.section.name if employee.section else "", line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income, line.advances, line.ips_employee, line.total_discounts, line.gross, line.net, detail.days_worked if detail else "", str(detail.hours_worked) if detail else "", detail.family_allowance if detail else None, detail.employer_ips if detail else None, payroll.status]
         if spec.dataset == "family_allowance":
             values = [payroll.period, company.legal_name, employee.full_name, detail.family_allowance if detail else 0, detail.days_worked if detail else "", _date(payroll.closed_at), payroll.status]
@@ -575,6 +598,13 @@ def additive_columns(spec):
         return {"Bruto total (Gs.)": Payroll.total_gross, "IPS trabajador (Gs.)": Payroll.total_ips_employee,
                 "Descuentos (Gs.)": Payroll.total_discounts, "Neto (Gs.)": Payroll.total_net}
     if spec.dataset == "payroll_line":
+        if spec.variant == "net_payment":
+            return {"Neto (Gs.)": PayrollLine.net}
+        if spec.variant == "attendance_all":
+            return {}
+        if spec.variant == "labor_cost":
+            # Do not sum direct cost when some patronal contributions are missing.
+            return {"Bruto (Gs.)": PayrollLine.gross, "IPS trabajador (Gs.)": PayrollLine.ips_employee, "Neto (Gs.)": PayrollLine.net}
         return {"Bruto (Gs.)": PayrollLine.gross, "IPS trabajador (Gs.)": PayrollLine.ips_employee,
                 "Descuentos (Gs.)": PayrollLine.total_discounts, "Neto (Gs.)": PayrollLine.net,
                 "IPS empleador (Gs.)": PayrollComplianceDetail.employer_ips}

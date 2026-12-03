@@ -10,14 +10,37 @@
 .dl-payroll-person[hidden]{display:none!important}
 .dl-payroll-review-issue{font-size:.78rem;color:#755322;background:#fffaf0;border-left:3px solid #bf954e;padding:8px 10px;margin:6px 0}
 .dl-payroll-review-issue ul{margin:0;padding-left:17px}
+ .dl-payroll-docs{border:1px solid #dbe3ef;background:#fff;border-radius:12px;padding:16px;margin:14px 0}
+.dl-payroll-docs h2{font-size:1.05rem;margin:0 0 6px;color:#19365e}
+.dl-payroll-docs p{font-size:.8rem;margin:6px 0}
+.dl-payroll-doc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.dl-payroll-doc-item{border:1px solid #dce5f0;border-radius:9px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dl-payroll-doc-item strong{flex:1 1 100%;font-size:.83rem}
+.dl-payroll-doc-item a{font-size:.78rem}
+@media(max-width:650px){.dl-payroll-doc-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="dl"><a class="dl-textlink" href="/app/payrolls">← Volver a nóminas</a>
 <header class="dl-workbench-head" style="margin-top:24px"><p class="dl-eyebrow">NÓMINA · {{ payroll.period }}</p><h1>{{ payroll.company.legal_name }}</h1><p>{{ payroll.status }} · Creada por {{ payroll.created_by }}</p></header>
 {% if request.query_params.get('saved') %}<p class="dl-alert" role="status">Cambios guardados. Los recibos utilizan los importes actualizados.</p>{% endif %}
 <div class="dl-output-actions"><a class="dl-button" data-payroll-bulk-download href="/app/payrolls/{{ payroll.id }}/recibos.pdf">Descargar recibos guardados{% if lines|length > 1 %} · ZIP{% else %} · PDF{% endif %}</a><a class="dl-button dl-outline" href="/app/liquidaciones?company_id={{ payroll.company_id }}">Otro cálculo para esta empresa</a>
-{% if user.role in ['administrador','contador'] %}{% if payroll.status == 'Cerrada' %}<p class="dl-caption" role="status">Nómina cerrada. El estado y los importes quedan bloqueados; no se puede reabrir desde este formulario.</p>{% else %}<form method="post" action="/app/payrolls/{{ payroll.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="payroll-status">Estado</label><select id="payroll-status" name="status">{% for state in ['Borrador','En revisión','Cerrada'] %}<option {% if payroll.status == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select><button class="dl-button dl-outline" type="submit">Actualizar</button></form>{% endif %}{% endif %}</div>
+{% if user.role in ['administrador','contador'] %}{% if payroll.status == 'Cerrada' %}<p class="dl-caption" role="status">Nómina cerrada. El estado y los importes quedan bloqueados; no se puede reabrir desde este formulario.</p>{% else %}<form method="post" action="/app/payrolls/{{ payroll.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="payroll-status">Estado</label><select id="payroll-status" name="status">{% for state in ['Borrador','En revisión','Cerrada'] %}<option {% if payroll.status == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select><button class="dl-button dl-outline" type="submit">Actualizar</button></form><form method="post" action="/app/payrolls/{{ payroll.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status" value="Cerrada"><button class="dl-button" type="submit" name="next_step" value="reop" data-payroll-close-reop onclick="return confirm('¿Cerrar esta nómina y continuar a la revisión REOP? El cierre no se puede deshacer desde este formulario.')">Cerrar y preparar REOP →</button></form>{% endif %}{% endif %}</div>
+{% if request.query_params.get("calendar_saved") %}<p class="dl-alert" role="status">Asistencia y datos de pago confirmados para {{ request.query_params.get("calendar_saved") }} funcionarios. Los importes salariales no cambiaron.</p>{% endif %}
 <p class="dl-alert" data-payroll-bulk-dirty hidden role="status">Hay cambios sin guardar. Guardá cada funcionario modificado antes de descargar los recibos.</p>
 <div class="dl-payroll-totals">{% for label,value in [('Haberes',payroll.total_gross),('IPS trabajador',payroll.total_ips_employee),('Descuentos',payroll.total_discounts),('Neto',payroll.total_net)] %}<article><small>{{ label }}</small><b>Gs. {{ value|gs }}</b></article>{% endfor %}</div>
+<section class="dl-payroll-docs" aria-label="Documentación de la empresa">
+<h2>Documentación de la empresa</h2>
+{% set reop_count = lines|selectattr('employee.ips_contributor')|list|length %}
+{% set rei_count = lines|selectattr('employee.ips_contributor')|selectattr('employee.status','equalto','Activo')|list|length %}
+<p><b>{{ lines|length }} funcionarios en documentos internos</b> · <b data-reop-count="{{ reop_count }}">{{ reop_count }} IPS Sí para REOP</b> · {{ lines|length - reop_count }} IPS No excluidos de REOP · {{ rei_count }} activos IPS Sí para REI.</p>
+<p class="dl-caption">Los informes internos incluyen todos los funcionarios. REOP y REI conservan sus controles de elegibilidad; estas cantidades no equivalen a una prevalidación ni presentación oficial.</p>
+{% if payroll.status == 'Cerrada' %}
+<div class="dl-payroll-doc-grid">{% for key,label in [('planilla-de-pago','Planilla general de salarios'),('orden-pago-salarial','Planilla de pago simplificada'),('costo-laboral-mensual','Resumen de costo laboral'),('asistencia-nomina','Planilla de días y horas')] %}
+<div class="dl-payroll-doc-item"><strong>{{ label }}</strong><a class="dl-button dl-outline" href="/app/reports/{{ key }}/export?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;status=Cerrada&amp;format=pdf">PDF</a><a class="dl-button dl-outline" href="/app/reports/{{ key }}/export?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;status=Cerrada&amp;format=xlsx">Excel</a></div>
+{% endfor %}</div>
+<a class="dl-button" href="/app/payrolls/{{ payroll.id }}/documentacion.zip">Descargar paquete salarial completo · ZIP</a>
+<p>Incluye los informes PDF y Excel más los recibos individuales. No incluye archivos de comunicación oficial.</p>
+{% else %}<p>Al cerrar la nómina se habilitan las planillas definitivas y el paquete salarial completo para entregar a la empresa.</p>{% endif %}
+</section>
 <section class="dl-payroll-review" aria-label="Control de revisión">
 <h2>Control previo al cierre</h2>
 <p>{{ lines|length }} funcionarios · {{ payroll_review.pending }} con datos para revisar · {{ payroll_review.conflicts|length }} discrepancias con cálculos aprobados o legajos.</p>
@@ -27,6 +50,25 @@
 <div class="dl-payroll-review-controls"><input type="search" id="payroll-line-search" placeholder="Buscar por nombre, cédula o legajo" aria-label="Buscar funcionario en la nómina"><label><input type="checkbox" id="payroll-review-only"> Solo pendientes de revisión</label><span id="payroll-visible-count" role="status"></span></div>
 {% if payroll.status == 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-output-actions"><a class="dl-button dl-outline" href="/app/compliance/salary-import?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;authority=REOP&amp;source_type=payroll">Preparar REOP</a><a class="dl-button dl-outline" href="/app/compliance/salary-import?company_id={{ payroll.company_id }}&amp;period={{ payroll.period }}&amp;authority=REI&amp;source_type=payroll">Preparar REI / IPS</a></div>{% endif %}
 </section>
+{% if payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}
+<section class="dl-payroll-review" aria-label="Automatización mensual">
+<h2>Completar asistencia del mes</h2>
+{% if calendar_proposals %}
+<p>{{ calendar_proposals|length }} funcionarios mensualeros sin datos guardados tienen una propuesta de calendario 2026. Revisá la distribución y los feriados antes de confirmar.</p>
+<div class="table-wrap"><table><thead><tr><th>Funcionario</th><th>Desde / hasta</th><th>Días pagados</th><th>Jornadas</th><th>Horas previstas</th><th>Horario</th></tr></thead><tbody>
+{% for line in lines %}{% set p = calendar_proposals.get(line.id) %}{% if p %}<tr><td>{{ line.employee.full_name }}</td><td>{{ p.start }} / {{ p.end }}</td><td>{{ p.paid }}</td><td>{{ p.days }}</td><td>{{ p.hours }}</td><td>{{ p.daily }} h L–V · {{ p.saturday }} h sáb. <small>{{ p.schedule_source }}</small></td></tr>{% endif %}{% endfor %}
+</tbody></table></div>
+{% set first = calendar_proposals.values()|first %}<p>{{ first.sundays }} domingos · {{ first.holidays|length }} feriados nacionales. {% for day,name in first.holidays %}{{ day }}: {{ name }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% if calendar_can_confirm %}<form method="post" action="/app/payrolls/{{ payroll.id }}/confirm-calendar" data-payroll-calendar-confirm>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="calendar_digest" value="{{ calendar_digest }}">
+<div class="dl-payroll-review-controls"><label>Medio real de pago <select name="payment_method" required><option value="">Seleccionar</option><option value="1">Efectivo</option><option value="2">Cheque</option><option value="3">Banco / transferencia</option><option value="4">Giro</option></select></label></div>
+<label><input type="checkbox" name="confirmed" value="si" required> Confirmo según registros de asistencia y pago que todos los funcionarios propuestos cumplieron esas jornadas, horas y días remunerados y que corresponde este medio de pago.</label>
+<div class="dl-actions"><button type="submit" class="dl-button">Confirmar asistencia y pago en bloque</button></div>
+</form>{% else %}<p>Mes en curso: se pueden consultar las horas previstas, pero no confirmarlas como asistencia efectiva hasta finalizar el período.</p>{% endif %}
+<p class="dl-caption">No sustituye recibos aprobados ni datos existentes. Jornalero, vínculo parcial, novedades, horario especial y demás excepciones requieren revisión individual.</p>
+{% else %}<p>No hay propuestas automáticas disponibles: los datos ya existen o requieren revisión individual (modalidad, horario, novedades o calendario no verificado).</p>{% endif %}
+</section>
+{% endif %}
 <p class="dl-caption">Guardá los cambios antes de descargar. Cada recibo PDF incluye original y duplicado. Completá las jornadas trabajadas y revisá los descuentos antes de firmar.</p>
 {% for line in lines %}{% set detail = detail_by_line.get(line.id) %}
 <article class="dl-payroll-person" data-payroll-person data-review="{{ 'yes' if payroll_review.issues.get(line.id) else 'no' }}" data-employee-search="{{ line.employee.full_name }} {{ line.employee.document_number }} {{ line.employee.employee_code or '' }}"><header><div><h2>{{ line.employee.full_name }}</h2><p>{{ line.employee.position }} · {{ line.employee.document_number }}</p><small>Legajo {{ line.employee.employee_code or '—' }} · {{ 'IPS Sí' if line.employee.ips_contributor else 'IPS No' }}</small></div><div><span>Neto guardado</span><b>Gs. {{ line.net|gs }}</b><a href="/app/payrolls/{{ payroll.id }}/recibos.pdf?line_id={{ line.id }}" data-payroll-download>Recibo PDF →</a></div></header>
@@ -34,6 +76,10 @@
 {% if payroll_review.issues.get(line.id) and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-payroll-review-issue"><ul>{% for issue in payroll_review.issues[line.id] %}<li>{{ issue }}</li>{% endfor %}</ul>{% if user.role in ['administrador','contador','auxiliar'] %}{% if payroll_review.sources.get(line.id) %}<a href="/app/reports/liquidaciones-salarios/{{ payroll_review.sources[line.id] }}">Ver cálculo individual aprobado</a> · {% endif %}<a href="/app/liquidaciones?tipo=salary&amp;company_id={{ payroll.company_id }}&amp;employee_id={{ line.employee_id }}&amp;month={{ payroll.period }}">Consultar novedades y motor salarial</a>{% endif %}</div>{% endif %}
 <details><summary>Revisar conceptos y datos del recibo</summary><form method="post" action="/app/payrolls/{{ payroll.id }}/lines/{{ line.id }}" data-payroll-edit>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% set proposal = calendar_proposals.get(line.id) %}
+{% if proposal and calendar_can_confirm and user.role in ['administrador','contador','auxiliar'] %}
+<div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-calendar-fill data-start="{{ proposal.start }}" data-end="{{ proposal.end }}" data-days="{{ proposal.days }}" data-paid="{{ proposal.paid }}" data-hours="{{ proposal.hours }}">Usar calendario del mes</button><small>Completá y verificá los datos reales antes de guardar. El medio de pago no se presume.</small></div>
+{% endif %}
 <fieldset class="dl-fields" {% if payroll.status == 'Cerrada' or user.role not in ['administrador','contador','auxiliar'] %}disabled{% endif %}>
 {% for name,label in [('base_salary','Salario base'),('overtime','Horas extras'),('commissions','Comisiones'),('bonuses','Bonificaciones'),('other_income','Otros ingresos'),('absences_discount','Ausencias'),('advances','Anticipos'),('other_discount','Otros descuentos')] %}<div class="dl-field"><label for="{{ name }}-{{ line.id }}">{{ label }} · Gs.</label><input id="{{ name }}-{{ line.id }}" type="number" name="{{ name }}" value="{{ line[name] }}" min="0" max="2147483647" step="1" required></div>{% endfor %}
 <div class="dl-field"><label for="base-{{ line.id }}">Base IPS revisada · Gs.</label><input id="base-{{ line.id }}" type="number" name="ips_base" value="{{ line.ips_base if line.ips_base is not none else '' }}" min="0" max="2147483647" step="1" {% if not line.employee.ips_contributor %}readonly{% endif %}><small>{% if line.ips_base is none %}Registro histórico sin base conservada. Verificá la base; al guardar, vacío propone el bruto.{% else %}Se conserva la base ingresada, incluso si es cero.{% endif %}</small></div>
@@ -41,6 +87,7 @@
 <div class="dl-field"><label for="basis-note-{{ line.id }}">Criterio de la base IPS</label><input id="basis-note-{{ line.id }}" name="ips_basis_note" value="{{ line.ips_basis_note }}" maxlength="300"><small>Obligatorio si la base difiere de los haberes.</small></div>
 <div class="dl-field"><label for="discount-note-{{ line.id }}">Respaldo de otros descuentos</label><input id="discount-note-{{ line.id }}" name="other_discount_note" value="{{ line.other_discount_note }}" maxlength="300"></div>
 <div class="dl-field"><label for="days-{{ line.id }}">Jornadas trabajadas</label><input id="days-{{ line.id }}" name="days_worked" type="number" min="0" max="31" step="1" value="{{ detail.days_worked if detail else '' }}"><small>Dato del recibo. No modifica el salario base ya liquidado.</small></div>
+<div class="dl-field"><label for="paid-{{ line.id }}">Días remunerados (mensualero)</label><input id="paid-{{ line.id }}" name="days_paid" type="number" min="0" max="30" step="1" value="{{ detail.days_paid if detail and detail.days_paid is not none else '' }}"><small>Independiente de las jornadas reales; mes completo, hasta 30. Dejar vacío para registros sin dato separado.</small></div>
 <div class="dl-field"><label for="hours-{{ line.id }}">Horas ordinarias efectivas</label><input id="hours-{{ line.id }}" name="hours_worked" type="number" min="0" max="744" step="0.01" value="{{ detail.hours_worked if detail else '' }}"><small>Dato real de asistencia, no estimado.</small></div>
 <div class="dl-field"><label for="method-{{ line.id }}">Forma de pago</label><input id="method-{{ line.id }}" name="payment_method" maxlength="60" value="{{ detail.payment_method if detail else '' }}" placeholder="Efectivo, transferencia..."></div>
 <div class="dl-field"><label for="start-{{ line.id }}">Desde</label><input id="start-{{ line.id }}" name="period_start" type="date" value="{{ detail.period_start.isoformat() if detail and detail.period_start else '' }}"></div>
@@ -55,6 +102,8 @@
  const search=document.getElementById("payroll-line-search"), review=document.getElementById("payroll-review-only"), count=document.getElementById("payroll-visible-count");
  if(!search||!review||!count)return;
  const rows=[...document.querySelectorAll("[data-payroll-person]")];
+ document.querySelectorAll("[data-payroll-close-reop], [data-payroll-calendar-confirm]").forEach(control=>{const eventName=control.tagName==="FORM"?"submit":"click";control.addEventListener(eventName,event=>{if(document.querySelector("[data-payroll-bulk-download][aria-disabled=true]")){event.preventDefault();window.alert("Guardá los cambios individuales antes de continuar.");}});});
+ document.querySelectorAll("[data-calendar-fill]").forEach(button=>button.addEventListener("click",()=>{const form=button.closest("form");const fields={period_start:"start",period_end:"end",days_worked:"days",days_paid:"paid",hours_worked:"hours"};for(const [name,key] of Object.entries(fields)){const input=form.elements.namedItem(name);if(input&&!input.value)input.value=button.dataset[key];}form.dispatchEvent(new Event("input",{bubbles:true}));}));
  const normalize=value=>value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
  function filter(){const term=normalize(search.value.trim());let visible=0;for(const row of rows){row.hidden=!(normalize(row.dataset.employeeSearch||"").includes(term)&&(!review.checked||row.dataset.review==="yes"));if(!row.hidden)visible++;}count.textContent=visible+" de "+rows.length+" funcionarios";}
  search.addEventListener("input",filter);review.addEventListener("change",filter);filter();

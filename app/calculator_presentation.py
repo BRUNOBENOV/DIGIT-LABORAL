@@ -14,7 +14,7 @@ def quick_steps(kind):
             f for f in relationship["fields"] if f["name"] in contract_names])
         sections = [
             ("Datos base", "Salario, fechas y motivo", [base]),
-            ("Indemnización y preaviso", "Días automáticos y régimen revisado", [contract, groups["Indemnización y preaviso"]]),
+            ("Indemnización y preaviso", "Días automáticos y régimen revisado", [contract, groups["Antigüedad reconocida · continuidad documentada"], groups["Indemnización y preaviso"]]),
             ("Vacaciones y aguinaldo", "Días reconocidos y remuneración anual", [groups["Vacaciones pendientes"], groups["Aguinaldo"]]),
             ("Aportes y descuentos", "IPS, otros haberes y retenciones", [groups["Otros haberes"], groups["Aportes y descuentos"]]),
         ]

@@ -6295,7 +6295,23 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             vacation = verify_selection(db,db.get(Employee,item.employee_id),saved_inputs)
             if vacation and saved_results.get("vacation_provenance")!={k:vacation[k] for k in ("rows","simple","double","fingerprint")}:
                 raise ValueError("El respaldo vacacional cambió.")
-            current = annotate_annual(professional_calculate(saved_inputs, judicial_evidence_verified=judicial is not None), annual)
+            recognized_start = None
+            if saved_results.get("seniority_provenance") is not None:
+                from .recognized_seniority import verify_monetary_seniority
+                from .employment_period_service import periods_for_employee, validate_professional_period
+                worker = db.get(Employee,item.employee_id)
+                if not worker or worker.company_id!=item.company_id or saved_inputs.get("kind")!="settlement":
+                    raise ValueError("La antigüedad reconocida no corresponde al cálculo.")
+                link = validate_professional_period(db,worker,saved_inputs)
+                if not link:
+                    raise ValueError("Falta vínculo de antigüedad reconocida.")
+                evidence = verify_monetary_seniority(db,worker,link,periods_for_employee(db,worker.id),saved_inputs)
+                if not evidence or evidence!=saved_results["seniority_provenance"]:
+                    raise ValueError("La evidencia de antigüedad o pagos previos cambió.")
+                recognized_start=date.fromisoformat(evidence["recognized_start"])
+            elif item.status not in {"Aprobado","Validado"} and saved_inputs.get("kind")=="settlement" and saved_inputs.get("seniority_reviewed")=="on":
+                raise ValueError("Falta respaldo de la antigüedad reconocida en el resultado; volvé a calcular.")
+            current = annotate_annual(professional_calculate(saved_inputs, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), annual)
         except (ProfessionalCalculationError, ValueError, TypeError) as exc:
             raise HTTPException(409, "No se pudo volver a validar la liquidación con sus entradas guardadas.") from exc
         if saved_inputs.get("kind") == "settlement" and current.get("partial"):
@@ -7904,6 +7920,54 @@ def report_page_export(
 
 
 
+@app.get("/app/payrolls/{payroll_id}/documentacion.zip")
+def payroll_company_documents(
+    payroll_id: int,
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa")),
+    db: Session = Depends(get_db),
+):
+    """Internal employer package, all employees, never a REOP/REI export."""
+    from .calculator_routes import payroll_result
+    from .liquidation_export import build_liquidation_pdf
+    payroll = db.get(Payroll, payroll_id)
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if payroll.status != "Cerrada":
+        raise HTTPException(409, "Cerrá la nómina antes de descargar el paquete empresarial definitivo.")
+    lines = list(db.scalars(select(PayrollLine).join(Employee, Employee.id == PayrollLine.employee_id)
+        .where(PayrollLine.payroll_id == payroll.id, Employee.company_id == payroll.company_id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
+    if not lines or len(lines) > 500:
+        raise HTTPException(422, "Para descargar el paquete se requieren entre 1 y 500 funcionarios.")
+    details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
+    from .mixed_payroll_draft import is_mixed_line
+    if any(is_mixed_line(line) for line in lines):
+        raise HTTPException(409, "La nómina contiene tramos consolidados; descargá los recibos originales por vínculo y los informes por separado.")
+    receipts = [(line.id, payroll_result(payroll, line, details.get(line.id))) for line in lines]
+    keys = ("planilla-de-pago", "orden-pago-salarial", "costo-laboral-mensual", "asistencia-nomina")
+    metadata = {"Empresa": payroll.company.legal_name, "Período": payroll.period, "Estado": payroll.status,
+                "Funcionario": "Todos (IPS Sí y No)", "Emitido": current_paraguay_date().strftime("%d/%m/%Y")}
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for key in keys:
+            spec = get_report(key)
+            rows, count = _all_report_export_rows(db, spec, [payroll.company_id], payroll.company_id,
+                                                  None, "", "Cerrada", None, payroll.period, "employee")
+            if count != len(lines):
+                raise HTTPException(409, "El informe no coincide con el conjunto de la nómina.")
+            archive.writestr(key + ".xlsx", make_xlsx(spec, rows, metadata=metadata))
+            archive.writestr(key + ".pdf", make_pdf(spec, rows, payroll.company.legal_name, metadata=metadata))
+        for line_id, result in receipts:
+            archive.writestr(f"recibos/recibo-{line_id}.pdf", build_liquidation_pdf(result))
+        archive.writestr("LEEME.txt", "Documentación interna de nómina cerrada. Incluye todos los funcionarios. No acredita pago, firma ni presentación oficial. Los aportes faltantes se dejan sin dato. REOP y REI se preparan por separado con sus propios filtros.")
+    write_audit(db, user, "descargar", "documentacion_nomina", str(payroll.id), f"funcionarios={len(lines)}")
+    db.commit()
+    return Response(output.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="documentacion-nomina-{payroll.id}-{payroll.period}.zip"',
+        "Cache-Control": "private, no-store"})
+
+
 # Submódulo dedicado de recibos internos de liquidación salarial.
 _SALARY_REPORT_TYPES = ("salary", "suite_salary")
 
@@ -8098,6 +8162,14 @@ def prepare_reop_salary_submission(
     )
 
     item, company, employee = _salary_report_record(db, user, calculation_id)
+    from .employment_period_service import periods_for_employee,payroll_period_intersections
+    try:
+        first=date.fromisoformat(item.reference_period+"-01")
+        last=first.replace(day=calendar.monthrange(first.year,first.month)[1])
+        if len(payroll_period_intersections(periods_for_employee(db,employee.id),first,last))>1:
+            raise ValueError("El mes contiene varios vínculos; requiere comunicación oficial conciliada por tramo.")
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
     if (item.status or "").strip() not in {"Aprobado", "Validado"}:
         raise HTTPException(409, "Solo se puede preparar una comunicación REOP a partir de un cálculo aprobado o validado.")
     if json_dict(item.result_json).get("external_rectification_provenance"):
@@ -8680,10 +8752,21 @@ def create_payroll(
     selected_periods = {}
     scoped_salaries = {}
     selected_links = {}
+    mixed_sources = {}
     from .salary_history import scoped_payroll_salary
+    from .mixed_payroll_sources import employee_mixed_receipt_inventory
+    from .mixed_payroll_draft import mixed_line_values
+    from .salary_data import official_salary_period_submitted
     try:
         for employee in employees:
-            link = payroll_scope(db, employee, period_start, period_end, periods=period_groups.get(employee.id, []))
+            links = period_groups.get(employee.id, [])
+            if len(payroll_period_intersections(links,period_start,period_end))>1:
+                if official_salary_period_submitted(db,company_id,period):
+                    raise ValueError("El período mixto ya fue presentado; requiere conciliación oficial independiente.")
+                inventory=employee_mixed_receipt_inventory(db,employee,links,period_year,period_month)
+                mixed_sources[employee.id]=mixed_line_values(inventory,employee)
+                continue
+            link = payroll_scope(db, employee, period_start, period_end, periods=links)
             if link is not None:
                 selected_periods[employee.id] = link.id
                 selected_links[employee.id] = link
@@ -8722,6 +8805,15 @@ def create_payroll(
         raise HTTPException(409,f"{employee.full_name}: {exc}") from exc
     salary_review_warnings = []
     for employee in employees:
+        if employee.id in mixed_sources:
+            values,detail,allocations=mixed_sources[employee.id]
+            line=PayrollLine(payroll_id=payroll.id,**values)
+            db.add(line)
+            db.flush()
+            db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
+            sources=", ".join("#"+str(row["receipt_id"]) for row in allocations)
+            salary_review_warnings.append(f"{employee.full_name}: nómina mixta de recibos aprobados {sources}; no emitir otro pago ni comunicación automática.")
+            continue
         if employee.id in partial_sources:
             values,detail,source_id=partial_sources[employee.id]
             line=PayrollLine(payroll_id=payroll.id,**values)
@@ -8757,6 +8849,9 @@ def create_payroll(
     recalculate_payroll(db, payroll)
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
     for line in payroll_lines:
+        # Mixed receipts are an internal accounting consolidation only.
+        if line.employee_id in mixed_sources:
+            continue
         period_payload = {"employment_period_id": selected_periods[line.employee_id]} if line.employee_id in selected_periods else {}
         ensure_compliance_event(
             db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REOP", event_type="Liquidación salarial",
@@ -8786,7 +8881,60 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     from .payroll_review import review_payroll
     review = review_payroll(db, payroll, lines, details)
-    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9))
+    from .payroll_calendar import proposals_for_payroll, proposal_digest
+    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
+                  calendar_proposals=proposals, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
+
+
+@app.post("/app/payrolls/{payroll_id}/confirm-calendar")
+def confirm_payroll_calendar(
+    payroll_id: int,
+    calendar_digest: Annotated[str, Form()],
+    payment_method: Annotated[str, Form()],
+    confirmed: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(get_db),
+):
+    from .payroll_calendar import proposals_for_payroll, proposal_digest
+    from .payroll_review import review_payroll
+    from .official_salary_import import reop_payment_code, REOP_PAYMENT_LABELS
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if payroll.status == "Cerrada":
+        raise HTTPException(409, "No se modifica una nómina cerrada.")
+    method = reop_payment_code(payment_method)
+    if confirmed != "si" or not method:
+        raise HTTPException(422, "Confirmá asistencia real y medio de pago de los funcionarios propuestos.")
+    lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
+    details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
+    review = review_payroll(db, payroll, lines, details)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    if not proposals or proposal_digest(proposals) != calendar_digest:
+        raise HTTPException(409, "La propuesta cambió. Volvé a abrir la nómina antes de confirmar.")
+    if current_paraguay_date() < date.fromisoformat(next(iter(proposals.values()))["end"]):
+        raise HTTPException(409, "El mes todavía no terminó; la asistencia prevista no puede confirmarse como efectiva.")
+    employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
+    if not employer_rate.is_finite() or not 0 <= employer_rate <= 100:
+        raise HTTPException(422, "Tasa patronal IPS inválida.")
+    for line in lines:
+        p = proposals.get(line.id)
+        if p is None:
+            continue
+        if line.employee.ips_contributor and line.ips_base is None:
+            raise HTTPException(409, "Falta base IPS guardada; revisá los importes antes de confirmar.")
+        db.add(PayrollComplianceDetail(payroll_line_id=line.id,
+            period_start=date.fromisoformat(p["start"]), period_end=date.fromisoformat(p["end"]),
+            days_worked=p["days"], days_paid=p["paid"], hours_worked=p["hours"],
+            payment_method=REOP_PAYMENT_LABELS[method],
+            employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
+        write_audit(db, user, "confirmar_calendario", "linea_liquidacion", str(line.id),
+                    f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}.")
+    db.commit()
+    return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(proposals)}", status_code=303)
 
 
 @app.post("/app/payrolls/{payroll_id}/lines/{line_id}")
@@ -8806,6 +8954,7 @@ def update_payroll_line(
     ips_basis_note: Annotated[str, Form()] = "",
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
+    days_paid: Annotated[str | None, Form()] = None,
     hours_worked: Annotated[str, Form()] = "",
     payment_method: Annotated[str, Form()] = "",
     period_start: Annotated[str, Form()] = "",
@@ -8819,6 +8968,9 @@ def update_payroll_line(
         raise HTTPException(404)
     if payroll.status == "Cerrada":
         raise HTTPException(409, "La liquidación está cerrada.")
+    from .mixed_payroll_draft import is_mixed_line
+    if is_mixed_line(line):
+        raise HTTPException(409, "La línea mixta procede de recibos aprobados; no se edita manualmente.")
 
     earning_values = {
         "base_salary": base_salary,
@@ -8845,6 +8997,18 @@ def update_payroll_line(
         if not 0 <= days_value <= calendar_days:
             raise HTTPException(422, f"Las jornadas trabajadas deben estar entre 0 y {calendar_days} para el mes liquidado.")
 
+    paid_value = None
+    if days_paid is not None and days_paid.strip():
+        try:
+            paid_value = int(days_paid)
+            if not 0 <= paid_value <= 30:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "Los días remunerados deben estar entre 0 y 30.") from None
+        from .payroll_calendar import monthly_salary_type
+        profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id == line.employee_id))
+        if not monthly_salary_type(profile.salary_type if profile else line.employee.payment_frequency):
+            raise HTTPException(422, "Los días remunerados independientes corresponden a mensualeros.")
     hours_value = None
     if str(hours_worked).strip():
         try:
@@ -8932,7 +9096,7 @@ def update_payroll_line(
     line.net = net
 
     detail = db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id == line.id))
-    if detail is None and (days_value is not None or hours_value is not None or payment_method.strip() or start_value):
+    if detail is None and (days_value is not None or hours_value is not None or paid_value is not None or payment_method.strip() or start_value):
         if days_value is None:
             raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
         detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=days_value, hours_worked=0, payment_method="")
@@ -8946,6 +9110,12 @@ def update_payroll_line(
             raise HTTPException(422, "Las jornadas exceden las fechas efectivas declaradas.")
         if effective_hours > Decimal(effective_days) * 24:
             raise HTTPException(422, "Las horas ordinarias no son compatibles con las jornadas declaradas.")
+        if days_paid is not None:
+            if paid_value is not None and (effective_start != month_start or effective_end != month_end or line.employee.admission_date > month_start or (line.employee.termination_date and line.employee.termination_date < month_end)):
+                raise HTTPException(422, "Para meses parciales utilizá el recibo individual aprobado con respaldo de días.")
+            if paid_value is not None and (not start_value and not (detail.period_start and detail.period_end)):
+                raise HTTPException(422, "Confirmá las fechas completas antes de guardar los días remunerados.")
+            detail.days_paid = paid_value
         if days_value is not None:
             detail.days_worked = days_value
         if hours_value is not None:
@@ -8974,6 +9144,7 @@ def update_payroll_line(
 def payroll_status(
     payroll_id: int,
     status_value: Annotated[str, Form(alias="status")],
+    next_step: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
@@ -9001,6 +9172,46 @@ def payroll_status(
         review = review_payroll(db, payroll, lines, details)
         if review["conflicts"]:
             raise HTTPException(409, "Existen discrepancias de importes, vínculos o asistencia. Revisá las líneas marcadas antes de cerrar la nómina.")
+        from .models import EmploymentPayrollReconciliation
+        from .payroll_period_reconciliation import payroll_snapshot,eligible_intervals,validate_saved_allocation
+        for line in lines:
+            allocations=review.get("mixed_allocations",{}).get(line.id)
+            if allocations:
+                snapshot=payroll_snapshot(line,payroll)
+                try:
+                    validate_saved_allocation(snapshot,allocations,eligible_intervals(db,line.employee,payroll.period))
+                except ValueError as exc:
+                    raise HTTPException(409,str(exc)) from exc
+                if db.scalar(select(EmploymentPayrollReconciliation.id).where(
+                    EmploymentPayrollReconciliation.payroll_line_id==line.id)) is not None:
+                    raise HTTPException(409,"Ya existe un respaldo de conciliación para la línea mixta.")
+                db.add(EmploymentPayrollReconciliation(payroll_line_id=line.id,
+                    snapshot_json=json.dumps(snapshot,sort_keys=True),
+                    allocations_json=json.dumps(allocations,sort_keys=True),
+                    reason="Consolidación de recibos aprobados; "+line.ips_basis_note,
+                    created_by=user.email))
+                write_audit(db,user,"cerrar_nomina_mixta","liquidacion_mensual",str(payroll.id),
+                    f"Línea #{line.id}; "+line.ips_basis_note+"; sin nuevo pago ni comunicación.")
+        if next_step == "reop":
+            from .official_salary_import import reop_payment_code
+            from .approved_salary_import import salary_export_employee_eligible
+            first = date.fromisoformat(payroll.period + "-01")
+            last = date(first.year, first.month, calendar.monthrange(first.year, first.month)[1])
+            if current_paraguay_date() < last:
+                raise HTTPException(409, "El período no terminó. No se puede confirmar asistencia futura para REOP.")
+            eligible = [line for line in lines if salary_export_employee_eligible(line.employee, "REOP")]
+            if not eligible:
+                raise HTTPException(409, "No hay funcionarios elegibles para REOP (IPS Sí).")
+            for line in eligible:
+                detail = details.get(line.id)
+                if (detail is None or not detail.period_start or not detail.period_end
+                        or not first <= detail.period_start <= detail.period_end <= last
+                        or detail.period_start < line.employee.admission_date
+                        or (line.employee.termination_date and detail.period_end > line.employee.termination_date)
+                        or not 0 <= detail.days_worked <= (detail.period_end-detail.period_start).days+1
+                        or detail.hours_worked is None or not 0 <= detail.hours_worked <= detail.days_worked * 24
+                        or not reop_payment_code(detail.payment_method)):
+                    raise HTTPException(409, "Completá y guardá los datos reales de asistencia, fechas y pago de todos los funcionarios elegibles antes de cerrar para REOP.")
         recalculate_payroll(db, payroll)
     payroll.status = status_value
     if status_value == "Cerrada":
@@ -9008,6 +9219,8 @@ def payroll_status(
         payroll.reviewed_by = user.email
     write_audit(db, user, "actualizar_estado", "liquidacion_mensual", str(payroll.id), status_value)
     db.commit()
+    if status_value == "Cerrada" and next_step == "reop":
+        return RedirectResponse(f"/app/compliance/salary-import?company_id={payroll.company_id}&period={payroll.period}&authority=REOP&source_type=payroll", status_code=303)
     return RedirectResponse(f"/app/payrolls/{payroll_id}", status_code=303)
 
 
