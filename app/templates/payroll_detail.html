@@ -55,7 +55,7 @@
 <section class="dl-payroll-review" id="calendar-assistance" aria-label="Automatización mensual">
 <h2>Completar asistencia del mes</h2>
 <form method="get" action="/app/payrolls/{{ payroll.id }}#calendar-assistance" class="dl-payroll-review-controls" aria-label="Horario de referencia de nómina">
-<label>Jornada de referencia <select name="schedule_choice">{% for val,label in [('legajo','Según legajo · referencia automática'),('48','48 h/semana · lunes a sábado 8 h'),('44','44 h/semana · lunes a viernes 8 h, sábado 4 h'),('40','40 h/semana · lunes a viernes 8 h')] %}<option value="{{ val }}" {{ 'selected' if schedule_choice == val }}>{{ label }}</option>{% endfor %}</select></label><button type="submit" class="dl-button dl-outline">Actualizar propuesta</button>
+<label>Jornada de referencia <select name="schedule_choice">{% for val,label in [('legajo','Según legajo · si falta horario, referencia 48 h'),('48','48 h/semana · lunes a sábado 8 h'),('44','44 h/semana · lunes a viernes 8 h, sábado 4 h'),('40','40 h/semana · lunes a viernes 8 h')] %}<option value="{{ val }}" {{ 'selected' if schedule_choice == val }}>{{ label }}</option>{% endfor %}</select></label><button type="submit" class="dl-button dl-outline">Actualizar propuesta</button>
 </form><p class="dl-caption">No modifica los legajos. Se conservan horarios confirmados, turnos especiales, novedades y datos guardados.</p>
 {% if calendar_proposals %}
 <p><b>{{ calendar_proposals|length }} de {{ lines|length }} funcionarios</b> tienen fechas, jornadas, días remunerados y horas propuestas. Los campos se precargan en sus fichas sin guardar ni declarar asistencia.</p>
@@ -80,22 +80,22 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <input type="hidden" name="reference_digest" value="{{ calendar_reference_digest }}">
 <input type="hidden" name="schedule_choice" value="{{ schedule_choice }}">
-<p class="dl-caption">Seleccioná solo las filas cuyos datos reales hayas verificado. Efectivo es el medio sugerido por defecto; cambialo si corresponde. Los horarios especiales conservan una referencia provisional, no asistencia comprobada. Las fechas corresponden al vínculo del mes; si no corresponden, editá la ficha individual. Los importes salariales no se recalculan.</p>
-<div class="table-wrap"><table data-ui-no-enhance><thead><tr><th>Confirmar</th><th>Funcionario</th><th>Desde / hasta</th><th>Jornadas reales</th><th>Horas reales</th><th>Días remunerados (mensual)</th><th>Motivo</th></tr></thead><tbody>
+<p class="dl-caption">Seleccioná solo las filas cuyos datos reales hayas verificado. Efectivo es el medio sugerido por defecto; cambialo si corresponde. Para mensualeros sin novedades, si el horario especial no permite calcular, se propone 8 h de lunes a sábado, excluyendo domingos y feriados. Podés cambiar la jornada de referencia arriba; verificá que corresponda al turno real antes de confirmar. Las fechas corresponden al vínculo del mes; si no corresponden, editá la ficha individual. Los importes salariales no se recalculan.</p>
+<div class="table-wrap"><table data-ui-no-enhance><thead><tr><th>Confirmar</th><th>Funcionario</th><th>Desde / hasta</th><th>Jornadas propuestas / reales</th><th>Horas propuestas / reales</th><th>Días remunerados (mensual)</th><th>Motivo</th></tr></thead><tbody>
 {% for line in lines %}{% set ref = calendar_references.get(line.id) %}{% if ref %}
 <tr><td><input type="hidden" name="reference_ids" value="{{ line.id }}"><input type="checkbox" name="selected_ids" value="{{ line.id }}" aria-label="Confirmar {{ line.employee.full_name }}"></td>
 <td>{{ line.employee.full_name }}</td><td>{{ ref.start }} / {{ ref.end }}</td>
 <td><input type="number" name="reference_days" min="0" max="31" step="1" value="{{ ref.days }}" aria-label="Jornadas {{ line.employee.full_name }}"></td>
 <td><input type="number" name="reference_hours" min="0" max="744" step="0.01" value="{{ ref.hours }}" aria-label="Horas {{ line.employee.full_name }}"></td>
 <td><input type="number" name="reference_paid" min="0" max="30" step="1" value="{{ ref.paid }}" aria-label="Días remunerados {{ line.employee.full_name }}"></td>
-<td><small>{{ calendar_reasons.get(line.id, '') }}</small></td></tr>
+<td><small>{{ ref.schedule_source or calendar_reasons.get(line.id, '') }}</small></td></tr>
 {% endif %}{% endfor %}</tbody></table></div>
 <div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-select-ready-references>Seleccionar filas con jornadas y horas</button><label>Medio real de pago de las filas seleccionadas <select name="payment_method" required><option value="1" selected>Efectivo</option><option value="2">Cheque</option><option value="3">Banco / transferencia</option><option value="4">Giro</option></select></label></div>
 <label><input type="checkbox" name="confirmed" value="si" required> Confirmo que las fechas, modalidad, jornadas, horas, días remunerados (si corresponden) y medio de pago de todas las filas seleccionadas son reales.</label>
 <div class="dl-actions"><button type="submit" class="dl-button">Guardar asistencia seleccionada en bloque</button></div>
 </form></details>
 {% endif %}{% endif %}
-{% if calendar_reasons %}<details {% if not calendar_proposals %}open{% endif %}><summary>{{ calendar_reasons|length }} funcionarios sin propuesta · Ver motivos</summary><ul>{% for line in lines %}{% if calendar_reasons.get(line.id) %}<li>{{ line.employee.full_name }}: {{ calendar_reasons[line.id] }}</li>{% endif %}{% endfor %}</ul></details>{% endif %}
+{% if calendar_reasons %}<details {% if not calendar_proposals %}open{% endif %}><summary>{{ calendar_reasons|length }} funcionarios fuera de la confirmación ordinaria · Ver motivos</summary><ul>{% for line in lines %}{% if calendar_reasons.get(line.id) %}<li>{{ line.employee.full_name }}: {{ calendar_reasons[line.id] }}</li>{% endif %}{% endfor %}</ul></details>{% endif %}
 </section>
 {% endif %}
 <div class="dl-payroll-people-head" id="payroll-people"><h2>Funcionarios <span>{{ lines|length }}</span></h2><p class="dl-caption">Guardá y revisá asistencia y descuentos antes de emitir los recibos.</p></div>
@@ -110,7 +110,7 @@
 {% set ref = calendar_references.get(line.id) if user.role in ['administrador','contador','auxiliar'] else none %}
 {% set auto_ref = ref if calendar_period_complete else none %}
 {% set prefill = auto or auto_ref %}
-{% if ref %}<div class="dl-payroll-review-controls"><span>Período sugerido: {{ ref.start }} — {{ ref.end }}{% if ref.paid != '' %} · {{ ref.paid }} días remunerados{% endif %}{% if ref.hours != '' %} · {{ ref.hours }} h previstas{% endif %}</span>{% if auto_ref %}<small>Datos precargados como referencia; verificá las jornadas, las horas y el medio de pago antes de confirmar.</small>{% else %}<small>Referencia del mes en curso; no equivale a asistencia efectiva.</small>{% endif %}</div>{% endif %}
+{% if ref %}<div class="dl-payroll-review-controls"><span>Período sugerido: {{ ref.start }} — {{ ref.end }}{% if ref.paid != '' %} · {{ ref.paid }} días remunerados{% endif %}{% if ref.hours != '' %} · {{ ref.hours }} h previstas{% endif %}</span>{% if ref.schedule_source %}<small>{{ ref.schedule_source }}</small>{% endif %}{% if auto_ref %}<small>Datos precargados como referencia; verificá las jornadas, las horas y el medio de pago antes de confirmar.</small>{% else %}<small>Referencia del mes en curso; no equivale a asistencia efectiva.</small>{% endif %}</div>{% endif %}
 {% if proposal and not calendar_can_confirm %}<p class="dl-caption">Calendario previsto: {{ proposal.start }} a {{ proposal.end }} · {{ proposal.paid }} días remunerados · {{ proposal.days }} jornadas · {{ proposal.hours }} h. La asistencia efectiva se confirma al finalizar el mes.</p>{% endif %}
 {% if auto %}
 <div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-calendar-fill data-start="{{ proposal.start }}" data-end="{{ proposal.end }}" data-days="{{ proposal.days }}" data-paid="{{ proposal.paid }}" data-hours="{{ proposal.hours }}">Usar calendario del mes</button><small>Valores precargados del calendario; verificá modalidad, horario, asistencia y medio de pago antes de guardar.</small></div>
