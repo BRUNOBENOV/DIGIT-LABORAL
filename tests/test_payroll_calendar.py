@@ -105,9 +105,11 @@ def test_legacy_unknown_profile_autofill_and_known_jornalero_excluded(web_case, 
     for name,value in {"period_start":"2026-11-01","period_end":"2026-11-30","days_paid":"30","days_worked":"25","hours_worked":"200"}.items():
         assert form.select_one(f'[name="{name}"]')["value"]==value
     assert form.select_one('[name="calendar_line_confirmed"]')
+    assert form.select_one('[name="payment_method"]')["value"]=="Efectivo"
+    assert soup.select_one('form[data-payroll-calendar-confirm] select[name="payment_method"] option[selected]')["value"]=="1"
     assert "Modalidad no mensual o contrato parcial." in response.text
     other_form=soup.select_one(f'form[action="{path}/lines/{lines[1].id}"]')
-    for name,value in {"period_start":"2026-11-01","period_end":"2026-11-30","days_paid":"","days_worked":"","hours_worked":"","payment_method":""}.items():
+    for name,value in {"period_start":"2026-11-01","period_end":"2026-11-30","days_paid":"","days_worked":"","hours_worked":"","payment_method":"Efectivo"}.items():
         assert other_form.select_one(f'[name="{name}"]')["value"]==value
     assert other_form.select_one('[name="calendar_line_confirmed"]').has_attr("required")
     assert db.query(PayrollComplianceDetail).count()==0
@@ -286,3 +288,35 @@ def test_collective_reference_confirmation_is_atomic_and_preserves_amounts(web_c
     assert [(d.days_worked,d.hours_worked,d.days_paid) for d in details]==[(20,160,None),(22,176,None)]
     assert [line.net for line in lines]==[1000000,910000]
     assert client.post(url,data=data | {"confirmed":"si"}).status_code==409
+
+
+def test_legacy_schedule_intervals_recover_missing_daily_hours():
+    from types import SimpleNamespace as N
+    from app.payroll_calendar import recorded_daytime_hours, standard_schedule_proposal, daytime_shift
+    schedule = "Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: 00:00–00:00"
+    assert recorded_daytime_hours(schedule) == 8
+    assert daytime_shift("Jornada diurna")
+    assert not daytime_shift("Nocturno")
+    p, provisional = standard_schedule_proposal("2026-11", N(daily_hours=9, weekly_hours=44, work_schedule=schedule), "diurno", "legajo")
+    assert provisional and p["hours"] == 184
+    assert recorded_daytime_hours("Mañana: 07:00–12:00 · Tarde: 11:00–15:00") is None
+
+
+def test_special_shift_reference_does_not_join_ordinary_bulk():
+    from datetime import date
+    from types import SimpleNamespace as N
+    from app.payroll_calendar import calendar_reference_fields, proposals_for_payroll
+    class DB:
+        def scalars(self, statement):
+            return [N(employee_id=1, salary_type="Mensual", shift="Nocturno", daily_hours=7,
+                      weekly_hours=42, work_schedule="Noche: 22:00–05:00")]
+    payroll=N(status="Borrador",period="2026-11",company_id=1)
+    worker=N(id=1,company_id=1,payment_frequency="Mensual",admission_date=date(2020,1,1),
+             termination_date=None,contract_type="Tiempo indefinido")
+    line=N(id=1,employee_id=1,employee=worker,absences_discount=0,other_discount=0)
+    review={"sources":{},"conflicts":[],"issues":{},"attendance_review":set()}
+    proposals=proposals_for_payroll(DB(),payroll,[line],{},review)
+    assert not proposals
+    ref=calendar_reference_fields(DB(),payroll,[line],{},review,proposals)[1]
+    assert ref["days"]==25 and ref["hours"]==175 and ref["paid"]==30
+    assert calendar_reference_fields(DB(),payroll,[line],{1:object()},review,proposals)=={}
