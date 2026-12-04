@@ -7,13 +7,14 @@ from .official_salary_import import REOP_PAYMENT_LABELS
 from .reop_ledger import gross_income
 
 
-def group_import_errors(errors: list[str], company_id: int) -> list[dict]:
+def group_import_errors(errors: list[str], company_id: int, *, payroll_attendance_url: str = "") -> list[dict]:
     groups: dict[str, dict] = {}
     for error in errors:
         match = re.match(r"(.+?) \((?:legajo [^)]+|cálculo #\d+)\): (.+)", error)
         reason = match[2] if match else error
         if reason.rstrip(".") in {"seleccioná la forma de pago real para este trabajador",
-                                  "falta una forma de pago reconocida en el salario guardado"}:
+                                  "falta una forma de pago reconocida en el salario guardado",
+                                  "forma de pago inválida o sin confirmar"}:
             reason = "Falta indicar la forma de pago."
         group = groups.setdefault(reason, {"message": reason, "workers": [], "action": "", "url": ""})
         if match and match[1] not in group["workers"]:
@@ -21,9 +22,9 @@ def group_import_errors(errors: list[str], company_id: int) -> list[dict]:
         if "patronal" in reason.casefold():
             group.update(action="Completar patronal", url=f"/app/companies/{company_id}?open=editCompanyModal")
         elif "forma de pago" in reason.casefold():
-            group.update(action="Revisar formas de pago", url="#pagos-reop")
-        elif any(word in reason.casefold() for word in ("horas", "jornadas", "fechas del período")):
-            group.update(action="Revisar asistencia", url="#asistencia-exportacion")
+            group.update(action="Completar asistencia y pago" if payroll_attendance_url else "Revisar formas de pago", url=payroll_attendance_url or "#pagos-reop")
+        elif any(word in reason.casefold() for word in ("horas", "jornadas", "fechas del período", "haberes sin detalle")):
+            group.update(action="Completar asistencia" if payroll_attendance_url else "Revisar asistencia", url=payroll_attendance_url or "#asistencia-exportacion")
     return list(groups.values())
 
 
@@ -31,10 +32,15 @@ def reviewed_workers(rows: list[list], employees: list, errors: list[str], autho
     by_document = {str(employee.document_number).strip(): employee for employee in employees}
     workers = []
     for row in rows:
-        document = str(row[1] if authority == "REOP" else row[2])
+        document = str((row[1] if authority == "REOP" else row[2]) or "").strip()
         employee = by_document.get(document)
-        name = employee.full_name if employee else document
+        name = employee.full_name if employee else document or "Trabajador sin identificación"
         warnings = [error for error in errors if error.startswith(name + " (")]
+        if not document:
+            warnings.append("No se pudo identificar al trabajador en esta fila.")
+        elif authority == "REOP" and (row[2] is None or row[3] is None):
+            if not warnings:
+                warnings.append("Faltan datos de asistencia del trabajador.")
         salary = row[9] if authority == "REOP" else row[10]
         # Vista previa REOP: el salario básico es solo una de las 15 columnas
         # de ingresos (índices 9..23). Mostrar el total bruto que realmente
