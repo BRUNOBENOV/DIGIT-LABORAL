@@ -106,6 +106,10 @@ def test_legacy_unknown_profile_autofill_and_known_jornalero_excluded(web_case, 
         assert form.select_one(f'[name="{name}"]')["value"]==value
     assert form.select_one('[name="calendar_line_confirmed"]')
     assert "Modalidad no mensual o contrato parcial." in response.text
+    other_form=soup.select_one(f'form[action="{path}/lines/{lines[1].id}"]')
+    for name,value in {"period_start":"2026-11-01","period_end":"2026-11-30","days_paid":"","days_worked":"","hours_worked":"","payment_method":""}.items():
+        assert other_form.select_one(f'[name="{name}"]')["value"]==value
+    assert other_form.select_one('[name="calendar_line_confirmed"]').has_attr("required")
     assert db.query(PayrollComplianceDetail).count()==0
     proposals=proposals_for_payroll(db,payroll,lines,{},review_payroll(db,payroll,lines,{}))
     assert list(proposals)==[lines[0].id] and proposals[lines[0].id]["assumed_profile"]
@@ -116,6 +120,20 @@ def test_legacy_unknown_profile_autofill_and_known_jornalero_excluded(web_case, 
     assert db.query(PayrollComplianceDetail).count()==1
     assert worker.payment_frequency=="No especificado"
     assert db.query(PayrollComplianceDetail).one().days_paid==30
+    # No full proposals remain, but the independent reference must still prefill.
+    page=client.get(path)
+    assert page.status_code==200,page.text
+    form=BeautifulSoup(page.text,"html.parser").select_one(f'form[action="{path}/lines/{lines[1].id}"]')
+    assert form.select_one('[name="period_start"]')["value"]=="2026-11-01"
+    assert form.select_one('[name="period_end"]')["value"]=="2026-11-30"
+    assert form.select_one('[name="calendar_line_confirmed"]').has_attr("required")
+    assert db.query(PayrollComplianceDetail).count()==1
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,11,15))
+    page=client.get(path)
+    form=BeautifulSoup(page.text,"html.parser").select_one(f'form[action="{path}/lines/{lines[1].id}"]')
+    assert form.select_one('[name="period_start"]')["value"]==""
+    assert not form.select_one('[name="calendar_line_confirmed"]')
+    assert db.query(PayrollComplianceDetail).count()==1
 
 
 def test_zero_night_placeholders_are_not_night_work():
