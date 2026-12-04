@@ -84,6 +84,31 @@ def normalize_schedule_choice(value):
     return str(value) if str(value) in {"40", "44", "48"} else "legajo"
 
 
+def standard_schedule_proposal(period, profile, shift, schedule_choice):
+    """Use recorded standard schedules; missing hours get a clearly provisional reference."""
+    daily = profile.daily_hours if profile else 8
+    weekly = profile.weekly_hours if profile else 48
+    common = schedule_choice != "legajo" and (not profile or unknown_profile_value(shift))
+    if common:
+        return calendar_proposal(period, 8, int(schedule_choice)), True
+    try:
+        return calendar_proposal(period, daily, weekly), False
+    except (ValueError, TypeError):
+        # An explicit common schedule is a user-selected reference, never a legajo edit.
+        if schedule_choice != "legajo":
+            return calendar_proposal(period, 8, int(schedule_choice)), True
+        # Imported zero/blank fields are missing evidence, not a confirmed zero-hour schedule.
+        missing_daily = daily in (None, "", 0)
+        missing_weekly = weekly in (None, "", 0)
+        if not (missing_daily or missing_weekly):
+            raise
+        if missing_daily:
+            daily = 8
+        if missing_weekly:
+            weekly = 6 * daily
+        return calendar_proposal(period, daily, weekly), True
+
+
 def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, schedule_choice="legajo"):
     if payroll.status == "Cerrada" or not lines:
         return {}
@@ -101,7 +126,6 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
     for line in lines:
         worker = line.employee
         if line.id in details:
-            reasons[line.id] = "Ya tiene datos guardados; no se sobrescriben."
             continue
         if (line.id in review["sources"] or line.id in review["conflicts"] or line.id in review.get("mixed_links", {})
                 or worker.company_id != payroll.company_id):
@@ -129,29 +153,13 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
         assumed = (not profile or unknown_profile_value(worker.payment_frequency)
                    or unknown_profile_value(profile.salary_type) or unknown_profile_value(shift))
         try:
-            daily = profile.daily_hours if profile else 8
-            weekly = profile.weekly_hours if profile else 48
-            # A common schedule is an explicit proposal, never a permanent legajo edit.
-            # Respect individually confirmed schedules; use the common reference only
-            # when the profile or the shift is unconfirmed.
-            common = schedule_choice != "legajo" and (not profile or unknown_profile_value(shift))
-            if common:
-                daily, weekly = 8, int(schedule_choice)
-            try:
-                proposal = calendar_proposal(payroll.period, daily, weekly)
-            except (ValueError, TypeError):
-                # An explicitly chosen common schedule can fill invalid/missing
-                # hours for a daytime worker, not override a valid schedule.
-                if schedule_choice == "legajo" or common:
-                    raise
-                common = True
-                proposal = calendar_proposal(payroll.period, 8, int(schedule_choice))
+            proposal, common = standard_schedule_proposal(payroll.period, profile, shift, schedule_choice)
         except (ValueError, TypeError):
             reasons[line.id] = ("Horario o calendario fuera de la cobertura automática. "
                                 "Podés seleccionar una jornada de referencia si faltan horas válidas.")
             continue
         proposal["assumed_profile"] = assumed or common
-        proposal["schedule_source"] = ("Referencia común seleccionada: confirmar horario y modalidad" if common else
+        proposal["schedule_source"] = (("Referencia común seleccionada: confirmar horario y modalidad" if schedule_choice != "legajo" else "Horario incompleto: referencia provisional, confirmar horario y modalidad") if common else
             "Referencia provisional: confirmar modalidad mensual y horario" if assumed else "Legajo: jornada diurna")
         proposals[line.id] = proposal
     return proposals
@@ -197,7 +205,7 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
             ref["paid"] = 30
             if (unknown_profile_value(shift) or shift in {"diurno", "diurna"}) and not (profile and has_night_schedule(profile.work_schedule)):
                 try:
-                    p = calendar_proposal(payroll.period, profile.daily_hours if profile else 8, profile.weekly_hours if profile else 48)
+                    p, _ = standard_schedule_proposal(payroll.period, profile, shift, schedule_choice)
                     ref.update(days=p["days"], hours=p["hours"])
                 except (ValueError, TypeError):
                     pass
