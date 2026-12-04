@@ -5,8 +5,8 @@
 {% set is_lawyer = user.role == 'abogado' %}
 <div class="home-dashboard{{ ' home-operational' if monthly_work is not none else '' }}">
   <section class="home-welcome">
-    <div class="home-welcome-copy"><span class="eyebrow">PANEL DE TRABAJO</span>
-      <h1>{% if is_company %}Tu empresa, sin vueltas{% elif is_lawyer %}Tu trabajo jurídico-laboral, ordenado{% else %}Centro de operaciones laborales{% endif %}</h1>
+    <div class="home-welcome-copy"><span class="eyebrow">Digit Laboral / Inicio</span>
+      <h1>{% if is_company %}Mi empresa{% elif is_lawyer %}Espacio jurídico{% else %}Centro de operaciones laborales{% endif %}</h1>
       <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Control mensual de empresas y salarios.{% endif %}</p>
     </div>
     <div class="home-welcome-actions"><a class="btn outline" href="/app/guia">Guía de uso</a>
