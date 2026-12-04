@@ -198,6 +198,7 @@
   <section class="import-salary-card">
     <h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}{% if errors %} · {{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %} · Verificada en Digit{% else %} · Listo para descargar{% endif %}</h2>
     <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación no se incluirán{% endif %}</p>
+    <p class="import-salary-info"><strong>Solo funcionarios con IPS Sí</strong>{% if payroll_ips_no_count is not none %} · {{ payroll_ips_no_count }} con IPS No excluidos de la nómina oficial{% endif %}{% if authority == "REI" %} · REI: únicamente activos{% endif %}.</p>
     {% if reop_assistant_id %}{% include "reop_month_review.html" %}{% endif %}
     {% if authority == 'REOP' and vacation_links %}
     <section class="import-salary-card" aria-label="Conciliación de vacaciones" style="margin:12px 0;background:#f7faff">
