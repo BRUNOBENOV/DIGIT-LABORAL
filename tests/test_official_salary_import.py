@@ -464,3 +464,27 @@ def test_preflight_reuses_patronal_lookup_per_branch_without_cross_branch_reuse(
     assert calls==[(7,"REOP"),(8,"REOP")]
     rows,errors=service.prepare_import(None,company,"2026-10","REOP",payment_code="auto")
     assert not errors and len(calls)==4  # no cache between requests
+
+
+def test_reop_rounds_extra_hour_quantity_not_saved_money(monkeypatch):
+    company, line, employee, detail = fixture_records(monkeypatch, override={
+        "overtime": 211437, "gross": 3211437, "ips_base": 3211437,
+        "ips_employee": 289029, "total_discounts": 289029, "net": 2922408,
+    })
+    detail.overtime_day = 211437
+    detail.extra_hours_documented = True
+    for exact, rounded in (("6.76665",7),("6.499999",6),("6.500000",7),("6.766651",7)):
+        detail.extra_hours = Decimal(exact)
+        rows, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="1")
+        assert not errors, errors
+        row = rows[0]
+        assert type(row[8]) is int and row[8] == rounded
+        assert row[11] == 211437 and row[25] == 289029
+        assert sum(row[9:24]) == 3211437
+        assert detail.extra_hours == Decimal(exact)
+        assert line.overtime == 211437 and line.net == 2922408
+        with zipfile.ZipFile(io.BytesIO(service.build_reop_xlsx(rows))) as z:
+            root = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            ns = {"m":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            assert root.find(".//m:c[@r='I2']/m:v",ns).text == str(rounded)
+            assert root.find(".//m:c[@r='L2']/m:v",ns).text == "211437"

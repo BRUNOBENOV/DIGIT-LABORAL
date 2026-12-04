@@ -410,7 +410,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                 ("holiday_hours", "Recargo por trabajo en feriado (100 % adicional)", Decimal("1.00"), "day", "premium"),
             )
             quantities = {
-                key: number(data, key, label, maximum="744", decimals=2)
+                key: number(data, key, label, maximum="744", decimals=6)
                 for key, label, _factor, _base_type, _payment_type in overtime_components
             }
             total_component_hours = sum(quantities.values(), ZERO)
@@ -499,7 +499,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                     )
             elif manual_overtime:
                 manual_type = str(data.get("overtime_manual_type") or "")
-                documented_hours = number(data, "overtime_manual_hours", "cantidad de horas extras manuales", maximum="744", decimals=2)
+                documented_hours = number(data, "overtime_manual_hours", "cantidad de horas extras manuales", maximum="744", decimals=6)
                 evidence = clean(data.get("overtime_manual_evidence"), 300)
                 if manual_type and manual_type not in {"day", "night"}:
                     raise CalculationError("Seleccioná una clasificación válida de horas extras manuales.", "overtime_manual_type")
