@@ -384,6 +384,13 @@ def test_closed_unpublished_payroll_can_add_only_missing_attendance(web_case, mo
     data={"csrf_token":token(client,path),"calendar_digest":proposal_digest(proposals),
           "payment_method":"1","confirmed":"si"}
     assert client.post(path+"/confirm-calendar",data=data).status_code==409
+    from app.models import IntegrationBatch
+    batch=IntegrationBatch(studio_id=company.studio_id,company_id=company.id,authority="REOP",
+        batch_type="Importación de salarios",period=payroll.period,status="Generado")
+    db.add(batch);db.commit()
+    assert client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"}).status_code==409
+    assert db.query(PayrollComplianceDetail).count()==0
+    db.delete(batch);db.commit()
     response=client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"},follow_redirects=False)
     assert response.status_code==303,response.text
     db.expire_all()
