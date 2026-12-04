@@ -72,7 +72,29 @@
 </form>{% else %}<p>Mes en curso: se pueden consultar las horas previstas, pero no confirmarlas como asistencia efectiva hasta finalizar el período.</p>{% endif %}
 <details class="dl-compact-info"><summary>Excepciones del calendario</summary><p class="dl-caption">No sustituye recibos aprobados ni datos existentes. Jornalero, vínculo parcial, novedades, horario especial y demás excepciones requieren revisión individual.</p></details>
 {% else %}<p>No hay propuestas automáticas disponibles para el período seleccionado.</p>{% endif %}
-{% if calendar_references %}<p class="dl-caption"><b>{{ calendar_references|length }} funcionarios adicionales</b> tienen fechas de referencia y, cuando corresponda, días u horas sugeridos. Los datos disponibles se precargan automáticamente en las fichas del mes finalizado. Revisá únicamente lo pendiente y confirmá los datos reales.</p>{% endif %}
+{% if calendar_references %}
+<p class="dl-caption"><b>{{ calendar_references|length }} funcionarios adicionales</b> tienen fechas y otros datos disponibles precargados. Completá únicamente los campos vacíos.</p>
+{% if calendar_period_complete %}
+<details class="dl-compact-info" open><summary>Completar y confirmar excepciones en bloque</summary>
+<form method="post" action="/app/payrolls/{{ payroll.id }}/confirm-calendar-references" data-payroll-calendar-confirm>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="reference_digest" value="{{ calendar_reference_digest }}">
+<input type="hidden" name="schedule_choice" value="{{ schedule_choice }}">
+<p class="dl-caption">Seleccioná solo las filas cuyos datos reales hayas verificado. Las fechas corresponden al vínculo del mes; si no corresponden, editá la ficha individual. Los importes salariales no se recalculan.</p>
+<div class="table-wrap"><table data-ui-no-enhance><thead><tr><th>Confirmar</th><th>Funcionario</th><th>Desde / hasta</th><th>Jornadas reales</th><th>Horas reales</th><th>Días remunerados (mensual)</th><th>Motivo</th></tr></thead><tbody>
+{% for line in lines %}{% set ref = calendar_references.get(line.id) %}{% if ref %}
+<tr><td><input type="hidden" name="reference_ids" value="{{ line.id }}"><input type="checkbox" name="selected_ids" value="{{ line.id }}" aria-label="Confirmar {{ line.employee.full_name }}"></td>
+<td>{{ line.employee.full_name }}</td><td>{{ ref.start }} / {{ ref.end }}</td>
+<td><input type="number" name="reference_days" min="0" max="31" step="1" value="{{ ref.days }}" aria-label="Jornadas {{ line.employee.full_name }}"></td>
+<td><input type="number" name="reference_hours" min="0" max="744" step="0.01" value="{{ ref.hours }}" aria-label="Horas {{ line.employee.full_name }}"></td>
+<td><input type="number" name="reference_paid" min="0" max="30" step="1" value="{{ ref.paid }}" aria-label="Días remunerados {{ line.employee.full_name }}"></td>
+<td><small>{{ calendar_reasons.get(line.id, '') }}</small></td></tr>
+{% endif %}{% endfor %}</tbody></table></div>
+<div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-select-ready-references>Seleccionar filas con jornadas y horas</button><label>Medio real de pago de las filas seleccionadas <select name="payment_method" required><option value="">Seleccionar</option><option value="1">Efectivo</option><option value="2">Cheque</option><option value="3">Banco / transferencia</option><option value="4">Giro</option></select></label></div>
+<label><input type="checkbox" name="confirmed" value="si" required> Confirmo que las fechas, modalidad, jornadas, horas, días remunerados (si corresponden) y medio de pago de todas las filas seleccionadas son reales.</label>
+<div class="dl-actions"><button type="submit" class="dl-button">Guardar asistencia seleccionada en bloque</button></div>
+</form></details>
+{% endif %}{% endif %}
 {% if calendar_reasons %}<details {% if not calendar_proposals %}open{% endif %}><summary>{{ calendar_reasons|length }} funcionarios sin propuesta · Ver motivos</summary><ul>{% for line in lines %}{% if calendar_reasons.get(line.id) %}<li>{{ line.employee.full_name }}: {{ calendar_reasons[line.id] }}</li>{% endif %}{% endfor %}</ul></details>{% endif %}
 </section>
 {% endif %}
@@ -113,6 +135,8 @@
 {% else %}<p>No hay funcionarios en esta nómina.</p>{% endfor %}</div>
 <script>
 (() => {
+ document.querySelectorAll("[data-select-ready-references]").forEach(button=>button.addEventListener("click",()=>{const form=button.closest("form");form.querySelectorAll("tbody tr").forEach(row=>{const selected=row.querySelector('[name="selected_ids"]'),days=row.querySelector('[name="reference_days"]'),hours=row.querySelector('[name="reference_hours"]');if(selected&&days&&hours)selected.checked=days.value!==""&&hours.value!==""&&days.validity.valid&&hours.validity.valid;});}));
+
  const search=document.getElementById("payroll-line-search"), review=document.getElementById("payroll-review-only"), count=document.getElementById("payroll-visible-count");
  if(!search||!review||!count)return;
  const rows=[...document.querySelectorAll("[data-payroll-person]")];
