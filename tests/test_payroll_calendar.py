@@ -400,3 +400,28 @@ def test_closed_unpublished_payroll_can_add_only_missing_attendance(web_case, mo
     assert line.net==910000 and payroll.total_net==910000
     assert client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"}).status_code==409
     assert db.query(PayrollComplianceDetail).count()==1
+
+
+def test_payroll_salary_events_exclude_ips_no_without_excluding_internal_wages(web_case):
+    from datetime import date
+    from app.models import Employee, Payroll, PayrollLine, ComplianceEvent
+    from tests.test_labor_suite import token
+    client, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2020,1,1)
+    worker.ips_contributor = True
+    worker.status = "Activo"
+    other = Employee(company_id=company.id, full_name="Sin IPS sintético", document_number="90000025",
+                     admission_date=date(2020,1,1), base_salary=3500000, ips_contributor=False, status="Activo")
+    db.add(other);db.commit()
+    csrf = token(client,"/app/payrolls")
+    response = client.post("/app/payrolls",data={"csrf_token":csrf,"company_id":str(company.id),"period":"2026-11"},follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    payroll=db.query(Payroll).filter_by(company_id=company.id,period="2026-11").one()
+    assert {line.employee_id for line in db.query(PayrollLine).filter_by(payroll_id=payroll.id)}=={worker.id,other.id}
+    events=db.query(ComplianceEvent).filter(ComplianceEvent.source_key.startswith(f"payroll:{payroll.id}:")).all()
+    assert {(event.employee_id,event.authority) for event in events}=={(worker.id,"REOP"),(worker.id,"REI")}
+    for authority,event_type in (("REOP","Liquidación salarial"),("REI","Declaración salarial")):
+        response=client.post("/app/compliance/events",data={"csrf_token":csrf,"company_id":str(company.id),
+            "employee_id":str(other.id),"authority":authority,"event_type":event_type},follow_redirects=False)
+        assert response.status_code==422,response.text
