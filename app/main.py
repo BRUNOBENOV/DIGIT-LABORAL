@@ -8868,18 +8868,20 @@ def create_payroll(
     db.flush()
     recalculate_payroll(db, payroll)
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
+    from .approved_salary_import import salary_export_employee_eligible
     for line in payroll_lines:
-        # Mixed receipts are an internal accounting consolidation only.
+        # Mixed receipts and non-IPS workers remain internal accounting only.
         if line.employee_id in mixed_sources:
             continue
         period_payload = {"employment_period_id": selected_periods[line.employee_id]} if line.employee_id in selected_periods else {}
-        ensure_compliance_event(
-            db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REOP", event_type="Liquidación salarial",
-            event_date=period_end, due_date=None,
-            payload={"payroll_id": payroll.id, "period": period, "gross": line.gross, "net": line.net, **period_payload},
-            created_by=user.email, source_key=f"payroll:{payroll.id}:employee:{line.employee_id}:reop",
-        )
-        if line.employee.ips_contributor:
+        if salary_export_employee_eligible(line.employee, "REOP"):
+            ensure_compliance_event(
+                db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REOP", event_type="Liquidación salarial",
+                event_date=period_end, due_date=None,
+                payload={"payroll_id": payroll.id, "period": period, "gross": line.gross, "net": line.net, **period_payload},
+                created_by=user.email, source_key=f"payroll:{payroll.id}:employee:{line.employee_id}:reop",
+            )
+        if salary_export_employee_eligible(line.employee, "REI"):
             ensure_compliance_event(
                 db, company_id=company_id, employee_id=line.employee_id, branch_id=line.employee.branch_id, authority="REI", event_type="Declaración salarial",
                 event_date=period_end, due_date=None,
@@ -11446,6 +11448,10 @@ def add_compliance_event(
     allowed_event_types = REI_EVENT_TYPES if authority_value == "REI" else REOP_EVENT_TYPES
     if event_type_value not in allowed_event_types:
         raise HTTPException(400, "El tipo de comunicación no corresponde a la autoridad seleccionada.")
+    if (authority_value, event_type_value) in {("REOP", "Liquidación salarial"), ("REI", "Declaración salarial")}:
+        from .approved_salary_import import salary_export_employee_eligible
+        if selected_employee is None or not salary_export_employee_eligible(selected_employee, authority_value):
+            raise HTTPException(422, "La comunicación salarial requiere un funcionario elegible con IPS Sí.")
     parsed_due = _parse_optional_form_date(due_date, "fecha límite")
     if parsed_due and parsed_due < event_date:
         raise HTTPException(400, "La fecha límite no puede ser anterior a la fecha del evento.")
@@ -11518,6 +11524,10 @@ def update_compliance_event_status(
         raise HTTPException(409, f"No se puede cambiar una comunicación de {event.status} a {status_value}.")
     if status_value == "Validado" and settings.compliance_dual_approval and event.created_by == user.email:
         raise HTTPException(409, "La validación debe realizarla un segundo usuario autorizado.")
+    if status_value in {"Validado", "Presentado", "Aceptado"} and event.status in {"Borrador", "Validado"} and (event.authority, event.event_type) in {("REOP", "Liquidación salarial"), ("REI", "Declaración salarial")}:
+        from .approved_salary_import import salary_export_employee_eligible
+        if event.employee is None or not salary_export_employee_eligible(event.employee, event.authority):
+            raise HTTPException(409, "La comunicación salarial no corresponde a un funcionario elegible con IPS Sí.")
     if status_value == "Validado":
         issue = reop_permission_source_issue(db, event)
         if issue:
@@ -11591,6 +11601,11 @@ def export_compliance_events(
             .with_for_update()
         )
     )
+    from .approved_salary_import import salary_export_employee_eligible
+    if any((event.authority, event.event_type) in {("REOP", "Liquidación salarial"), ("REI", "Declaración salarial")}
+           and (event.employee is None or not salary_export_employee_eligible(event.employee, event.authority))
+           for event in events):
+        raise HTTPException(409, "Existen comunicaciones salariales validadas de funcionarios no elegibles con IPS Sí. Revisá esos borradores antes de exportar.")
     if not events:
         return RedirectResponse(f"/app/compliance?company_id={company.id}&empty_export=1", status_code=303)
     try:
