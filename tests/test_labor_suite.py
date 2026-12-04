@@ -1824,5 +1824,13 @@ def test_salary_fractional_overtime_preserves_six_decimal_places_in_pay():
     assert extra["amount"] == 101500  # 6.76665 × 10000 × 1.50, rounded only to guaranies
     assert result["gross"] == 2501500
     fields = {f["name"]: f for g in GROUPS["salary"] for f in g["fields"]}
-    assert fields["day_extra_hours"]["step"] == "0.000001"
-    assert fields["night_extra_hours"]["step"] == "0.000001"
+    assert fields["day_extra_hours"]["attrs"]["step"] == "0.000001"
+    assert fields["night_extra_hours"]["attrs"]["step"] == "0.000001"
+    for name in ("night_premium_hours", "holiday_hours", "overtime_manual_hours"):
+        assert fields[name]["attrs"]["step"] == "0.000001"
+    from jinja2 import Environment, FileSystemLoader
+    from bs4 import BeautifulSoup
+    template = Environment(loader=FileSystemLoader("app/templates")).get_template("labor_fields.html")
+    html = template.module.input_field(fields["day_extra_hours"], {"day_extra_hours": "6.76665"})
+    rendered = BeautifulSoup(html, "html.parser").select_one('input[name="day_extra_hours"]')
+    assert rendered["step"] == "0.000001" and rendered["value"] == "6.76665"
