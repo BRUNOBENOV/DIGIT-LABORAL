@@ -294,7 +294,7 @@ def test_salary_overtime_manual_compatibility_fallback_cannot_be_combined_with_h
     assert error.value.field == "overtime"
 
 
-@pytest.mark.parametrize("invalid", ["-1", "1.001", "abc", "745"])
+@pytest.mark.parametrize("invalid", ["-1", "1.0001", "abc", "745"])
 def test_salary_overtime_hours_reject_invalid_quantities(invalid):
     with pytest.raises(CalculationError):
         calculate(salary(day_extra_hours=invalid))
@@ -1815,3 +1815,14 @@ def test_payroll_review_prevents_conflicting_individual_close_and_checks_attenda
     assert response.status_code == 409
     db.expire_all()
     assert db.get(Payroll,pid).status == "Borrador"
+
+
+def test_salary_fractional_overtime_preserves_thousandths_in_pay():
+    from app.calculator_fields import GROUPS
+    result = calculate(salary(salary="2400000", day_extra_hours="6.766", apply_ips=""))
+    extra = next(item for item in result["earnings"] if item["label"] == "Horas extraordinarias diurnas (mínimo 50 %)")
+    assert extra["amount"] == 101490  # 6.766 × 10000 × 1.50, not 7 × 10000 × 1.50
+    assert result["gross"] == 2501490
+    fields = {f["name"]: f for g in GROUPS["salary"] for f in g["fields"]}
+    assert fields["day_extra_hours"]["step"] == "0.001"
+    assert fields["night_extra_hours"]["step"] == "0.001"
