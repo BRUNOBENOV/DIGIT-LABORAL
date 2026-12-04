@@ -320,3 +320,36 @@ def test_special_shift_reference_does_not_join_ordinary_bulk():
     ref=calendar_reference_fields(DB(),payroll,[line],{},review,proposals)[1]
     assert ref["days"]==25 and ref["hours"]==175 and ref["paid"]==30
     assert calendar_reference_fields(DB(),payroll,[line],{1:object()},review,proposals)=={}
+
+
+def test_special_legacy_monthly_workers_receive_automatic_editable_calendar():
+    from datetime import date
+    from types import SimpleNamespace as N
+    from app.payroll_calendar import calendar_reference_fields, proposals_for_payroll
+    class DB:
+        def scalars(self, statement):
+            return [N(employee_id=i, salary_type="Mensual", shift="Nocturno",
+                      daily_hours=0, weekly_hours=0, work_schedule="Noche: 22:00–05:00")
+                    for i in range(1,17)]
+    payroll=N(status="Borrador",period="2026-11",company_id=1)
+    lines=[N(id=i,employee_id=i,employee=N(id=i,company_id=1,payment_frequency="Mensual",
+        admission_date=date(2020,1,1),termination_date=None,contract_type="Tiempo indefinido"),
+        absences_discount=0,other_discount=0) for i in range(1,20)]
+    review={"sources":{},"conflicts":[],"issues":{},"attendance_review":set()}
+    proposals=proposals_for_payroll(DB(),payroll,lines,{},review)
+    assert set(proposals)=={17,18,19}
+    refs=calendar_reference_fields(DB(),payroll,lines,{},review,proposals)
+    assert len(refs)==16
+    assert all((r["days"],r["hours"],r["paid"])==(25,200,30) for r in refs.values())
+    assert all("provisional" in r["schedule_source"] for r in refs.values())
+    refs44=calendar_reference_fields(DB(),payroll,lines,{},review,proposals,schedule_choice="44")
+    assert all((r["days"],r["hours"])==(25,184) for r in refs44.values())
+    refs40=calendar_reference_fields(DB(),payroll,lines,{},review,proposals,schedule_choice="40")
+    assert all((r["days"],r["hours"])==(21,168) for r in refs40.values())
+    lines[0].absences_discount=100
+    refs=calendar_reference_fields(DB(),payroll,lines,{},review,proposals)
+    assert refs[1]["days"]=="" and refs[1]["hours"]==""
+    review["attendance_review"]={2}
+    refs=calendar_reference_fields(DB(),payroll,lines,{},review,proposals)
+    assert refs[2]["hours"]==""
+    assert 3 not in calendar_reference_fields(DB(),payroll,lines,{3:object()},review,proposals)

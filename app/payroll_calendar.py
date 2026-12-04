@@ -246,13 +246,23 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
             try:
                 if ordinary:
                     p, _ = standard_schedule_proposal(payroll.period, profile, shift, schedule_choice)
-                elif profile:
-                    # For special shifts only use the recorded numeric hours as a provisional
-                    # distribution reference. Never promote these rows to the automatic group.
-                    p = calendar_proposal(payroll.period, profile.daily_hours, profile.weekly_hours)
+                    source = "Horario del legajo o referencia común"
+                elif schedule_choice != "legajo":
+                    # The user explicitly chose a calendar reference; this is not a
+                    # claim about the special shift or a change to its employee record.
+                    p = calendar_proposal(payroll.period, 8, int(schedule_choice))
+                    source = "Referencia común seleccionada; verificar turno"
                 else:
-                    raise ValueError("Falta horario")
-                ref.update(days=p["days"], hours=p["hours"])
+                    try:
+                        p = calendar_proposal(payroll.period, profile.daily_hours, profile.weekly_hours)
+                        source = "Horas del legajo; verificar distribución del turno"
+                    except (ValueError, TypeError, AttributeError):
+                        # Missing/incompatible legacy hours must not leave a full-month
+                        # monthly worker with an empty calendar. Show an editable
+                        # standard reference, never an automatically confirmed shift.
+                        p = calendar_proposal(payroll.period, 8, 48)
+                        source = "Referencia provisional: 8 h lunes a sábado; verificar turno"
+                ref.update(days=p["days"], hours=p["hours"], schedule_source=source)
             except (ValueError, TypeError):
                 pass
         references[line.id] = ref
