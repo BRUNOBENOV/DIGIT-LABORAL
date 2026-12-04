@@ -11801,15 +11801,21 @@ def salary_import_page(
     vacation_links = (
         vacation_links_for_period(
             db, company.id, period,
-            employee_ids=[item[1].id for item in (
-                _source_rows if preview and effective_source == "approved" else []
-            )] if preview and effective_source == "approved" else
-            ([employee_id] if selected_employee else None),
+            employee_ids=[worker.id for worker in approved_choices
+                          if (employee_id is None or worker.id == employee_id)
+                          and salary_export_employee_eligible(worker, authority)],
         )
         if preview and company and authority == "REOP" else []
     )
     review_hash = reop_assistant_review(rows, excluded_salary, effective_source) if preview and not errors else ""
     worker_rows = reviewed_workers(rows, approved_choices, errors, authority)
+    payroll_ips_no_count = None
+    if preview and company and effective_source == "payroll" and employee_id is None:
+        payroll_ips_no_count = db.scalar(select(func.count(PayrollLine.id))
+            .join(Payroll, Payroll.id == PayrollLine.payroll_id)
+            .join(Employee, Employee.id == PayrollLine.employee_id)
+            .where(Payroll.company_id == company.id, Payroll.period == period,
+                   Employee.company_id == company.id, Employee.ips_contributor.is_(False))) or 0
     payroll_attendance_url = ""
     if preview and company and effective_source == "payroll" and user.role in {"administrador", "contador", "auxiliar"}:
         source_payroll = db.scalar(select(Payroll).where(Payroll.company_id == company.id, Payroll.period == period))
@@ -11854,7 +11860,7 @@ def salary_import_page(
         reop_assistant_version=REOP_ASSISTANT_VERSION,
         reop_assistant_review=review_hash if assistant_patronal else "",
         vacation_links=vacation_links,
-        worker_rows=worker_rows, payroll_attendance_url=payroll_attendance_url, error_groups=group_import_errors(errors, company.id, payroll_attendance_url=payroll_attendance_url) if company else [],
+        worker_rows=worker_rows, payroll_attendance_url=payroll_attendance_url, payroll_ips_no_count=payroll_ips_no_count, error_groups=group_import_errors(errors, company.id, payroll_attendance_url=payroll_attendance_url) if company else [],
         saved_batch=saved_batch, selected_batch=selected_batch, payments=payments, ledger=ledger,
         ledger_snapshots=snapshots, ledger_patronales=patronales, only_missing=only_missing, missing_patronal=missing_patronal,
     )
