@@ -27,7 +27,7 @@ def run_role_and_legal_checks(check, client, password: str, context: dict) -> No
     login(check, client, 'empresa@demo.py', password)
     home = client.get('/app')
     expect_status(check, home, {200}, 'empresa dashboard')
-    check('Tu empresa, sin vueltas' in home.text, 'dashboard empresa no está adaptado')
+    check('<h1>Mi empresa</h1>' in home.text, 'dashboard empresa no está adaptado')
     check('Usuarios y permisos' not in home.text, 'empresa ve usuarios y permisos')
     check('Liquidaciones mensuales' not in home.text, 'empresa ve controles internos en inicio')
     for path in ('/app/companies', '/app/employees', '/app/documents', '/app/requests', '/app/labor-code'):
