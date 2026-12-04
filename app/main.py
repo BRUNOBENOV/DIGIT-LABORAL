@@ -8986,7 +8986,7 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
         month_last = date(month_first.year, month_first.month, calendar.monthrange(month_first.year, month_first.month)[1])
         calendar_period_complete = current_paraguay_date() >= month_last
     return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
-                  calendar_proposals=proposals, calendar_references=references, calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and calendar_period_complete, calendar_period_complete=calendar_period_complete)
+                  calendar_proposals=proposals, calendar_references=references, calendar_reference_digest=proposal_digest(references), calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and calendar_period_complete, calendar_period_complete=calendar_period_complete)
 
 
 @app.post("/app/payrolls/{payroll_id}/confirm-calendar")
@@ -9038,6 +9038,85 @@ def confirm_payroll_calendar(
                     f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}; {p['schedule_source']}.")
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(proposals)}", status_code=303)
+
+
+@app.post("/app/payrolls/{payroll_id}/confirm-calendar-references")
+def confirm_payroll_calendar_references(
+    payroll_id: int,
+    reference_digest: Annotated[str, Form()],
+    payment_method: Annotated[str, Form()],
+    reference_ids: Annotated[list[int], Form()],
+    reference_days: Annotated[list[str], Form()],
+    reference_hours: Annotated[list[str], Form()],
+    reference_paid: Annotated[list[str], Form()],
+    selected_ids: Annotated[list[int], Form()] = [],
+    confirmed: Annotated[str, Form()] = "",
+    schedule_choice: Annotated[str, Form()] = "legajo",
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(get_db),
+):
+    from .payroll_calendar import proposals_for_payroll, proposal_digest, calendar_reference_fields, monthly_profile_candidate
+    from .payroll_review import review_payroll
+    from .official_salary_import import reop_payment_code, REOP_PAYMENT_LABELS
+    payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if payroll.status == "Cerrada":
+        raise HTTPException(409, "No se modifica una nómina cerrada.")
+    method = reop_payment_code(payment_method)
+    if confirmed != "si" or not method or not selected_ids:
+        raise HTTPException(422, "Seleccioná funcionarios y confirmá sus datos reales y medio de pago.")
+    first = date.fromisoformat(payroll.period + "-01")
+    last = date(first.year, first.month, calendar.monthrange(first.year, first.month)[1])
+    if current_paraguay_date() < last:
+        raise HTTPException(409, "El período todavía no terminó.")
+    lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)
+        .options(selectinload(PayrollLine.employee)).order_by(PayrollLine.id)))
+    details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
+        PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
+    review = review_payroll(db, payroll, lines, details)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review, schedule_choice=schedule_choice)
+    refs = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice)
+    if (not refs or proposal_digest(refs) != reference_digest or len(set(reference_ids)) != len(reference_ids)
+            or set(reference_ids) != set(refs) or len(set(selected_ids)) != len(selected_ids)
+            or not set(selected_ids) <= set(refs)
+            or not len(reference_ids) == len(reference_days) == len(reference_hours) == len(reference_paid)):
+        raise HTTPException(409, "La propuesta cambió o está incompleta. Volvé a abrir la nómina.")
+    by_id = {line.id: line for line in lines}
+    fields = dict(zip(reference_ids, zip(reference_days, reference_hours, reference_paid)))
+    profiles = {p.employee_id: p for p in db.scalars(select(EmployeeComplianceProfile).where(
+        EmployeeComplianceProfile.employee_id.in_([by_id[i].employee_id for i in selected_ids])))}
+    employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
+    if not employer_rate.is_finite() or not 0 <= employer_rate <= 100:
+        raise HTTPException(422, "Tasa patronal IPS inválida.")
+    validated = []
+    for line_id in selected_ids:
+        line = by_id[line_id]
+        ref = refs[line_id]
+        start, end = date.fromisoformat(ref["start"]), date.fromisoformat(ref["end"])
+        days_raw, hours_raw, paid_raw = fields[line_id]
+        try:
+            days = int(days_raw)
+            hours = Decimal(hours_raw)
+            paid = int(paid_raw) if paid_raw.strip() else None
+            if not 0 <= days <= (end-start).days+1 or not hours.is_finite() or not 0 <= hours <= min(744, days*24) or hours != hours.quantize(Decimal("0.01")):
+                raise ValueError
+            if paid is not None and (not 0 <= paid <= 30 or start != first or end != last
+                    or not monthly_profile_candidate(line.employee, profiles.get(line.employee_id))):
+                raise ValueError
+        except (ValueError, TypeError, ArithmeticError):
+            raise HTTPException(422, f"Revisá jornadas, horas y días remunerados del legajo {line.employee_id}.") from None
+        if line.employee.ips_contributor and line.ips_base is None:
+            raise HTTPException(409, "Falta base IPS guardada; revisá los importes antes de confirmar.")
+        validated.append((line, start, end, days, hours, paid))
+    for line, start, end, days, hours, paid in validated:
+        db.add(PayrollComplianceDetail(payroll_line_id=line.id, period_start=start, period_end=end,
+            days_worked=days, days_paid=paid, hours_worked=hours, payment_method=REOP_PAYMENT_LABELS[method],
+            employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
+        write_audit(db, user, "confirmar_asistencia_colectiva", "linea_liquidacion", str(line.id),
+            f"Datos reales confirmados en tabla colectiva: {start} a {end}; {days} jornadas; {hours} horas; días pagados {paid}; medio {REOP_PAYMENT_LABELS[method]}.")
+    db.commit()
+    return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(validated)}", status_code=303)
 
 
 @app.post("/app/payrolls/{payroll_id}/lines/{line_id}")
