@@ -80,6 +80,38 @@ def has_night_schedule(value):
     return False
 
 
+def daytime_shift(value):
+    return unknown_profile_value(value) or str(value or "").strip().casefold() in {
+        "diurno", "diurna", "día", "dia", "normal", "jornada diurna", "turno diurno"
+    }
+
+
+def recorded_daytime_hours(value):
+    """Recover ordinary hours from explicit morning/afternoon intervals when usable."""
+    intervals = []
+    for match in re.finditer(r"(?:^|[·;])\s*(?:mañana|tarde)\s*:\s*([^·;]*)", str(value or ""), re.IGNORECASE):
+        slot = match.group(1).strip()
+        if not slot or slot in {"0", "-", "—"}:
+            continue
+        times = re.fullmatch(r"(\d{1,2}):(\d{2})\s*[–—-]\s*(\d{1,2}):(\d{2})", slot)
+        if not times:
+            return None
+        a, b, c, d = map(int, times.groups())
+        if not (0 <= a <= 23 and 0 <= c <= 23 and 0 <= b < 60 and 0 <= d < 60):
+            return None
+        start, end = a * 60 + b, c * 60 + d
+        if start == end == 0:
+            continue
+        if not start < end:
+            return None
+        intervals.append((start, end))
+    intervals.sort()
+    if not intervals or any(a[1] > b[0] for a, b in zip(intervals, intervals[1:])):
+        return None
+    minutes = sum(end - start for start, end in intervals)
+    return minutes // 60 if 60 <= minutes <= 480 and minutes % 60 == 0 else None
+
+
 def normalize_schedule_choice(value):
     return str(value) if str(value) in {"40", "44", "48"} else "legajo"
 
@@ -94,6 +126,13 @@ def standard_schedule_proposal(period, profile, shift, schedule_choice):
     try:
         return calendar_proposal(period, daily, weekly), False
     except (ValueError, TypeError):
+        # Recover explicit daytime intervals before falling back to a common reference.
+        recorded = recorded_daytime_hours(getattr(profile, "work_schedule", "")) if profile and daytime_shift(shift) else None
+        if recorded is not None:
+            try:
+                return calendar_proposal(period, recorded, weekly or recorded * 6), True
+            except (ValueError, TypeError):
+                pass
         # An explicit common schedule is a user-selected reference, never a legajo edit.
         if schedule_choice != "legajo":
             return calendar_proposal(period, 8, int(schedule_choice)), True
@@ -147,7 +186,7 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
             reasons[line.id] = "Modalidad no mensual o contrato parcial."
             continue
         shift = str(profile.shift or "").strip().casefold() if profile else ""
-        if (not unknown_profile_value(shift) and shift not in {"diurno", "diurna"}) or (profile and has_night_schedule(profile.work_schedule)):
+        if not daytime_shift(shift) or (profile and has_night_schedule(profile.work_schedule)):
             reasons[line.id] = "Turno especial o nocturno; revisar horario."
             continue
         assumed = (not profile or unknown_profile_value(worker.payment_frequency)
@@ -203,11 +242,18 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
         shift = str(profile.shift or "").strip().casefold() if profile else ""
         if full_month and monthly and not line.absences_discount and not line.other_discount and worker.id not in review.get("attendance_review", set()):
             ref["paid"] = 30
-            if (unknown_profile_value(shift) or shift in {"diurno", "diurna"}) and not (profile and has_night_schedule(profile.work_schedule)):
-                try:
+            ordinary = daytime_shift(shift) and not (profile and has_night_schedule(profile.work_schedule))
+            try:
+                if ordinary:
                     p, _ = standard_schedule_proposal(payroll.period, profile, shift, schedule_choice)
-                    ref.update(days=p["days"], hours=p["hours"])
-                except (ValueError, TypeError):
-                    pass
+                elif profile:
+                    # For special shifts only use the recorded numeric hours as a provisional
+                    # distribution reference. Never promote these rows to the automatic group.
+                    p = calendar_proposal(payroll.period, profile.daily_hours, profile.weekly_hours)
+                else:
+                    raise ValueError("Falta horario")
+                ref.update(days=p["days"], hours=p["hours"])
+            except (ValueError, TypeError):
+                pass
         references[line.id] = ref
     return references
