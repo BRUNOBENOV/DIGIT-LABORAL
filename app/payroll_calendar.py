@@ -148,8 +148,8 @@ def standard_schedule_proposal(period, profile, shift, schedule_choice):
         return calendar_proposal(period, daily, weekly), True
 
 
-def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, schedule_choice="legajo"):
-    if payroll.status == "Cerrada" or not lines:
+def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, schedule_choice="legajo", *, allow_closed=False):
+    if (payroll.status == "Cerrada" and not allow_closed) or not lines:
         return {}
     try:
         start = date.fromisoformat(payroll.period + "-01")
@@ -208,13 +208,13 @@ def proposal_digest(proposals):
     return sha256(json.dumps(proposals, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice="legajo"):
+def calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice="legajo", *, allow_closed=False):
     """Independent, editable date/schedule references for rows not bulk-eligible.
 
     Never fills protected, approved, mixed or already saved attendance. A partial
     reference is not a proposal for automatic confirmation or official export.
     """
-    if payroll.status == "Cerrada":
+    if payroll.status == "Cerrada" and not allow_closed:
         return {}
     try:
         first = date.fromisoformat(payroll.period + "-01")

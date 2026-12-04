@@ -291,8 +291,16 @@ def test_missing_details_blocked(monkeypatch):
             termination_date=None, payment_frequency="Mensual", ips_contributor=True,
         ), None)]
     ))
-    _, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="1")
+    rows, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="1")
     assert any("falta el detalle" in item for item in errors)
+    assert rows[0][1] == "1234567" and rows[0][2] is None
+    from app.salary_import_view import reviewed_workers, group_import_errors
+    worker = SimpleNamespace(id=3, employee_code=3, document_number="1234567", full_name="PEREZ JUAN")
+    [preview] = reviewed_workers(rows, [worker], errors, "REOP")
+    assert preview["name"] == "PEREZ JUAN" and preview["document"] == "1234567"
+    assert preview["warnings"] and preview["total_income"] is None
+    groups = group_import_errors(errors, company.id, payroll_attendance_url="/app/payrolls/9#calendar-assistance")
+    assert any(group["url"] == "/app/payrolls/9#calendar-assistance" for group in groups)
 
 
 def test_invalid_payroll_hours_are_reported_without_crashing(monkeypatch):

@@ -351,6 +351,7 @@
     </details>
     {% endif %}
     {% if errors %}
+    {% if payroll_attendance_url %}<div class="import-salary-card" id="asistencia-exportacion"><p>Completá los datos faltantes en la nómina de origen antes de volver a verificar. No se debe exportar una fila incompleta.</p><a class="btn primary" href="{{ payroll_attendance_url }}">Ir a la nómina de origen</a></div>{% endif %}
     <div class="import-salary-errors" id="observaciones-exportacion">
       <h3>{{ error_groups|length }} {{ 'observación que requiere' if error_groups|length == 1 else 'observaciones que requieren' }} corrección</h3>
       <ul>{% for group in error_groups %}

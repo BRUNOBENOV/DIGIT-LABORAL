@@ -353,3 +353,50 @@ def test_special_legacy_monthly_workers_receive_automatic_editable_calendar():
     refs=calendar_reference_fields(DB(),payroll,lines,{},review,proposals)
     assert refs[2]["hours"]==""
     assert 3 not in calendar_reference_fields(DB(),payroll,lines,{3:object()},review,proposals)
+
+
+def test_closed_unpublished_payroll_can_add_only_missing_attendance(web_case, monkeypatch):
+    from datetime import UTC, date, datetime
+    from app import main
+    from app.models import Payroll, PayrollLine, PayrollComplianceDetail
+    from app.payroll_calendar import proposal_digest, proposals_for_payroll
+    from app.payroll_review import review_payroll
+    from tests.test_labor_suite import token
+    client, db, user, company, worker, _ = web_case
+    worker.admission_date = date(2020,1,1)
+    worker.payment_frequency = "Mensual"
+    worker.ips_contributor = True
+    payroll = Payroll(company_id=company.id, period="2026-11", status="Cerrada",
+        closed_at=datetime(2026,12,1,tzinfo=UTC), total_gross=1000000, total_net=910000,
+        total_discounts=90000, total_ips_employee=90000)
+    db.add(payroll); db.flush()
+    line=PayrollLine(payroll_id=payroll.id,employee_id=worker.id,base_salary=1000000,
+        gross=1000000,ips_base=1000000,ips_rate=9,ips_employee=90000,total_discounts=90000,net=910000)
+    db.add(line);db.commit()
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,12,3))
+    path=f"/app/payrolls/{payroll.id}"
+    page=client.get(path)
+    assert page.status_code==200,page.text
+    assert "Nómina cerrada sin exportación oficial" in page.text
+    review=review_payroll(db,payroll,[line],{})
+    proposals=proposals_for_payroll(db,payroll,[line],{},review,allow_closed=True)
+    assert line.id in proposals
+    data={"csrf_token":token(client,path),"calendar_digest":proposal_digest(proposals),
+          "payment_method":"1","confirmed":"si"}
+    assert client.post(path+"/confirm-calendar",data=data).status_code==409
+    from app.models import IntegrationBatch
+    batch=IntegrationBatch(studio_id=company.studio_id,company_id=company.id,authority="REOP",
+        batch_type="Importación de salarios",period=payroll.period,status="Generado")
+    db.add(batch);db.commit()
+    assert client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"}).status_code==409
+    assert db.query(PayrollComplianceDetail).count()==0
+    db.delete(batch);db.commit()
+    response=client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"},follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    detail=db.query(PayrollComplianceDetail).filter_by(payroll_line_id=line.id).one()
+    assert detail.days_worked==25 and detail.hours_worked==200 and detail.payment_method=="Efectivo"
+    assert payroll.status=="Cerrada" and payroll.closed_at.date()==date(2026,12,1)
+    assert line.net==910000 and payroll.total_net==910000
+    assert client.post(path+"/confirm-calendar",data=data | {"closed_supplement":"si"}).status_code==409
+    assert db.query(PayrollComplianceDetail).count()==1

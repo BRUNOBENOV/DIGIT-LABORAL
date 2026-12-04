@@ -339,7 +339,9 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         else:
             if detail is None:
                 err.append("no se pueden clasificar los haberes sin detalle")
+                # Keep identity for the blocked preview; do not invent missing export values.
                 continue_row = [None] * len(REOP_HEADERS)
+                continue_row[0], continue_row[1] = patronal, ci
             else:
                 overtime_day = _number(detail.overtime_day, "Horas extras diurnas", err)
                 overtime_night = _number(detail.overtime_night, "Horas extras nocturnas", err)

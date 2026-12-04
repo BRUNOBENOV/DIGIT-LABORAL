@@ -8965,6 +8965,24 @@ def delete_payroll_draft(
     return RedirectResponse("/app/payrolls?payroll_deleted=1", status_code=303)
 
 
+def can_complete_closed_payroll_attendance(db, payroll, user):
+    """Only add previously absent details, before any official salary file exists."""
+    if payroll.status != "Cerrada" or not payroll.closed_at or user.role not in {"administrador", "contador"}:
+        return False
+    from .salary_data import official_salary_period_submitted
+    if official_salary_period_submitted(db, payroll.company_id, payroll.period):
+        return False
+    return db.scalar(select(IntegrationBatch.id).where(
+        IntegrationBatch.company_id == payroll.company_id,
+        IntegrationBatch.period == payroll.period,
+        IntegrationBatch.authority.in_(("REOP", "REI")),
+        IntegrationBatch.batch_type.in_(("Importación de salarios", "Liquidación salarial individual")),
+        or_(IntegrationBatch.status.notin_(("Anulado", "Cancelado")),
+            IntegrationBatch.external_reference != "", IntegrationBatch.receipt_storage_key != "",
+            IntegrationBatch.receipt_bytes.is_not(None), IntegrationBatch.submitted_at.is_not(None)),
+    ).limit(1)) is None
+
+
 @app.get("/app/payrolls/{payroll_id}", response_class=HTMLResponse)
 def payroll_detail(request: Request, payroll_id: int, user: User = Depends(require_roles("administrador", "contador", "auxiliar", "empresa")), db: Session = Depends(get_db)):
     payroll = db.get(Payroll, payroll_id)
@@ -8978,15 +8996,16 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     from .payroll_calendar import proposals_for_payroll, proposal_digest, normalize_schedule_choice, calendar_reference_fields
     schedule_choice = normalize_schedule_choice(request.query_params.get("schedule_choice", "legajo"))
     calendar_reasons = {}
-    proposals = proposals_for_payroll(db, payroll, lines, details, review, reasons=calendar_reasons, schedule_choice=schedule_choice)
-    references = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice)
+    supplement_allowed = can_complete_closed_payroll_attendance(db, payroll, user)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review, reasons=calendar_reasons, schedule_choice=schedule_choice, allow_closed=supplement_allowed)
+    references = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice, allow_closed=supplement_allowed)
     calendar_period_complete = False
     if proposals or references:
         month_first = date.fromisoformat(payroll.period + "-01")
         month_last = date(month_first.year, month_first.month, calendar.monthrange(month_first.year, month_first.month)[1])
         calendar_period_complete = current_paraguay_date() >= month_last
     return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
-                  calendar_proposals=proposals, calendar_references=references, calendar_reference_digest=proposal_digest(references), calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and calendar_period_complete, calendar_period_complete=calendar_period_complete)
+                  calendar_proposals=proposals, calendar_references=references, calendar_reference_digest=proposal_digest(references), calendar_supplement_allowed=supplement_allowed and bool(proposals or references), calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and calendar_period_complete, calendar_period_complete=calendar_period_complete)
 
 
 @app.post("/app/payrolls/{payroll_id}/confirm-calendar")
@@ -8996,6 +9015,7 @@ def confirm_payroll_calendar(
     payment_method: Annotated[str, Form()],
     confirmed: Annotated[str, Form()] = "",
     schedule_choice: Annotated[str, Form()] = "legajo",
+    closed_supplement: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
@@ -9005,8 +9025,9 @@ def confirm_payroll_calendar(
     payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
     if not payroll or payroll.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
-    if payroll.status == "Cerrada":
-        raise HTTPException(409, "No se modifica una nómina cerrada.")
+    supplement_allowed = can_complete_closed_payroll_attendance(db, payroll, user)
+    if payroll.status == "Cerrada" and (not supplement_allowed or closed_supplement != "si"):
+        raise HTTPException(409, "Nómina cerrada: solo se admite completar datos ausentes antes de generar o presentar un archivo oficial.")
     method = reop_payment_code(payment_method)
     if confirmed != "si" or not method:
         raise HTTPException(422, "Confirmá asistencia real y medio de pago de los funcionarios propuestos.")
@@ -9015,7 +9036,7 @@ def confirm_payroll_calendar(
     details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     review = review_payroll(db, payroll, lines, details)
-    proposals = proposals_for_payroll(db, payroll, lines, details, review, schedule_choice=schedule_choice)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review, schedule_choice=schedule_choice, allow_closed=supplement_allowed)
     if not proposals or proposal_digest(proposals) != calendar_digest:
         raise HTTPException(409, "La propuesta cambió. Volvé a abrir la nómina antes de confirmar.")
     if current_paraguay_date() < date.fromisoformat(next(iter(proposals.values()))["end"]):
@@ -9034,7 +9055,7 @@ def confirm_payroll_calendar(
             days_worked=p["days"], days_paid=p["paid"], hours_worked=p["hours"],
             payment_method=REOP_PAYMENT_LABELS[method],
             employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
-        write_audit(db, user, "confirmar_calendario", "linea_liquidacion", str(line.id),
+        write_audit(db, user, "completar_asistencia_cerrada" if supplement_allowed else "confirmar_calendario", "linea_liquidacion", str(line.id),
                     f"Asistencia y remuneración confirmadas: {p['days']} jornadas, {p['hours']} horas, {p['paid']} días pagados; medio {REOP_PAYMENT_LABELS[method]}; {p['schedule_source']}.")
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(proposals)}", status_code=303)
@@ -9052,6 +9073,7 @@ def confirm_payroll_calendar_references(
     selected_ids: Annotated[list[int], Form()] = [],
     confirmed: Annotated[str, Form()] = "",
     schedule_choice: Annotated[str, Form()] = "legajo",
+    closed_supplement: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
@@ -9061,8 +9083,9 @@ def confirm_payroll_calendar_references(
     payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
     if not payroll or payroll.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
-    if payroll.status == "Cerrada":
-        raise HTTPException(409, "No se modifica una nómina cerrada.")
+    supplement_allowed = can_complete_closed_payroll_attendance(db, payroll, user)
+    if payroll.status == "Cerrada" and (not supplement_allowed or closed_supplement != "si"):
+        raise HTTPException(409, "Nómina cerrada: solo se admite completar datos ausentes antes de generar o presentar un archivo oficial.")
     method = reop_payment_code(payment_method)
     if confirmed != "si" or not method or not selected_ids:
         raise HTTPException(422, "Seleccioná funcionarios y confirmá sus datos reales y medio de pago.")
@@ -9075,8 +9098,8 @@ def confirm_payroll_calendar_references(
     details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     review = review_payroll(db, payroll, lines, details)
-    proposals = proposals_for_payroll(db, payroll, lines, details, review, schedule_choice=schedule_choice)
-    refs = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review, schedule_choice=schedule_choice, allow_closed=supplement_allowed)
+    refs = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice, allow_closed=supplement_allowed)
     if (not refs or proposal_digest(refs) != reference_digest or len(set(reference_ids)) != len(reference_ids)
             or set(reference_ids) != set(refs) or len(set(selected_ids)) != len(selected_ids)
             or not set(selected_ids) <= set(refs)
@@ -9113,7 +9136,7 @@ def confirm_payroll_calendar_references(
         db.add(PayrollComplianceDetail(payroll_line_id=line.id, period_start=start, period_end=end,
             days_worked=days, days_paid=paid, hours_worked=hours, payment_method=REOP_PAYMENT_LABELS[method],
             employer_ips=round_gs(Decimal(line.ips_base or 0) * employer_rate / Decimal(100)) if line.employee.ips_contributor else 0))
-        write_audit(db, user, "confirmar_asistencia_colectiva", "linea_liquidacion", str(line.id),
+        write_audit(db, user, "completar_asistencia_cerrada" if supplement_allowed else "confirmar_asistencia_colectiva", "linea_liquidacion", str(line.id),
             f"Datos reales confirmados en tabla colectiva: {start} a {end}; {days} jornadas; {hours} horas; días pagados {paid}; medio {REOP_PAYMENT_LABELS[method]}.")
     db.commit()
     return RedirectResponse(f"/app/payrolls/{payroll_id}?calendar_saved={len(validated)}", status_code=303)
@@ -11772,6 +11795,11 @@ def salary_import_page(
     )
     review_hash = reop_assistant_review(rows, excluded_salary, effective_source) if preview and not errors else ""
     worker_rows = reviewed_workers(rows, approved_choices, errors, authority)
+    payroll_attendance_url = ""
+    if preview and company and effective_source == "payroll" and user.role in {"administrador", "contador", "auxiliar"}:
+        source_payroll = db.scalar(select(Payroll).where(Payroll.company_id == company.id, Payroll.period == period))
+        if source_payroll:
+            payroll_attendance_url = f"/app/payrolls/{source_payroll.id}#calendar-assistance" if can_complete_closed_payroll_attendance(db, source_payroll, user) else f"/app/payrolls/{source_payroll.id}"
     saved_batch = None
     if company and preview and user.role in {"administrador", "contador"}:
         recent = [selected_batch] if selected_batch else db.scalars(select(IntegrationBatch).options(defer(IntegrationBatch.file_bytes)).where(
@@ -11811,7 +11839,7 @@ def salary_import_page(
         reop_assistant_version=REOP_ASSISTANT_VERSION,
         reop_assistant_review=review_hash if assistant_patronal else "",
         vacation_links=vacation_links,
-        worker_rows=worker_rows, error_groups=group_import_errors(errors, company.id) if company else [],
+        worker_rows=worker_rows, payroll_attendance_url=payroll_attendance_url, error_groups=group_import_errors(errors, company.id, payroll_attendance_url=payroll_attendance_url) if company else [],
         saved_batch=saved_batch, selected_batch=selected_batch, payments=payments, ledger=ledger,
         ledger_snapshots=snapshots, ledger_patronales=patronales, only_missing=only_missing, missing_patronal=missing_patronal,
     )
