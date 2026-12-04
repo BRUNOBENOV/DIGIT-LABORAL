@@ -124,7 +124,7 @@ def test_lawyer_workspace_filters_assigned_cases_and_enforces_role_boundaries() 
 
         home = client.get("/app")
         assert home.status_code == 200
-        assert "Tu trabajo jurídico-laboral, ordenado" in home.text
+        assert "<h1>Espacio jurídico</h1>" in home.text
         assert "Mis trámites asignados" in home.text
         assert 'href="/app/payrolls"' not in home.text
         assert 'href="/app/calculations?tipo=salary"' not in home.text
@@ -307,7 +307,7 @@ def test_employer_sees_request_centric_dashboard_without_staff_calculation_tools
 
         home = client.get("/app")
         assert home.status_code == 200
-        assert "Tu empresa, sin vueltas" in home.text
+        assert "<h1>Mi empresa</h1>" in home.text
         assert "+ Nueva solicitud" in home.text
         assert "<h3>Cálculo</h3>" not in home.text
         assert 'href="/app/payrolls"' not in home.text

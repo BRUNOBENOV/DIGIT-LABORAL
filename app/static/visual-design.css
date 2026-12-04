@@ -1,0 +1,76 @@
+/* Visual system 292 — authenticated screens only; keep documents and print unchanged. */
+@media screen {
+body.app-body {--visual-bg:#f5f7fa;--visual-ink:#16263e;--visual-muted:#53657c;--visual-line:#dce3ec;--visual-blue:#2357be;--visual-navy:#10294e;--visual-radius:12px;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+body.app-body .main-content{background:var(--visual-bg)!important;color:var(--visual-ink);line-height:1.5}
+body.app-body .modern-topbar{background:#fff!important;border-bottom:1px solid var(--visual-line)!important;box-shadow:none!important}
+body.app-body .modern-mobile-nav.workspace-sidebar{background:#10294e!important;box-shadow:none!important;border-right:1px solid #203a5d!important}
+body.app-body .workspace-nav-group,body.app-body .workspace-nav-group[open]{background:transparent!important;border-color:transparent!important;box-shadow:none!important;border-radius:8px!important}
+body.app-body .workspace-nav-group[open]>summary,body.app-body .workspace-nav-group>summary:hover{background:#203d64!important}
+body.app-body .workspace-group-symbol,body.app-body .workspace-home-symbol{background:transparent!important;border-color:transparent!important}
+body.app-body .workspace-nav-group[open] .workspace-group-symbol{background:#315585!important;border-color:transparent!important}
+body.app-body .workspace-submenu{border-left:1px solid #466182!important}
+body.app-body .workspace-sidebar .workspace-submenu .workspace-nav-link:not(.active):not([aria-current="page"]):hover{background:#203d64!important;border-color:transparent!important}
+body.app-body .workspace-sidebar .workspace-submenu .workspace-nav-link.active:not(:hover),body.app-body .workspace-sidebar .workspace-submenu .workspace-nav-link[aria-current="page"]:not(:hover){background:#eaf1ff!important;color:#163b78!important;-webkit-text-fill-color:#163b78!important;border-color:transparent!important;box-shadow:inset 3px 0 #6a9cf4!important}
+body.app-body .workspace-sidebar-bottom{border-top-color:#3b5373!important}
+body.app-body .workspace-sidebar .workspace-sidebar-bottom-full-logo{width:130px!important;max-height:54px!important}
+body.app-body .main-content :is(.page-header,.dl-workbench-head,.reports-hero,.report-detail-hero) h1{font-size:clamp(1.55rem,2.4vw,2.15rem)!important;font-weight:720!important;letter-spacing:-.035em;line-height:1.2}
+body.app-body .main-content :is(.panel,.table-panel,.calculator-panel,.calculation-context,.report-filter-panel,.ui-section-card,.dl-payroll-docs,.dl-payroll-review,.dl-payroll-person,.work-center){border:1px solid var(--visual-line)!important;border-radius:var(--visual-radius)!important;box-shadow:0 2px 5px #16263e05!important}
+body.app-body .main-content :is(.panel-head,.work-table-head){border-color:var(--visual-line)}
+body.app-body .main-content :is(.panel-head h2,.work-table-head h3){font-weight:700;letter-spacing:-.015em}
+body.app-body .main-content :is(.btn,.dl-button){border-radius:8px!important;box-shadow:none!important;font-weight:650!important;letter-spacing:0}
+body.app-body .main-content :is(.btn.primary,.dl-button:not(.dl-outline)):not(.danger):not(:disabled):not([aria-disabled=true]){background:#2357be!important;border-color:#2357be!important;color:white!important}
+body.app-body .main-content :is(.btn.primary,.dl-button:not(.dl-outline)):not(.danger):not(:disabled):not([aria-disabled=true]):hover{background:#19499f!important;border-color:#19499f!important}
+body.app-body .main-content :is(.btn.ghost,.btn.outline,.dl-button.dl-outline){background:white!important;border:1px solid #cfd9e7!important;color:#254974!important}
+body.app-body .main-content :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea):not(:disabled):not(.is-invalid){border-color:#cfd9e7!important;border-radius:8px!important;box-shadow:none}
+body.app-body .main-content :is(input,select,textarea):focus-visible{outline:2px solid #7ba6f0!important;outline-offset:1px}
+body.app-body .main-content :is(.table-panel,.trace-workspace,.work-table-wrap,.dl-payroll-studio) table th{background:#edf2f7!important;color:#3b506c!important;font-weight:700!important;text-transform:none!important;letter-spacing:0!important}
+body.app-body .main-content :is(.table-panel,.trace-workspace,.work-table-wrap,.dl-payroll-studio) table td{border-bottom-color:#e5ebf2!important;font-variant-numeric:tabular-nums}
+body.app-body .main-content :is(.table-panel,.trace-workspace,.work-table-wrap,.dl-payroll-studio) table tbody tr:hover td{background:#f0f5fc!important}
+body.app-body .main-content .visual-payroll-hero{background:transparent!important;border-radius:0!important;border-bottom:1px solid var(--visual-line);padding:0 0 16px!important;gap:12px}
+body.app-body .main-content .visual-payroll-hero h1{color:var(--visual-ink)!important;font-size:clamp(1.6rem,2.4vw,2rem);font-weight:720;letter-spacing:-.035em}
+body.app-body .main-content .visual-payroll-hero .eyebrow{color:#546d90!important;text-transform:none;letter-spacing:.02em;background:none!important}
+body.app-body .main-content .visual-payroll-hero p{color:var(--visual-muted)!important}
+body.app-body .main-content .payroll-kpis{gap:0;border:1px solid var(--visual-line);border-radius:12px;background:#fff;overflow:hidden}
+body.app-body .main-content .payroll-kpi{border:0;border-right:1px solid var(--visual-line);border-radius:0;padding:15px 16px}
+body.app-body .main-content .payroll-kpi:last-child{border-right:0;background:#eef4ff}
+body.app-body .main-content .payroll-kpi strong{font-size:clamp(1rem,1.6vw,1.3rem);font-weight:700;letter-spacing:-.025em}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-heading{margin:12px 0!important;padding-bottom:12px;border-bottom:1px solid var(--visual-line)}
+body.app-body .main-content .dl-payroll-heading .dl-eyebrow{color:#526d91!important;background:transparent!important;letter-spacing:0;text-transform:none;font-size:.8rem}
+body.app-body .main-content .dl-status-chip,.dl-person-ips{display:inline-block;background:#eaf1fc;color:#284c7c;border-radius:5px;padding:3px 7px;font-size:.74rem;font-weight:650}
+body.app-body .main-content .dl-payroll-jumps{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;padding:4px;border:1px solid var(--visual-line);border-radius:9px;background:#fff;width:fit-content;max-width:100%}
+body.app-body .main-content .dl-payroll-jumps a{font-size:.82rem;font-weight:650;text-decoration:none;color:#2e527e;padding:7px 11px;border-radius:6px}
+body.app-body .main-content .dl-payroll-jumps a:hover{background:#eaf1ff}
+body.app-body .main-content .dl-payroll-studio :is(#payroll-people,#payroll-docs,#payroll-review,#calendar-assistance){scroll-margin-top:90px}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-totals{gap:0;background:#fff;border:1px solid var(--visual-line);border-radius:12px;overflow:hidden;margin:15px 0}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-totals article{border:0!important;border-right:1px solid var(--visual-line)!important;border-radius:0!important;padding:15px}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-totals article:last-child{border:0!important;background:#eaf1ff}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-totals b{font-size:clamp(.95rem,1.65vw,1.3rem);font-weight:700;letter-spacing:-.025em;color:#173763}
+body.app-body .main-content .dl-payroll-people-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin:22px 0 10px}
+body.app-body .main-content .dl-payroll-people-head h2{font-size:1.15rem;margin:0;font-weight:700}
+body.app-body .main-content .dl-payroll-people-head h2 span{font-size:.82rem;color:#506780;margin-left:6px;font-weight:500}
+body.app-body .main-content .dl-payroll-people-head p{margin:0}
+body.app-body .main-content .dl-payroll-studio .dl-payroll-person{padding:14px 16px;margin:8px 0}
+body.app-body .main-content .dl-person-heading{display:flex;justify-content:space-between;align-items:center;gap:14px}
+body.app-body .main-content .dl-person-identity{display:flex;align-items:center;gap:11px;min-width:0}
+body.app-body .main-content .dl-person-avatar{display:grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border-radius:9px;background:#eaf1fc;color:#244d86;font-weight:700;font-size:1rem}
+body.app-body .main-content .dl-person-identity h2{font-size:.92rem!important;line-height:1.4!important;letter-spacing:0;font-weight:700;overflow-wrap:anywhere}
+body.app-body .main-content .dl-person-identity p{font-size:.76rem!important;color:var(--visual-muted);margin:3px 0!important}
+body.app-body .main-content .dl-person-amount{min-width:0;text-align:right;font-variant-numeric:tabular-nums}
+body.app-body .main-content .dl-person-amount b{display:block;font-size:1.15rem;font-weight:720;color:#173763;white-space:nowrap}
+body.app-body .main-content .dl-person-amount a{font-size:.76rem;color:#2357be;text-decoration:none;font-weight:650}
+body.app-body .main-content .dl-payroll-studio .dl-compact-review:not([open]){background:transparent;border:0;padding:0;margin:7px 0 4px 49px}
+body.app-body .main-content .dl-person-edit{border-top:1px solid #e4eaf2;padding-top:9px;margin-top:9px}
+body.app-body .main-content .dl-person-edit>summary{color:#2a5081;font-size:.82rem;font-weight:650;cursor:pointer}
+body.app-body .main-content .home-operational .home-welcome{background:transparent!important;border:0!important;box-shadow:none!important;padding:0 0 12px!important}
+body.app-body .main-content .home-operational .home-welcome h1{color:var(--visual-ink)!important;font-weight:720!important}
+body.app-body .main-content .home-operational .home-welcome p,body.app-body .main-content .home-operational .home-welcome .eyebrow{color:var(--visual-muted)!important}
+body.app-body .main-content .home-quick-work a{border-color:var(--visual-line);border-radius:9px;padding:12px}
+body.app-body .main-content .home-operational .work-overview{gap:0;background:#fff;border:1px solid var(--visual-line);border-radius:12px;overflow:hidden}
+body.app-body .main-content .home-operational .work-kpi{border:0!important;border-right:1px solid var(--visual-line)!important;border-radius:0!important;background:#fff}
+body.app-body .main-content .home-operational .work-kpi:first-child{background:#edf3ff}
+body.app-body .main-content .home-operational .work-kpi:last-child{border-right:0!important}
+body.app-body .main-content .home-operational .work-kpi strong{font-weight:700;letter-spacing:-.035em;color:#173763}
+@media(max-width:900px){body.app-body .main-content :is(.payroll-kpis,.dl-payroll-totals,.home-operational .work-overview){grid-template-columns:repeat(2,minmax(0,1fr))}body.app-body .main-content :is(.payroll-kpi,.dl-payroll-totals article,.home-operational .work-kpi):nth-child(2){border-right:0!important}body.app-body .main-content :is(.payroll-kpi,.dl-payroll-totals article,.home-operational .work-kpi):nth-child(-n+2){border-bottom:1px solid var(--visual-line)!important}}
+@media(max-width:560px){body.app-body .main-content .dl-person-heading{align-items:flex-start;flex-direction:row;flex-wrap:wrap}body.app-body .main-content .dl-person-amount{text-align:left;margin-left:49px}body.app-body .main-content .dl-payroll-studio .dl-compact-review:not([open]){margin-left:0}}
+@media(prefers-reduced-motion:reduce){body.app-body .main-content :is(.btn,.dl-button),body.app-body .workspace-sidebar a{transition:none!important}}
+}
