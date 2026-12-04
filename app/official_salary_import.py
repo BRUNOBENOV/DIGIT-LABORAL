@@ -395,7 +395,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                     patronal, ci, dstart, dend, int(row_payment) if row_payment in REOP_PAYMENT_LABELS else 0,
                     confirmed_paid if confirmed_paid is not None else getattr(detail, "days_reop", days), 0,
                     int(hours) if hours == int(hours) else float(hours),
-                    int(extra_hours) if extra_hours == int(extra_hours) else float(extra_hours),
+                    int(extra_hours.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),  # Solo cantidad REOP; importes guardados intactos.
                     line.base_salary, line.commissions, overtime_day,
                     complements[0], overtime_night, 0, 0, 0, 0, 0,
                     complements[1], 0, complements[3], complements[2], 0,
