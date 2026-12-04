@@ -8980,8 +8980,13 @@ def payroll_detail(request: Request, payroll_id: int, user: User = Depends(requi
     calendar_reasons = {}
     proposals = proposals_for_payroll(db, payroll, lines, details, review, reasons=calendar_reasons, schedule_choice=schedule_choice)
     references = calendar_reference_fields(db, payroll, lines, details, review, proposals, schedule_choice=schedule_choice)
+    calendar_period_complete = False
+    if proposals or references:
+        month_first = date.fromisoformat(payroll.period + "-01")
+        month_last = date(month_first.year, month_first.month, calendar.monthrange(month_first.year, month_first.month)[1])
+        calendar_period_complete = current_paraguay_date() >= month_last
     return render(request, "payroll_detail.html", db, user, payroll=payroll, lines=lines, detail_by_line=details, payroll_review=review, ips_rate=get_parameter(db, "ips_employee_rate_general", 9),
-                  calendar_proposals=proposals, calendar_references=references, calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and current_paraguay_date() >= date.fromisoformat(next(iter(proposals.values()))["end"]))
+                  calendar_proposals=proposals, calendar_references=references, calendar_reasons=calendar_reasons, schedule_choice=schedule_choice, calendar_digest=proposal_digest(proposals), calendar_can_confirm=bool(proposals) and calendar_period_complete, calendar_period_complete=calendar_period_complete)
 
 
 @app.post("/app/payrolls/{payroll_id}/confirm-calendar")
