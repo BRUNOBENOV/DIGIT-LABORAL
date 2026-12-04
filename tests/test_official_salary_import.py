@@ -473,7 +473,7 @@ def test_reop_rounds_extra_hour_quantity_not_saved_money(monkeypatch):
     })
     detail.overtime_day = 211437
     detail.extra_hours_documented = True
-    for exact, rounded in (("6.766",7),("6.499",6),("6.500",7)):
+    for exact, rounded in (("6.76665",7),("6.499999",6),("6.500000",7),("6.766651",7)):
         detail.extra_hours = Decimal(exact)
         rows, errors = service.prepare_import(None, company, "2026-10", "REOP", payment_code="1")
         assert not errors, errors
