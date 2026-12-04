@@ -45,13 +45,13 @@ REOP_INCOME_CLASSIFICATION = group("Clasificación de otros haberes para REOP", 
                    ("antiguedad", "Antigüedad")],
           help="Ingresá la naturaleza real del concepto. No cambies la base IPS por la clasificación.")], True)
 SALARY_OVERTIME = group("Horas nocturnas, extras y feriados", [
-    field("night_premium_hours", "Horas ordinarias nocturnas · adicional del 30 %", max="744", step="0.001",
+    field("night_premium_hours", "Horas ordinarias nocturnas · adicional del 30 %", max="744", step="0.000001",
           help="Es solo el adicional nocturno sobre la base diurna, no el pago total de la hora. No lo ingreses si el salario pactado ya corresponde a la escala nocturna."),
-    field("day_extra_hours", "Horas extraordinarias diurnas · mínimo 50 % (total 150 %)", max="744", step="0.001",
-          help="Admite hasta tres decimales (ej.: 6.766). El cálculo usa las horas exactas; REOP redondea únicamente la cantidad exportada. El pago es 1,5 veces la hora diurna."),
-    field("night_extra_hours", "Horas extraordinarias nocturnas · recargo 100 % (total 200 %)", max="744", step="0.001",
-          help="Admite hasta tres decimales. El cálculo usa las horas exactas y paga 2 veces la hora nocturna ordinaria. Verificá jornada y base nocturna aplicable."),
-    field("holiday_hours", "Horas trabajadas en feriado · adicional 100 %", max="744", step="0.001",
+    field("day_extra_hours", "Horas extraordinarias diurnas · mínimo 50 % (total 150 %)", max="744", step="0.000001",
+          help="Admite hasta seis decimales (ej.: 6.76665). El cálculo usa las horas exactas; REOP redondea únicamente la cantidad exportada. El pago es 1,5 veces la hora diurna."),
+    field("night_extra_hours", "Horas extraordinarias nocturnas · recargo 100 % (total 200 %)", max="744", step="0.000001",
+          help="Admite hasta seis decimales. El cálculo usa las horas exactas y paga 2 veces la hora nocturna ordinaria. Verificá jornada y base nocturna aplicable."),
+    field("holiday_hours", "Horas trabajadas en feriado · adicional 100 %", max="744", step="0.000001",
           help="Adicional sobre la hora ordinaria diurna, suponiendo que el salario mensual ya cubre la remuneración ordinaria. Si coincide con trabajo nocturno o extraordinario, revisá la acumulación de recargos y no cuentes dos veces la misma hora.")
 ])
 SALARY_OVERTIME_ADJUSTMENTS = group("Bases horarias y ajustes excepcionales", [
@@ -67,7 +67,7 @@ SALARY_OVERTIME_ADJUSTMENTS = group("Bases horarias y ajustes excepcionales", [
           options=[("", "Sin clasificar"), ("day", "Horas extras diurnas · 50 %"),
                    ("night", "Horas extras nocturnas · 100 %")],
           help="Clasificación del importe ya calculado; no agrega un segundo pago."),
-    field("overtime_manual_hours", "Cantidad efectiva de horas extras del importe manual", max="744", step="0.001",
+    field("overtime_manual_hours", "Cantidad efectiva de horas extras del importe manual", max="744", step="0.000001",
           help="Obligatoria para exportar el importe manual a REOP. No corresponde a horas ordinarias."),
     field("overtime_manual_evidence", "Respaldo de horas extras manuales", "text", maxlength="300",
           help="Identificá planilla de marcaciones, autorización o registro que respalda esas horas.")
