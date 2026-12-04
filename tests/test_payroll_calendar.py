@@ -221,3 +221,68 @@ def test_independent_calendar_references_preserve_real_exceptions():
     assert refs[2]["paid"]=="" and refs[2]["end"]=="2026-11-30"
     assert refs[3]["start"]=="2026-11-10" and refs[3]["paid"]==""
     assert calendar_reference_fields(DB(),N(status="Cerrada"),lines,details,review,proposals)=={}
+
+
+def test_missing_legacy_hours_use_provisional_reference():
+    from types import SimpleNamespace as N
+    from app.payroll_calendar import standard_schedule_proposal
+    p, provisional = standard_schedule_proposal("2026-11", N(daily_hours=0, weekly_hours=0), "diurno", "legajo")
+    assert provisional and p["days"] == 25 and p["hours"] == 200
+    p, provisional = standard_schedule_proposal("2026-11", N(daily_hours=0, weekly_hours=44), "diurno", "legajo")
+    assert provisional and p["hours"] == 184
+    p, provisional = standard_schedule_proposal("2026-11", N(daily_hours=8, weekly_hours=40), "diurno", "48")
+    assert not provisional and p["hours"] == 168
+    with pytest.raises(ValueError):
+        standard_schedule_proposal("2026-11", N(daily_hours=6, weekly_hours=40), "diurno", "legajo")
+
+
+def test_collective_reference_confirmation_is_atomic_and_preserves_amounts(web_case, monkeypatch):
+    from datetime import date
+    from app import main
+    from app.models import Employee, Payroll, PayrollLine, PayrollComplianceDetail
+    from app.payroll_calendar import proposal_digest, calendar_reference_fields, proposals_for_payroll
+    from app.payroll_review import review_payroll
+    from tests.test_labor_suite import token
+    from bs4 import BeautifulSoup
+    client, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2020,1,1)
+    worker.payment_frequency = "Jornal"
+    worker.ips_contributor = False
+    other = Employee(company_id=company.id, full_name="Jornalero colectivo", document_number="90000017",
+                     admission_date=date(2020,1,1), payment_frequency="Jornal", ips_contributor=True)
+    db.add(other); db.flush()
+    payroll = Payroll(company_id=company.id, period="2026-11")
+    db.add(payroll); db.flush()
+    lines = [PayrollLine(payroll_id=payroll.id, employee_id=p.id, base_salary=1000000, gross=1000000,
+                         ips_base=1000000 if p.ips_contributor else 0,
+                         ips_employee=90000 if p.ips_contributor else 0,
+                         total_discounts=90000 if p.ips_contributor else 0,
+                         net=910000 if p.ips_contributor else 1000000) for p in (worker, other)]
+    db.add_all(lines); db.commit()
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,12,3))
+    path=f"/app/payrolls/{payroll.id}"
+    page=client.get(path)
+    assert page.status_code==200, page.text
+    soup=BeautifulSoup(page.text,"html.parser")
+    form=soup.select_one(f'form[action="{path}/confirm-calendar-references"]')
+    assert form is not None and len(form.select('[name="selected_ids"]'))==2
+    review=review_payroll(db,payroll,lines,{})
+    proposals=proposals_for_payroll(db,payroll,lines,{},review)
+    refs=calendar_reference_fields(db,payroll,lines,{},review,proposals)
+    ids=[str(line.id) for line in lines]
+    data={"csrf_token":token(client,path),"reference_digest":proposal_digest(refs),"payment_method":"3",
+          "reference_ids":ids,"selected_ids":ids,"reference_days":["20","22"],
+          "reference_hours":["160","176"],"reference_paid":["",""]}
+    url=path+"/confirm-calendar-references"
+    assert client.post(url,data=data).status_code==422
+    assert client.post(url,data=data | {"confirmed":"si","reference_hours":["160","999"]}).status_code==422
+    assert db.query(PayrollComplianceDetail).count()==0
+    assert client.post(url,data=data | {"confirmed":"si","reference_paid":["30",""]}).status_code==422
+    assert db.query(PayrollComplianceDetail).count()==0
+    response=client.post(url,data=data | {"confirmed":"si"},follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    details=db.query(PayrollComplianceDetail).order_by(PayrollComplianceDetail.payroll_line_id).all()
+    assert [(d.days_worked,d.hours_worked,d.days_paid) for d in details]==[(20,160,None),(22,176,None)]
+    assert [line.net for line in lines]==[1000000,910000]
+    assert client.post(url,data=data | {"confirmed":"si"}).status_code==409
