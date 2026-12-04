@@ -176,3 +176,30 @@ def test_calendar_seven_workers_with_empty_night_slots_and_common_schedule(web_c
     assert db.query(PayrollComplianceDetail).count()==7
     assert all(d.hours_worked==184 and d.days_paid==30 for d in db.query(PayrollComplianceDetail))
     assert sum(p.ips_contributor for p in workers)==2
+
+
+def test_independent_calendar_references_preserve_real_exceptions():
+    from datetime import date
+    from types import SimpleNamespace as N
+    from app.payroll_calendar import calendar_reference_fields, proposals_for_payroll
+    class DB:
+        def scalars(self, statement):
+            return []
+    payroll=N(status="Borrador",period="2026-11",company_id=1)
+    def row(i, frequency="Mensual", admission=date(2020,1,1), absence=0, overtime=0):
+        return N(id=i,employee_id=i,employee=N(id=i,company_id=1,payment_frequency=frequency,
+            admission_date=admission,termination_date=None,contract_type="Tiempo indefinido",ips_contributor=i%2==0),
+            absences_discount=absence,overtime=overtime,other_discount=0)
+    lines=[row(1,absence=100),row(2,"Jornal"),row(3,admission=date(2026,11,10)),row(4),row(5),row(6,overtime=500),row(7)]
+    review={"sources":{5:99},"conflicts":[],"mixed_links":{},"issues":{
+        7:["Sin datos complementarios de asistencia y pago registrados.","Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre."]},
+        "attendance_review":set()}
+    details={4:object()}
+    proposals=proposals_for_payroll(DB(),payroll,lines,details,review)
+    assert set(proposals)=={6,7}
+    refs=calendar_reference_fields(DB(),payroll,lines,details,review,proposals)
+    assert set(refs)=={1,2,3}
+    assert refs[1]["start"]=="2026-11-01" and refs[1]["hours"]==""
+    assert refs[2]["paid"]=="" and refs[2]["end"]=="2026-11-30"
+    assert refs[3]["start"]=="2026-11-10" and refs[3]["paid"]==""
+    assert calendar_reference_fields(DB(),N(status="Cerrada"),lines,details,review,proposals)=={}

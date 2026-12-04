@@ -54,7 +54,7 @@
 <section class="dl-payroll-review" id="calendar-assistance" aria-label="Automatización mensual">
 <h2>Completar asistencia del mes</h2>
 <form method="get" action="/app/payrolls/{{ payroll.id }}#calendar-assistance" class="dl-payroll-review-controls" aria-label="Horario de referencia de nómina">
-<label>Jornada de referencia para legajos sin turno confirmado <select name="schedule_choice">{% for val,label in [('legajo','Según legajo · referencia automática'),('48','48 h/semana · lunes a sábado 8 h'),('44','44 h/semana · lunes a viernes 8 h, sábado 4 h'),('40','40 h/semana · lunes a viernes 8 h')] %}<option value="{{ val }}" {{ 'selected' if schedule_choice == val }}>{{ label }}</option>{% endfor %}</select></label><button type="submit" class="dl-button dl-outline">Actualizar propuesta</button>
+<label>Jornada de referencia <select name="schedule_choice">{% for val,label in [('legajo','Según legajo · referencia automática'),('48','48 h/semana · lunes a sábado 8 h'),('44','44 h/semana · lunes a viernes 8 h, sábado 4 h'),('40','40 h/semana · lunes a viernes 8 h')] %}<option value="{{ val }}" {{ 'selected' if schedule_choice == val }}>{{ label }}</option>{% endfor %}</select></label><button type="submit" class="dl-button dl-outline">Actualizar propuesta</button>
 </form><p class="dl-caption">No modifica los legajos. Se conservan horarios confirmados, turnos especiales, novedades y datos guardados.</p>
 {% if calendar_proposals %}
 <p><b>{{ calendar_proposals|length }} de {{ lines|length }} funcionarios</b> tienen fechas, jornadas, días remunerados y horas propuestas. Los campos se precargan en sus fichas sin guardar ni declarar asistencia.</p>
@@ -71,6 +71,7 @@
 </form>{% else %}<p>Mes en curso: se pueden consultar las horas previstas, pero no confirmarlas como asistencia efectiva hasta finalizar el período.</p>{% endif %}
 <details class="dl-compact-info"><summary>Excepciones del calendario</summary><p class="dl-caption">No sustituye recibos aprobados ni datos existentes. Jornalero, vínculo parcial, novedades, horario especial y demás excepciones requieren revisión individual.</p></details>
 {% else %}<p>No hay propuestas automáticas disponibles para el período seleccionado.</p>{% endif %}
+{% if calendar_references %}<p class="dl-caption"><b>{{ calendar_references|length }} funcionarios adicionales</b> tienen fechas de referencia y, cuando corresponda, días u horas sugeridos. Completá solo los datos pendientes en su ficha.</p>{% endif %}
 {% if calendar_reasons %}<details {% if not calendar_proposals %}open{% endif %}><summary>{{ calendar_reasons|length }} funcionarios sin propuesta · Ver motivos</summary><ul>{% for line in lines %}{% if calendar_reasons.get(line.id) %}<li>{{ line.employee.full_name }}: {{ calendar_reasons[line.id] }}</li>{% endif %}{% endfor %}</ul></details>{% endif %}
 </section>
 {% endif %}
@@ -83,6 +84,8 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% set proposal = calendar_proposals.get(line.id) %}
 {% set auto = proposal if calendar_can_confirm and user.role in ['administrador','contador','auxiliar'] else none %}
+{% set ref = calendar_references.get(line.id) if user.role in ['administrador','contador','auxiliar'] else none %}
+{% if ref %}<div class="dl-payroll-review-controls"><span>Período sugerido: {{ ref.start }} — {{ ref.end }}{% if ref.paid != '' %} · {{ ref.paid }} días remunerados{% endif %}{% if ref.hours != '' %} · {{ ref.hours }} h previstas{% endif %}</span><button type="button" class="dl-button dl-outline" data-calendar-fill data-calendar-reference data-start="{{ ref.start }}" data-end="{{ ref.end }}" data-days="{{ ref.days }}" data-paid="{{ ref.paid }}" data-hours="{{ ref.hours }}">Completar datos disponibles</button></div>{% endif %}
 {% if proposal and not calendar_can_confirm %}<p class="dl-caption">Calendario previsto: {{ proposal.start }} a {{ proposal.end }} · {{ proposal.paid }} días remunerados · {{ proposal.days }} jornadas · {{ proposal.hours }} h. La asistencia efectiva se confirma al finalizar el mes.</p>{% endif %}
 {% if auto %}
 <div class="dl-payroll-review-controls"><button type="button" class="dl-button dl-outline" data-calendar-fill data-start="{{ proposal.start }}" data-end="{{ proposal.end }}" data-days="{{ proposal.days }}" data-paid="{{ proposal.paid }}" data-hours="{{ proposal.hours }}">Usar calendario del mes</button><small>Valores precargados del calendario; verificá modalidad, horario, asistencia y medio de pago antes de guardar.</small></div>
@@ -101,7 +104,7 @@
 <div class="dl-field"><label for="end-{{ line.id }}">Hasta</label><input id="end-{{ line.id }}" name="period_end" type="date" value="{{ detail.period_end.isoformat() if detail and detail.period_end else auto.end if auto else '' }}"></div>
 <div class="dl-field"><label>IPS guardado</label><p>Gs. {{ line.ips_employee|gs }}</p></div>
 </fieldset>
-{% if auto %}<label class="dl-caption"><input type="checkbox" name="calendar_line_confirmed" value="si" required> Confirmo modalidad mensual, horario, fechas, asistencia y forma de pago de este funcionario.</label>{% endif %}
+{% if auto or ref %}<label class="dl-caption" {% if not auto %}data-reference-confirm hidden{% endif %}><input type="checkbox" name="calendar_line_confirmed" value="si" {% if auto %}required{% else %}disabled{% endif %}> Confirmo las fechas, modalidad, asistencia real y forma de pago de este funcionario.</label>{% endif %}
 {% if payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] %}<div class="dl-actions"><button class="dl-button">Guardar y recalcular</button><span class="dl-caption" data-payroll-dirty hidden>Cambios pendientes de guardar.</span></div>{% endif %}
 </form></details></article>
 {% else %}<p>No hay funcionarios en esta nómina.</p>{% endfor %}</div>
@@ -111,7 +114,7 @@
  if(!search||!review||!count)return;
  const rows=[...document.querySelectorAll("[data-payroll-person]")];
  document.querySelectorAll("[data-payroll-close-reop], [data-payroll-calendar-confirm]").forEach(control=>{const eventName=control.tagName==="FORM"?"submit":"click";control.addEventListener(eventName,event=>{if(document.querySelector("[data-payroll-bulk-download][aria-disabled=true]")){event.preventDefault();window.alert("Guardá los cambios individuales antes de continuar.");}});});
- document.querySelectorAll("[data-calendar-fill]").forEach(button=>button.addEventListener("click",()=>{const form=button.closest("form");const fields={period_start:"start",period_end:"end",days_worked:"days",days_paid:"paid",hours_worked:"hours"};for(const [name,key] of Object.entries(fields)){const input=form.elements.namedItem(name);if(input&&!input.value)input.value=button.dataset[key];}form.dispatchEvent(new Event("input",{bubbles:true}));}));
+ document.querySelectorAll("[data-calendar-fill]").forEach(button=>button.addEventListener("click",()=>{const form=button.closest("form");const fields={period_start:"start",period_end:"end",days_worked:"days",days_paid:"paid",hours_worked:"hours"};for(const [name,key] of Object.entries(fields)){const input=form.elements.namedItem(name);if(input&&!input.value&&button.dataset[key]!==undefined&&button.dataset[key]!=="")input.value=button.dataset[key];}if(button.hasAttribute("data-calendar-reference")){const label=form.querySelector("[data-reference-confirm]");if(label){label.hidden=false;const checkbox=label.querySelector("input");checkbox.disabled=false;checkbox.required=true;}for(const name of ["days_worked","hours_worked","payment_method"]){const input=form.elements.namedItem(name);if(input)input.required=true;}}form.dispatchEvent(new Event("input",{bubbles:true}));}));
  const normalize=value=>value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
  function filter(){const term=normalize(search.value.trim());let visible=0;for(const row of rows){row.hidden=!(normalize(row.dataset.employeeSearch||"").includes(term)&&(!review.checked||row.dataset.review==="yes"));if(!row.hidden)visible++;}count.textContent=visible+" de "+rows.length+" funcionarios";}
  search.addEventListener("input",filter);review.addEventListener("change",filter);filter();
