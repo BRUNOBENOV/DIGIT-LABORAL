@@ -302,7 +302,7 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
             assert "243.000" in text
             assert "2.457.000" in text
             assert "FIRMA DEL EMPLEADOR" in text
-            assert "No registrada" in text  # No inventar fecha real de pago.
+            assert "Fecha efectiva de pago:" not in text  # No inventar fecha real de pago.
         assert "ORIGINAL" in first
         assert "DUPLICADO" in duplicate
         assert "MINISTERIO DE TRABAJO" in first
@@ -694,7 +694,10 @@ def test_salary_receipt_issue_datetime_is_distinct_from_payment_date():
                 for page in (doc[0],doc[1]):
                     assert "2026-12-05 10:41" in page.get_text(clip=fitz.Rect(319,222,439,244))
                     assert "FECHA DE EMISIÓN" in page.get_text()
-                    assert "Fecha efectiva de pago: "+payment in page.get_text()
+                    if payment == "No registrada":
+                        assert "Fecha efectiva de pago:" not in page.get_text()
+                    else:
+                        assert "Fecha efectiva de pago: "+payment in page.get_text()
                     text=page.get_text()
                     assert "2.700.000" in text and "243.000" in text and "2.457.000" in text
         db.rollback()
