@@ -100,10 +100,14 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
             _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)
             _put(page, model.get("employee_name"), (20, 172.5, 438, 193), size=10)
             _put(page, model.get("employee_ci"), (439, 172.5, 571, 193), size=10)
+            # Distinguish the saved issue timestamp from actual payment evidence.
+            page.add_redact_annot(fitz.Rect(320, 204, 438, 221), fill=NAVY)
+            page.apply_redactions(images=0, graphics=0, text=0)
+            _put(page, "FECHA DE EMISIÓN", (320, 204, 438, 221), size=8.5, color=WHITE, bold=True, center=True)
             for key, box in [
                 ("period_from_mtess_display", (79, 222.5, 199, 243)),
                 ("period_to_mtess_display", (199, 222.5, 319, 243)),
-                ("payment_date_display", (319, 222.5, 439, 243)),
+                ("issued_datetime_display", (319, 222.5, 439, 243)),
                 ("payment_method", (439, 222.5, 573, 243)),
             ]:
                 fallback = model.get(key.replace("_mtess", ""))
@@ -141,6 +145,8 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                              fontsize=8.5, fontname="heit", color=BLACK)
             if model.get("payroll_receipt_status"):
                 _put(page, model["payroll_receipt_status"], (20, 606, 572, 623), size=8.5)
+            _put(page, "Fecha efectiva de pago: " + (model.get("payment_date_display") or "No registrada"),
+                 (20, 621, 572, 632), size=8.5)
             if model.get("is_annulled"):
                 page.draw_rect(fitz.Rect(20, 633, 572, 650), fill=RED, color=None)
                 _put(page, "ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",

@@ -671,3 +671,46 @@ def test_receipt_refreshes_corrected_company_ruc_without_changing_saved_calculat
         with SessionLocal() as db:
             db.get(Company, company_id).ruc = old_ruc
             db.commit()
+
+
+def test_salary_receipt_issue_datetime_is_distinct_from_payment_date():
+    from datetime import UTC, datetime
+    from app.salary_report_service import _receipt_issue_datetime, build_salary_report_model, build_salary_report_pdf
+    import fitz
+
+    instant = datetime(2026, 12, 5, 13, 41, tzinfo=UTC)
+    assert _receipt_issue_datetime(instant) == "2026-12-05 10:41"
+    assert _receipt_issue_datetime(instant.replace(tzinfo=None)) == "2026-12-05 10:41"
+    record_id, company_id, employee_id, _ = _create_salary_record()
+    with SessionLocal() as db:
+        item = db.get(CalculationRecord, record_id)
+        item.created_at = instant
+        company, worker = db.get(Company, company_id), db.get(Employee, employee_id)
+        model = build_salary_report_model(db, item, company, worker)
+        assert model["issued_datetime_display"] == "2026-12-05 10:41"
+        assert model["payment_date_display"] == "No registrada"
+        for payment in ("No registrada", "04/12/2026"):
+            with fitz.open(stream=build_salary_report_pdf({**model, "payment_date_display":payment}),filetype="pdf") as doc:
+                for page in (doc[0],doc[1]):
+                    assert "2026-12-05 10:41" in page.get_text(clip=fitz.Rect(319,222,439,244))
+                    assert "FECHA DE EMISIÓN" in page.get_text()
+                    assert "Fecha efectiva de pago: "+payment in page.get_text()
+                    text=page.get_text()
+                    assert "2.700.000" in text and "243.000" in text and "2.457.000" in text
+        db.rollback()
+
+
+def test_payroll_receipt_issue_uses_saved_close_or_creation_datetime():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace as N
+    from app.salary_report_service import build_payroll_salary_report_model
+    payroll = N(id=12, period="2026-11", status="Cerrada",
+                created_at=datetime(2026,12,1,13,0,tzinfo=UTC),
+                closed_at=datetime(2026,12,5,13,41,tzinfo=UTC))
+    result = {"identity":{"employer":"Empresa","ruc":"123-4","employee":"Persona","ci":"123"},
+              "earnings":[],"deductions":[],"gross":0,"discounts":0,"net":0}
+    model=build_payroll_salary_report_model(payroll,N(id=1),None,result)
+    assert model["issued_datetime_display"]=="2026-12-05 10:41"
+    assert model["payment_date_display"]=="No registrada"
+    payroll.closed_at=None
+    assert build_payroll_salary_report_model(payroll,N(id=1),None,result)["issued_datetime_display"]=="2026-12-01 10:00"
