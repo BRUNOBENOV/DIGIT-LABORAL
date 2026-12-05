@@ -139,6 +139,8 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
             page.insert_text((20, 603),
                              "No es comprobante emitido por el MTESS ni acredita presentación en REOP o pago efectivo.",
                              fontsize=8.5, fontname="heit", color=BLACK)
+            if model.get("payroll_receipt_status"):
+                _put(page, model["payroll_receipt_status"], (20, 606, 572, 623), size=8.5)
             if model.get("is_annulled"):
                 page.draw_rect(fitz.Rect(20, 633, 572, 650), fill=RED, color=None)
                 _put(page, "ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
