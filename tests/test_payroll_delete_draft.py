@@ -54,3 +54,41 @@ def test_delete_blocks_closed_and_batches(web_case):
         assert response.status_code==303 and response.headers["location"].endswith("delete_error="+code)
     db.expire_all()
     assert db.query(Payroll).count()==2
+
+
+def test_closed_unpublished_payroll_delete_requires_confirmation_and_preserves_snapshot(web_case):
+    from datetime import datetime, UTC
+    from app.models import AuditLog
+    client, db, _, company, employee, _ = web_case
+    payroll = Payroll(company_id=company.id, period="2026-11", status="Cerrada",
+                      closed_at=datetime.now(UTC), total_gross=100, total_net=100)
+    db.add(payroll); db.flush()
+    line = PayrollLine(payroll_id=payroll.id, employee_id=employee.id,
+                       base_salary=100, gross=100, net=100)
+    db.add(line); db.flush()
+    detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=20)
+    db.add(detail); db.commit()
+    pid, lid = payroll.id, line.id
+    page = client.get("/app/payrolls")
+    assert page.status_code == 200 and f'payrollDelete{pid}' in page.text
+    data = {"csrf_token": token(client, "/app/payrolls"), "reason": "Nómina creada por error", "confirmed": "si"}
+    response = client.post(f"/app/payrolls/{pid}/delete", data=data, follow_redirects=False)
+    assert response.headers["location"].endswith("delete_error=unpublished")
+    db.add(IntegrationBatch(company_id=company.id, studio_id=company.studio_id,
+        authority="REI", batch_type="Liquidación salarial individual", period="2026-11", status="Generado"))
+    db.commit()
+    response = client.post(f"/app/payrolls/{pid}/delete", data=data | {"unpublished":"si"}, follow_redirects=False)
+    assert response.headers["location"].endswith("delete_error=external")
+    assert db.get(Payroll,pid) is not None
+    batch = db.query(IntegrationBatch).filter_by(company_id=company.id,period="2026-11").one()
+    db.delete(batch); db.commit()
+    response = client.post(f"/app/payrolls/{pid}/delete", data=data | {"unpublished":"si"}, follow_redirects=False)
+    assert response.headers["location"].endswith("payroll_deleted=1")
+    db.expire_all()
+    assert db.get(Payroll,pid) is None and db.get(PayrollLine,lid) is None
+    audit = db.query(AuditLog).filter_by(action="respaldo_eliminacion", entity="liquidacion_mensual", entity_id=str(pid)).one()
+    snapshot=json.loads(audit.detail)
+    assert snapshot["payroll"]["status"]=="Cerrada"
+    assert snapshot["lines"][0]["net"]==100
+    assert snapshot["details"][0]["days_worked"]==20
+    assert snapshot["unpublished_confirmed"] is True

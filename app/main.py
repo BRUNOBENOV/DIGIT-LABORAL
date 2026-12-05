@@ -8898,10 +8898,11 @@ def delete_payroll_draft(
     payroll_id: int,
     reason: Annotated[str, Form()],
     confirmed: Annotated[str, Form()] = "",
+    unpublished: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
-    """Discard an unpublished working draft, not an approved salary or official record."""
+    """Discard an erroneous unpublished payroll with an audit snapshot."""
     from .models import EmploymentPayrollReconciliation
     from .salary_data import official_salary_period_submitted, object_json
     payroll = db.scalar(select(Payroll).where(Payroll.id == payroll_id).with_for_update())
@@ -8913,8 +8914,10 @@ def delete_payroll_draft(
     reason = clean_text(reason or "", max_length=500).strip()
     if confirmed != "si" or len(reason) < 8:
         return blocked("confirmation")
-    if payroll.status != "Borrador" or payroll.closed_at is not None:
+    if payroll.status not in {"Borrador", "En revisión", "Cerrada"} or (payroll.status == "Cerrada") != bool(payroll.closed_at):
         return blocked("state")
+    if payroll.status != "Borrador" and unpublished != "si":
+        return blocked("unpublished")
     if official_salary_period_submitted(db, payroll.company_id, payroll.period):
         return blocked("external")
     # A prepared or validated salary batch may already exist outside Digit.
@@ -8923,7 +8926,7 @@ def delete_payroll_draft(
         IntegrationBatch.company_id == payroll.company_id,
         IntegrationBatch.period == payroll.period,
         IntegrationBatch.authority.in_(("REOP", "REI")),
-        IntegrationBatch.batch_type == "Importación de salarios",
+        IntegrationBatch.batch_type.in_(("Importación de salarios", "Liquidación salarial individual")),
         or_(IntegrationBatch.status.notin_(("Anulado", "Cancelado")),
             IntegrationBatch.external_reference != "",
             IntegrationBatch.receipt_storage_key != "",
@@ -8956,13 +8959,22 @@ def delete_payroll_draft(
                 f"bruto={payroll.total_gross}; IPS={payroll.total_ips_employee}; "
                 f"descuentos={payroll.total_discounts}; neto={payroll.total_net}; "
                 f"comunicaciones borrador retiradas={len(events)}; motivo={reason}")
+    if payroll.status != "Borrador":
+        # Preserve the original internal payroll and all supplements in the tenant audit trail.
+        def record_snapshot(record):
+            return {column.key: getattr(record, column.key) for column in record.__table__.columns}
+        write_audit(db, user, "respaldo_eliminacion", "liquidacion_mensual", str(payroll.id),
+            json.dumps({"payroll": record_snapshot(payroll), "lines": [record_snapshot(line) for line in lines],
+                        "details": [record_snapshot(detail) for detail in details],
+                        "events": [record_snapshot(event) for event in events], "reason": reason,
+                        "unpublished_confirmed": True}, ensure_ascii=False, default=str))
     for event in events:
         db.delete(event)
     for detail in details:
         db.delete(detail)
     db.flush()
     write_audit(db, user, "eliminar", "liquidacion_mensual", str(payroll.id), snapshot)
-    db.delete(payroll)  # ORM cascade removes only its own draft lines.
+    db.delete(payroll)  # ORM cascade removes only its own payroll lines.
     db.commit()
     return RedirectResponse("/app/payrolls?payroll_deleted=1", status_code=303)
 
