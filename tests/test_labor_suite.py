@@ -1834,3 +1834,55 @@ def test_salary_fractional_overtime_preserves_six_decimal_places_in_pay():
     html = template.module.input_field(fields["day_extra_hours"], {"day_extra_hours": "6.76665"})
     rendered = BeautifulSoup(html, "html.parser").select_one('input[name="day_extra_hours"]')
     assert rendered["step"] == "0.000001" and rendered["value"] == "6.76665"
+
+
+def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
+    import io
+    import zipfile
+    import fitz
+    from app.models import Payroll, PayrollLine, PayrollComplianceDetail
+    from app.calculator_routes import payroll_result
+    from app.salary_report_service import build_payroll_salary_report_model
+    client, db, _, company, employee, _ = web_case
+    payroll = Payroll(company_id=company.id, period="2026-11")
+    db.add(payroll); db.flush()
+    line = PayrollLine(payroll_id=payroll.id, employee_id=employee.id,
+        base_salary=3044000, gross=3044000, ips_employee=273960, ips_base=3044000,
+        ips_rate=Decimal("9.00"), total_discounts=273960, net=2770040)
+    db.add(line); db.flush()
+    detail = PayrollComplianceDetail(payroll_line_id=line.id, period_start=date(2026,11,1),
+        period_end=date(2026,11,30), days_worked=25, days_paid=30, hours_worked=200,
+        payment_method="Efectivo")
+    db.add(detail); db.commit()
+    model = build_payroll_salary_report_model(payroll,line,detail,payroll_result(payroll,line,detail))
+    assert (model["gross"],model["discounts"],model["net"])==(3044000,273960,2770040)
+    assert model["payment_date_display"]=="No registrada"
+    assert model["hours_worked_display"]=="200"
+    assert model["days_worked_display"]=="25"
+    assert model["code"]==f"DL-NM-{payroll.id}-{line.id}"
+    url=f"/app/payrolls/{payroll.id}/recibos.pdf"
+    response=client.get(url+f"?line_id={line.id}")
+    assert response.status_code==200
+    with fitz.open(stream=response.content,filetype="pdf") as doc:
+        assert len(doc)==2
+        first, second=doc[0].get_text(),doc[1].get_text()
+        for page in (first,second):
+            assert model["code"] in page
+            assert "3.044.000" in page and "273.960" in page and "2.770.040" in page
+            assert "Efectivo" in page and "No registrada" in page
+            assert "No es comprobante emitido por el MTESS" in page
+        assert "ORIGINAL" in first and "DUPLICADO" in second
+    from app.models import Employee
+    other=Employee(company_id=company.id, full_name="Segundo funcionario QA",
+        document_number="99900123", admission_date=date(2020,1,1))
+    db.add(other); db.flush()
+    db.add(PayrollLine(payroll_id=payroll.id,employee_id=other.id,
+        base_salary=1000000,gross=1000000,net=1000000))
+    db.commit()
+    response=client.get(url)
+    assert response.status_code==200 and response.headers["content-type"]=="application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+        assert len(bundle.namelist())==2
+        for filename in bundle.namelist():
+            with fitz.open(stream=bundle.read(filename),filetype="pdf") as doc:
+                assert "No es comprobante emitido por el MTESS" in doc[0].get_text()
