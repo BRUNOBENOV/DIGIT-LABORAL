@@ -10,7 +10,7 @@ from PIL import Image
 
 
 def valid_reop_qr_url(value):
-    if not isinstance(value, str) or len(value) > 4096 or any(c.isspace() for c in value):
+    if not isinstance(value, str) or len(value) > 512 or any(c.isspace() for c in value):
         return False
     try:
         url = urlsplit(value)
@@ -18,7 +18,7 @@ def valid_reop_qr_url(value):
         return (url.scheme == "https" and url.netloc == "regobpat.mtess.gov.py"
                 and url.path == "/qr_consultor/qr_global/index.php" and not url.fragment
                 and set(query) == {"m", "q"} and query["m"] == ["19"]
-                and len(query["q"]) == 1 and 16 <= len(query["q"][0]) <= 3500)
+                and len(query["q"]) == 1 and 16 <= len(query["q"][0]) <= 450)
     except (ValueError, TypeError):
         return False
 
