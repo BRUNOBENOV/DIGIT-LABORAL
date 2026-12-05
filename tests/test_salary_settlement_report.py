@@ -292,7 +292,7 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
         assert pdf.headers["content-type"].startswith("application/pdf")
         assert pdf.content.startswith(b"%PDF")
         receipt = PdfReader(io.BytesIO(pdf.content))
-        assert len(receipt.pages) == 3  # 2 copias y anexo para conceptos múltiples
+        assert len(receipt.pages) == 2  # Cada copia contiene el detalle de conceptos.
         first, duplicate = (page.extract_text() for page in receipt.pages[:2])
         for text in (first, duplicate):
             assert f"DL-LS-{record_id:06d}" in text
@@ -306,7 +306,7 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
         assert "ORIGINAL" in first
         assert "DUPLICADO" in duplicate
         assert "MINISTERIO DE TRABAJO" in first
-        assert "Horas extraordinarias" in receipt.pages[2].extract_text()
+        assert "Horas extraordinarias" in first and "Horas extraordinarias" in duplicate
         assert len(receipt.pages[0].images) == 1  # Logo MTESS, no QR.
         assert len(receipt.pages[1].images) == 1  # Logo MTESS, no QR.
 
@@ -345,13 +345,13 @@ def test_cancelled_salary_download_is_clearly_archival_not_blocked():
         pdf = client.get(route + "/pdf")
         assert pdf.status_code == 200, pdf.text[:150] if not pdf.content.startswith(b"%PDF") else ""
         reader = PdfReader(io.BytesIO(pdf.content))
-        assert len(reader.pages) == 3  # Original, Duplicado y anexo de dos haberes.
+        assert len(reader.pages) == 2  # Original y duplicado con todos los conceptos.
         for page_number, page in enumerate(reader.pages):
             extracted = page.extract_text()
             assert "ANULADO" in extracted
             assert "DIGIT-LABORAL" in extracted
             assert f"DL-LS-{record_id:06d}" in extracted
-            assert len(page.images) == (1 if page_number < 2 else 0)  # Solo logotipo.
+            assert len(page.images) == 1  # Solo logotipo.
         token = re.search(r'name="csrf_token" value="([^"]+)"', response.text).group(1)
         assert client.post(route + "/reimprimir", data={"csrf_token": token}).status_code == 409
         assert client.post(route + "/datos-recibo", data={
