@@ -106,14 +106,47 @@ def test_multiple_saved_concepts_appear_inside_both_receipts_without_annex():
             assert "RECIBO NO OFICIAL" in text
 
 
-def test_exceptional_concept_count_preserves_full_annex():
+def test_many_concepts_continue_inside_each_receipt_without_annex():
     rows=[{"label":f"Haber {i:02d}","amount":1000} for i in range(13)]
-    pages=PdfReader(io.BytesIO(build_mtess_style_salary_pdf(
-        _model(earnings=rows,gross=13000,discounts=0,net=13000,deductions=[])))).pages
-    assert len(pages)==3
-    assert "detalle en anexo" in pages[0].extract_text().lower()
-    annex=pages[2].extract_text()
-    assert all(row["label"] in annex for row in rows)
+    model = _model(earnings=rows, gross=13000, discounts=500, net=12500,
+                   deductions=[{"label":"Descuento QA","amount":500}],
+                   issued_datetime_display="2026-12-05 10:31",
+                   overtime_hours_pending=True, payroll_receipt_status="Nómina cerrada",
+                   is_annulled=True)
+    with fitz.open(stream=build_mtess_style_salary_pdf(model), filetype="pdf") as doc:
+        assert len(doc)==4
+        for offset, label in ((0,"ORIGINAL"),(2,"DUPLICADO")):
+            first, last = doc[offset], doc[offset+1]
+            texts = [p.get_text() for p in (first,last)]
+            combined = "\n".join(texts)
+            assert all(combined.count(row["label"])==1 for row in rows)
+            assert combined.count("Descuento QA")==1
+            assert "13.000" in texts[1] and "12.500" in texts[1]
+            assert "MONTO TOTAL A COBRAR" not in texts[0]
+            assert "MONTO TOTAL A COBRAR" in texts[1]
+            assert "FIRMA DEL EMPLEADOR" not in texts[0]
+            assert "FIRMA DEL EMPLEADOR" in texts[1]
+            for page, content in zip((first,last), texts):
+                assert label in content and "ANULADO" in content
+                assert "ANEXO" not in content.upper()
+                assert model["code"] in content
+                assert "2026-12-05 10:31" in content
+                for word in page.get_text("words"):
+                    assert word[0]>=0 and word[1]>=0
+                    assert word[2]<=page.rect.width+1 and word[3]<=page.rect.height+1
+            assert "Fecha efectiva de pago: 05/12/2026" in texts[1]
+
+
+def test_long_concept_labels_are_wrapped_without_losing_words():
+    from app.salary_receipt_mtess_style import _concept_lines, _receipt_pages
+    label = "Complemento salarial con descripción extensa y detalle del concepto individual reconocido por la empresa"
+    assert " ".join(_concept_lines(label)) == label
+    assert len(_concept_lines(label)) > 1
+    rows = [{"label":label,"amount":1000} for _ in range(20)]
+    pages = _receipt_pages(_model(earnings=rows))
+    assert sum(len(page) for page in pages) == 21
+    assert all(sum(row[3] for row in page)<=240 for page in pages)
+
 
 
 
