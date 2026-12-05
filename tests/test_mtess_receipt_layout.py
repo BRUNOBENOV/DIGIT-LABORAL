@@ -57,11 +57,12 @@ def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
             "DL-LS-000021", "MINISTERIO DE TRABAJO",
             "LIQUIDACIÓN DE SALARIO", "FIRMA DEL EMPLEADOR",
             "FIRMA DEL EMPLEADO", "3.144.000", "273.960",
-            "2.870.040", "REOP",
+            "2.870.040", "DIGIT-LABORAL", "RECIBO INTERNO",
         ]:
             assert fragment in text
         assert "MODELO MTESS · DOCUMENTO INTERNO NO OFICIAL" not in text
-        assert "No es comprobante emitido por el MTESS" in text
+        assert "Este recibo fue generado por DIGIT-LABORAL" not in text
+        assert "No es comprobante emitido por el MTESS" not in text
         assert "ORIGINAL" in text if idx == 0 else "DUPLICADO" in text
         # The only embedded image is the letterhead's MTESS logo, not a QR.
         assert len(page.images) == 1
@@ -89,12 +90,44 @@ def test_many_saved_concepts_are_not_silently_omitted():
     )
     pages = PdfReader(io.BytesIO(build_mtess_style_salary_pdf(model))).pages
     assert len(pages) == 3
-    assert "detalle en anexo" in pages[0].extract_text().lower()
+    for copy in pages[:2]:
+        text = copy.extract_text()
+        for fragment in ("Salario Básico", "Bonificación", "Aporte Seg. Social",
+                         "3.044.000", "100.000", "273.960", "3.144.000",
+                         "2.870.040", "FIRMA DEL EMPLEADOR", "FIRMA DEL EMPLEADO"):
+            assert fragment in text
+        assert "RECIBO INTERNO" in text
+        assert "detalle en anexo" not in text.lower()
     annex = pages[2].extract_text()
     assert "Salario Básico" in annex
     assert "Bonificación" in annex
     assert "Aporte Seg. Social" in annex
     assert "3.144.000" in annex
+
+
+def test_itemized_receipt_preserves_header_totals_and_fits_many_concepts():
+    model = _model(
+        earnings=[{"label": f"Haber de prueba {n:02d}", "amount": 1000}
+                  for n in range(1, 20)],
+        deductions=[{"label": "Aporte Seg. Social", "amount": 2000}],
+        gross=19000, discounts=2000, net=17000,
+        issued_datetime_display="2026-12-05 10:41",
+        is_annulled=True,
+    )
+    with fitz.open(stream=build_mtess_style_salary_pdf(model), filetype="pdf") as document:
+        for page in (document[0], document[1]):
+            text = page.get_text()
+            assert "2026-12-05 10:41" in page.get_text(clip=fitz.Rect(319, 222, 439, 244))
+            assert "Otros conceptos: ver anexo completo" in text
+            assert "19.000" in text and "2.000" in text and "17.000" in text
+            assert "FIRMA DEL EMPLEADOR" in text and "FIRMA DEL EMPLEADO" in text
+            assert "Fecha efectiva de pago: 05/12/2026" in text
+            assert "ANULADO" in text
+            for word in page.get_text("words"):
+                assert word[0] >= 0 and word[1] >= 0 and word[2] <= page.rect.width + 1 and word[3] <= page.rect.height + 1
+        annex = "\n".join(page.get_text() for page in document[2:])
+        assert all(f"Haber de prueba {n:02d}" in annex for n in range(1, 20))
+        assert "Aporte Seg. Social" in annex
 
 
 def test_browser_uses_pdf_not_a_separate_html_replica():
