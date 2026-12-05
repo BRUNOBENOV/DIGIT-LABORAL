@@ -143,9 +143,8 @@
         </form>
       </section>
     {% endif %}
-    {% if summary.blocked or summary.missing_employee %}
-      <p class="reop-ingest-warn">Hay registros que requieren revisión. Los trabajadores sin un C.I. coincidente deben verificarse en <a href="/app/employees">Mantenimientos → Funcionarios</a>. Las demás filas aptas podrán importarse sin alterar esos casos.</p>
-    {% endif %}
+    {% if request.query_params.get('legajo_creado') %}<p class="reop-ingest-success" role="status">Legajo {{ request.query_params.get('legajo_creado') }} creado. Revisá la fila e importá los salarios aptos.</p>{% endif %}
+    {% if summary.blocked or summary.missing_employee %}<p class="reop-ingest-warn">Revisá las observaciones. Podés crear los legajos nuevos directamente desde las filas habilitadas.</p>{% endif %}
     <div class="reop-ingest-scroller"><table>
       <thead><tr><th>Fila</th><th>Período</th><th>C.I.</th><th>Funcionario</th><th>Estado</th><th>Bruto Gs.</th><th>Descuentos</th><th>Neto Gs.</th><th>Validaciones</th></tr></thead>
       <tbody>
@@ -154,7 +153,26 @@
           <td>{{ row.source_row }}</td>
           <td>{{ row.period if row.period else (row.period_hint ~ ' · pendiente' if row.period_hint else 'Sin identificar') }}</td>
           <td>{{ row.ci }}</td>
-          <td>{{ row.employee_name }}</td>
+          <td>{{ row.employee_name }}
+            {% if row.can_create_employee %}
+              <details><summary class="btn outline">Crear legajo</summary>
+                <form method="post" action="/app/liquidaciones/salarios/importar-reop/{{ token }}/crear-legajo">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="source_row" value="{{ row.source_row }}">
+                  <p class="reop-ingest-note">C.I. {{ row.ci }} · Código automático: siguiente disponible de la empresa.</p>
+                  <label class="field">Nombre completo<input name="full_name" maxlength="180" required></label>
+                  <label class="field">Cargo<input name="position" maxlength="140" required></label>
+                  <label class="field">Fecha real de ingreso<input type="date" name="admission_date" max="{{ row.period_end }}" required></label>
+                  <label class="field">Salario convenido (Gs.)<input type="number" name="base_salary" min="0" max="2147483647" value="{{ row.suggested_salary }}" required></label>
+                  <label class="field">Frecuencia de pago<select name="payment_frequency" required><option value="">Seleccionar</option>{% for mode in ['Mensual','Jornal','Quincenal','Semanal','Por hora'] %}<option>{{ mode }}</option>{% endfor %}</select></label>
+                  <label class="field">Tipo de contrato<select name="contract_type" required><option value="">Seleccionar</option>{% for mode in ['Tiempo indefinido','Plazo determinado','Obra o servicio'] %}<option>{{ mode }}</option>{% endfor %}</select></label>
+                  <label class="field">Aporta IPS<select name="ips_contributor" required><option value="">Seleccionar</option><option value="si">Sí</option><option value="no">No</option></select></label>
+                  <p class="reop-ingest-note">El Excel no contiene el nombre, cargo ni fecha real de ingreso. Confirmá los datos; no se realiza ningún envío oficial.</p>
+                  <div class="reop-ingest-actions"><button type="submit">Guardar legajo</button></div>
+                </form>
+              </details>
+            {% endif %}
+          </td>
           <td class="s-{{ row.status }}">{{ {'ready':'APTA','blocked':'REVISAR','existing':'YA EXISTE','missing_employee':'SIN LEGAJO'}[row.status] }}</td>
           <td class="num">{{ row.gross|gs }}</td>
           <td class="num">{{ row.discounts|gs }}</td>

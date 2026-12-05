@@ -42,8 +42,13 @@ def _date(value, label: str, errors: list[str]) -> date | None:
         return value
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
-            return from_excel(value).date()
-        except (OverflowError, ValueError, TypeError):
+            parsed = from_excel(value)
+            if isinstance(parsed, datetime):
+                return parsed.date()
+            if isinstance(parsed, date):
+                return parsed
+            # Excel serials below one may represent a time, not a calendar date.
+        except (OverflowError, ValueError, TypeError, ArithmeticError):
             pass
     if isinstance(value, str):
         value = value.strip()
@@ -136,14 +141,18 @@ def parse_reop_workbook(content: bytes, filename: str, *,
         if len(book.worksheets) != 1:
             raise ValueError("El modelo REOP debe tener una sola hoja de salarios.")
         sheet = book.worksheets[0]
-        if sheet.max_row > MAX_ROWS + 1:
+        if sheet.max_row is not None and sheet.max_row > MAX_ROWS + 1:
             raise ValueError(f"Máximo {MAX_ROWS} trabajadores por importación.")
-        headers = [str(cell.value or "").strip() for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+        if sheet.max_column is not None and sheet.max_column > len(REOP_HEADERS):
+            raise ValueError("Las 32 columnas no coinciden con el modelo REOP de DIGIT-LABORAL.")
+        headers = [str(cell.value or "").strip() for cell in next(sheet.iter_rows(min_row=1, max_row=1), ())]
         if len(headers) != len(REOP_HEADERS) or tuple(headers) != REOP_HEADERS:
             raise ValueError("Las 32 columnas no coinciden con el modelo REOP de DIGIT-LABORAL.")
         prepared = []
         seen: set[tuple[str, str, str]] = set()
-        for sheet_row, cells in enumerate(sheet.iter_rows(min_row=2, values_only=True), 2):
+        for sheet_row, cells in enumerate(sheet.iter_rows(min_row=2, max_col=len(REOP_HEADERS), values_only=True), 2):
+            if sheet_row > MAX_ROWS + 1:
+                raise ValueError(f"Máximo {MAX_ROWS} trabajadores por importación.")
             raw = list(cells)
             if not any(x not in ("", None) for x in raw):
                 continue
@@ -262,6 +271,10 @@ def parse_reop_workbook(content: bytes, filename: str, *,
                       "reop_date_format": "MM/DD/YYYY",
                       "night_column_is_total": night_column_is_total},
         }
+    except ValueError:
+        raise
+    except (AttributeError, TypeError, OverflowError, ArithmeticError, IndexError, StopIteration, OSError, zipfile.BadZipFile) as exc:
+        raise ValueError("No se pudo interpretar la planilla REOP. Verificá las fechas y guardá el archivo nuevamente como XLSX.") from exc
     finally:
         book.close()
 

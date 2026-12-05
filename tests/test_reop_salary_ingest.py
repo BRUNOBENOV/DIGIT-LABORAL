@@ -322,3 +322,50 @@ def test_preview_blocks_all_rows_that_map_to_same_legajo_and_month():
         assert all(row["employee_id"] == employee_id for row in rows)
         assert stats["ready"] == 0 and stats["blocked"] == 2
         assert any("mismo legajo y mes" in p for p in rows[0]["problems"])
+
+
+def test_reop_invalid_excel_time_serial_is_observation_not_exception():
+    row = _excel_rows(duplicate_night=False)[0]
+    row[2] = 0.5
+    result = parse_reop_workbook(_workbook([row]), "invalid-date.xlsx")["rows"][0]
+    assert not result["period"]
+    assert any("DESDE" in problem for problem in result["errors"])
+
+
+def test_create_missing_legajo_from_preview_uses_next_company_code_and_keeps_salary_unimported():
+    company_id, existing_id, ci = _test_company()
+    missing_ci = str(ci) + "1"
+    with SessionLocal() as db:
+        db.get(Employee, existing_id).employee_code = 59100
+        db.commit()
+    row = _excel_rows(ci=int(missing_ci), duplicate_night=False)[0]
+    url = "/app/liquidaciones/salarios/importar-reop"
+    with TestClient(app) as client:
+        _login(client)
+        page = client.get(url)
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
+        uploaded = client.post(url+"/previsualizar", data={"csrf_token":csrf,"company_id":company_id},
+            files={"file":("reop.xlsx",_workbook([row]),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            follow_redirects=False)
+        assert uploaded.status_code==303
+        preview=uploaded.headers["location"]
+        assert "Crear legajo" in client.get(preview).text
+        data={"csrf_token":csrf,"source_row":2,"full_name":"Nuevo trabajador QA","position":"Auxiliar",
+              "admission_date":"2026-10-01","base_salary":3000000,"ips_contributor":"si",
+              "payment_frequency":"Mensual","contract_type":"Tiempo indefinido"}
+        response=client.post(preview+"/crear-legajo",data=data,follow_redirects=False)
+        assert response.status_code==303,response.text
+        assert "legajo_creado=59101" in response.headers["location"]
+        assert "APTA" in client.get(preview).text
+        assert client.post(preview+"/crear-legajo",data=data,follow_redirects=False).status_code==409
+        with SessionLocal() as db:
+            employee=db.scalar(select(Employee).where(Employee.company_id==company_id,Employee.document_number==missing_ci))
+            assert employee.employee_code==59101 and employee.ips_contributor
+            assert employee.base_salary==3000000
+            assert not db.scalar(select(CalculationRecord.id).where(CalculationRecord.employee_id==employee.id))
+            employee_id=employee.id
+        response=client.post(preview+"/confirmar",data={"csrf_token":csrf,"confirm":"true"},follow_redirects=False)
+        assert response.status_code==303,response.text
+        with SessionLocal() as db:
+            record=db.scalar(select(CalculationRecord).where(CalculationRecord.employee_id==employee_id))
+            assert record.status=="Borrador" and record.amount==3350000-292500
