@@ -161,6 +161,12 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
         row["problems"] = problems
         row["employee_id"] = matched[0].id if len(matched) == 1 else None
         row["employee_name"] = matched[0].full_name if len(matched) == 1 else "Sin coincidencia"
+        row["can_create_employee"] = (not matched and bool(item["ci"]) and item["ci"].isascii()
+            and item["ci"].isdigit() and len(item["ci"]) <= 40
+            and bool(item.get("period")) and item["patronal"] in allowed_patronals
+            and not item.get("errors") and company.status != "Archivada")
+        row["suggested_salary"] = next((v["amount"] for v in item["earnings"]
+                                        if v["label"] == "Salario Básico"), 0)
         all_rows.append(row)
     # Different branch patronales can map to the same legajo and month.
     # Block every conflicting candidate instead of silently choosing a row.
@@ -302,6 +308,64 @@ def reop_salary_import_resolve(
     )
     db.commit()
     return RedirectResponse(PREFIX + "/" + token, status_code=303)
+
+
+
+@router.post(PREFIX + "/{token}/crear-legajo")
+def reop_create_missing_employee(
+    token: str,
+    source_row: int = Form(),
+    full_name: str = Form(),
+    position: str = Form(),
+    admission_date: date = Form(),
+    base_salary: int = Form(),
+    ips_contributor: str = Form(),
+    payment_frequency: str = Form(),
+    contract_type: str = Form(),
+    user=Depends(core.require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(core.get_db),
+):
+    from sqlalchemy.exc import IntegrityError
+    payload = _load_preview(token, user)
+    company = _company(db, user, int(payload["company_id"]))
+    company = db.scalar(select(Company).where(Company.id == company.id).with_for_update())
+    rows, _ = _match_rows(db, company, payload)
+    row = next((item for item in rows if item["source_row"] == source_row), None)
+    if not row or not row["can_create_employee"]:
+        raise HTTPException(409, "La fila no permite crear un legajo nuevo. Verificá cédula, patronal y observaciones.")
+    name, cargo = full_name.strip(), position.strip()
+    if (not name or len(name) > 180 or not cargo or len(cargo) > 140
+            or not 0 <= base_salary <= 2_147_483_647
+            or admission_date > date.fromisoformat(row["period_end"])
+            or admission_date > core.current_paraguay_date()
+            or ips_contributor not in {"si", "no"}
+            or payment_frequency not in {"Mensual", "Jornal", "Quincenal", "Semanal", "Por hora"}
+            or contract_type not in {"Tiempo indefinido", "Plazo determinado", "Obra o servicio"}):
+        raise HTTPException(422, "Revisá los datos reales de ingreso, cargo, salario, modalidad e IPS.")
+    code = core._next_employee_code(db, company.id)
+    if not 1 <= code <= 2_147_483_647:
+        raise HTTPException(409, "No hay un código de legajo disponible.")
+    employee = Employee(company_id=company.id, employee_code=code, full_name=name,
+        document_number=row["ci"], position=cargo, admission_date=admission_date,
+        base_salary=base_salary, ips_contributor=ips_contributor == "si",
+        payment_frequency=payment_frequency, contract_type=contract_type,
+        status="Activo", updated_by=user.email,
+        notes="Legajo incorporado desde revisión de planilla REOP; datos laborales confirmados por el usuario.")
+    db.add(employee)
+    try:
+        db.flush()
+        core.add_employee_event(db, employee, user, "Alta", "Incorporación de legajo desde REOP",
+            "Datos reales confirmados por el operador; no se acredita un alta oficial nueva.",
+            admission_date, base_salary)
+        # The monthly Excel does not prove the salary in force on the original
+        # admission date. Do not manufacture a retroactive salary history.
+        core.write_audit(db, user, "crear", "funcionario", str(employee.id),
+            f"Legajo {code} desde REOP; SHA-256 {payload['sha256']}; fila {source_row}; sin envío oficial.")
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "La cédula o el código ya existe. Volvé a revisar la planilla.") from exc
+    return RedirectResponse(PREFIX + "/" + token + "?legajo_creado=" + str(code), status_code=303)
 
 
 @router.post(PREFIX + "/{token}/confirmar")
