@@ -234,7 +234,7 @@ def test_real_employer_change_creates_independent_history_and_draft_not_official
         page = client.get(f"/app/employees/{ids['worker']}/change-company")
         assert page.status_code == 200
         assert "Registrar nueva relación laboral" in page.text
-        assert "El legajo anterior figura activo" in page.text
+        assert "Legajo anterior activo" in page.text
         token = new_employment_token(page.text)
         response = client.post(f"/app/employees/{ids['worker']}/new-employment",
             data=new_employment_data(csrf, token, ids), follow_redirects=False)
@@ -329,3 +329,21 @@ def test_new_employment_requires_new_salary_and_employer_specific_fields():
                 Employee.company_id == ids["destination"],
                 Employee.document_number == ids["document"],
             )))
+
+
+def test_destination_company_select_search_preserves_scoped_options_and_duplicate_flag():
+    from bs4 import BeautifulSoup
+    with TestClient(app) as client, workforce(duplicate=True) as ids:
+        login(client)
+        page = client.get(f"/app/employees/{ids['worker']}/change-company")
+        assert page.status_code == 200
+        soup = BeautifulSoup(page.text, "html.parser")
+        for selector in ("#newEmploymentCompany", "#companyCorrectionDestination"):
+            field = soup.select_one(selector)
+            assert field["data-searchable-entity"] == "company"
+            assert field["data-entity-local"] == "true"
+            assert field.select_one(f'option[value="{ids["source"]}"]') is None
+            option = field.select_one(f'option[value="{ids["destination"]}"]')
+            assert option["data-existing"] == "true"
+            assert option["data-search"].startswith("QB-")
+        assert "Si KAJI S.A." not in page.text
