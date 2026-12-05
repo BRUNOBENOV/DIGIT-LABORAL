@@ -138,7 +138,7 @@
 
 <section class="panel" id="employment-periods">
   <div class="panel-head"><div><span>HISTORIAL POR VÍNCULO LABORAL</span><h2>Períodos laborales</h2></div></div>
-  <p>Todos los registros pertenecen al mismo legajo. La siguiente cronología distingue únicamente el estado del vínculo y su respaldo documental; las referencias pendientes no se suman como vínculos adicionales.</p>
+  <p>Las referencias pendientes no se suman a los vínculos registrados.</p>
   <dl class="info-list">
     <div><dt>Ingreso de la ficha</dt><dd>{{ employee.admission_date|fecha }}</dd></div>
     <div><dt>Egreso de la ficha</dt><dd>{{ employee.termination_date|fecha if employee.termination_date else 'Sin fecha registrada' }}</dd></div>
@@ -159,7 +159,7 @@
       <details><summary>Salarios de este vínculo</summary>
         {% for change in period_salaries.get(period.id, []) %}
           <p>{{ change.effective_from|fecha }} · Gs. {{ change.amount|gs }} · {{ change.source }}</p>
-        {% else %}<p>Sin historial salarial fechado; no se presume un importe.</p>{% endfor %}
+        {% else %}<p>Sin historial salarial fechado.</p>{% endfor %}
       </details>
       {% else %}
       <b>{{ period.admission|fecha if period.admission else 'Ingreso sin confirmar' }} — {{ period.termination|fecha if period.termination else 'Egreso sin confirmar' }}</b>
@@ -171,12 +171,12 @@
     {% else %}<p class="empty-state">No hay períodos adicionales documentados en este legajo.</p>{% endfor %}
   </div>
   {% if employee.status == 'Desvinculado' %}
-  <p>Un reingreso real no equivale a una corrección administrativa. No modifiques la fecha de ingreso histórica para simular una nueva relación laboral.</p>
+  <details class="dl-compact-info"><summary>Reglas de reingreso</summary><p>No modifiques la fecha de ingreso histórica para registrar un nuevo vínculo.</p></details>
   {% endif %}
 </section>
 
 <section class="panel trace-workspace" id="timeline">
-  <div class="panel-head"><div><span>TRAZABILIDAD</span><h2>Línea de tiempo laboral</h2><p class="trace-note">Todos los movimientos del expediente en una sola línea de tiempo.</p></div>{% if user.role in ["administrador","contador","auxiliar"] %}<a class="btn outline" href="/app/employee-history?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Histórico completo</a>{% endif %}</div>
+  <div class="panel-head"><div><span>TRAZABILIDAD</span><h2>Línea de tiempo laboral</h2></div>{% if user.role in ["administrador","contador","auxiliar"] %}<a class="btn outline" href="/app/employee-history?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Histórico completo</a>{% endif %}</div>
   <div class="employee-timeline">
     {% for item in events %}<article><span class="timeline-dot"></span><div><header><b>{{ item.title }}</b><time>{{ item.effective_date|fecha }}</time></header><small>{{ item.event_type }} · {{ item.created_by or 'Sistema' }}</small>{% if item.detail %}<p>{{ historical_event_details.get(item.id) or item.detail }}</p>{% endif %}{% if item.event_type == 'Preaviso histórico' %}<a href="/app/legacy-notices/{{ item.id }}">Ver registro</a>{% elif item.event_type == 'Vacaciones históricas' %}<a href="/app/vacations/history/{{ item.id }}">Ver registro</a>{% elif item.event_type == 'Liquidación final histórica' %}<a href="/app/liquidaciones?tipo=settlement&amp;company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}#labor-history">Ver en Liquidación final</a>{% endif %}{% if item.amount is not none %}<strong>Gs. {{ item.amount|gs }}</strong>{% endif %}</div></article>{% else %}<p class="empty-state">Todavía no hay eventos en el expediente.</p>{% endfor %}
   </div>

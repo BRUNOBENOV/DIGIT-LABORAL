@@ -90,6 +90,7 @@ def review_page(request: Request, db: Session, user: User, employee: Employee, *
     options = list(db.scalars(select(Company).where(
         Company.id.in_(core.company_ids_for_user(db, user)),
         Company.id != employee.company_id,
+        Company.studio_id == employee.company.studio_id,
         Company.status != "Archivada",
     ).order_by(Company.legal_name)))
     linked = related_employers(db, user, employee)

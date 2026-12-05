@@ -155,6 +155,21 @@
     }
 
     async search(query) {
+      // Restricted destination lists are authoritative: preserve their options and metadata.
+      if (this.select.dataset.entityLocal === "true") {
+        const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.\-]/g, "");
+        const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+        const matches = Array.from(this.select.options).filter(option => option.value && !option.disabled &&
+          terms.every(term => normalize(option.textContent + " " + (option.dataset.search || "")).includes(term)));
+        this.items = matches.slice(0, 15).map(option => ({id:option.value, label:option.textContent.trim(),
+          description:option.dataset.existing === "true" ? "Ya tiene legajo" : ""}));
+        this.active = this.items.findIndex(item => String(item.id) === this.value);
+        if (this.active < 0 && this.items.length) this.active = 0;
+        this.renderResults();
+        this.status.textContent = !matches.length ? "No se encontraron resultados" : matches.length > 15 ? "Seguí escribiendo para acotar." : matches.length + " resultado(s)";
+        this.position();
+        return;
+      }
       this.abort?.abort(); this.abort = new AbortController(); const sequence = ++this.sequence;
       this.busy.hidden = false; this.input.setAttribute("aria-busy", "true"); this.status.textContent = "Buscando…";
       try {
@@ -231,7 +246,18 @@
       } finally { if (sequence === this.selectionSequence) { this.selecting = false; this.busy.hidden = true; } }
     }
 
-    choose(item) { this.hydrate(String(item.id)).catch(() => {}); }
+    choose(item) {
+      if (this.select.dataset.entityLocal === "true") {
+        const option = Array.from(this.select.options).find(option => option.value === String(item.id) && !option.disabled);
+        if (!option) return;
+        this.setValue(option.value);
+        this.close();
+        this.select.dispatchEvent(new Event("input", {bubbles:true}));
+        this.select.dispatchEvent(new Event("change", {bubbles:true}));
+        return;
+      }
+      this.hydrate(String(item.id)).catch(() => {});
+    }
     clearSelection({source = ""} = {}) {
       this.detailAbort?.abort(); this.selectionSequence++; this.empty.disabled = false;
       this.selecting = false;
