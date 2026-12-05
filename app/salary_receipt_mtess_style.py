@@ -134,6 +134,9 @@ def _draw_itemized_receipt_body(page, model):
     else:
         _put(page,"Fecha efectiva de pago: No registrada",(20,y,574,y+13),size=8.5)
     y += 14
+    if model.get("overtime_hours_pending"):
+        _put(page,"Total de horas pendiente: verificá la cantidad de horas extraordinarias.",(20,y,574,y+13),size=8.5)
+        y += 14
     if model.get("payroll_receipt_status"):
         _put(page,model["payroll_receipt_status"],(20,y,574,y+13),size=8)
         y += 14
