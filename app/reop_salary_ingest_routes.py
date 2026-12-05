@@ -15,11 +15,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import main as core
-from .models import BranchComplianceProfile, CalculationRecord, Company, Employee
+from .models import BranchComplianceProfile, CalculationRecord, Company, Employee, IntegrationBatch
 from .reop_salary_ingest import MAX_FILE_BYTES, parse_reop_workbook, _digits
 
 router = APIRouter()
@@ -88,6 +88,19 @@ def _load_preview(token, user):
         raise HTTPException(422, "La vista previa de importación está dañada.") from exc
 
 
+def _blocks_salary_import():
+    """Ignore internally deleted calculations, but preserve external evidence."""
+    linked_official = select(IntegrationBatch.id).where(
+        IntegrationBatch.calculation_record_id == CalculationRecord.id,
+        or_(IntegrationBatch.submitted_at.is_not(None),
+            IntegrationBatch.external_reference != "",
+            IntegrationBatch.receipt_bytes.is_not(None),
+            IntegrationBatch.receipt_storage_key != "",
+            IntegrationBatch.status.notin_(("Generado", "Rechazado", "Observado", "Cancelado"))),
+    ).exists()
+    return or_(CalculationRecord.status != "Anulado", linked_official)
+
+
 def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict], dict]:
     employees = list(db.scalars(select(Employee).where(Employee.company_id == company.id)))
     by_ci: dict[str, list[Employee]] = {}
@@ -105,6 +118,7 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
                     CalculationRecord.company_id == company.id,
                     CalculationRecord.calculation_type.in_(TYPES),
                     CalculationRecord.reference_period.in_(periods),
+                    _blocks_salary_import(),
                 )
             )
         }
@@ -145,7 +159,7 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
             code = "blocked"
         elif (matched[0].id, item["period"]) in existing:
             code = "existing"
-            problems.append("Ya existe una liquidación para este funcionario y mes. No se sobrescribe.")
+            problems.append("Ya existe una liquidación vigente o con respaldo oficial para este funcionario y mes. No se sobrescribe.")
         else:
             code = "ready"
         if allowed_patronals and item["patronal"] not in allowed_patronals:
@@ -398,6 +412,7 @@ def reop_salary_import_confirm(
             CalculationRecord.employee_id == row["employee_id"],
             CalculationRecord.reference_period == row["period"],
             CalculationRecord.calculation_type.in_(TYPES),
+            _blocks_salary_import(),
         ).limit(1))
         if prior:
             continue
