@@ -110,18 +110,22 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
             by_ci.setdefault(ci, []).append(employee)
     periods = {row["period"] for row in payload["rows"] if row.get("period")}
     existing: set[tuple[int, str]] = set()
+    history: dict[tuple[int, str], list[dict]] = {}
     if periods:
-        existing = {
-            (employee_id, period)
-            for employee_id, period in db.execute(
-                select(CalculationRecord.employee_id, CalculationRecord.reference_period).where(
-                    CalculationRecord.company_id == company.id,
-                    CalculationRecord.calculation_type.in_(TYPES),
-                    CalculationRecord.reference_period.in_(periods),
-                    _blocks_salary_import(),
-                )
-            )
-        }
+        for record_id, employee_id, period, status, blocks in db.execute(
+            select(CalculationRecord.id, CalculationRecord.employee_id,
+                   CalculationRecord.reference_period, CalculationRecord.status,
+                   _blocks_salary_import().label("blocks_import")).where(
+                CalculationRecord.company_id == company.id,
+                CalculationRecord.calculation_type.in_(TYPES),
+                CalculationRecord.reference_period.in_(periods),
+            ).order_by(CalculationRecord.id.desc())
+        ):
+            key = (employee_id, period)
+            history.setdefault(key, []).append({"id": record_id, "status": status,
+                                                 "blocks_import": bool(blocks)})
+            if blocks:
+                existing.add(key)
     allowed_patronals = {_digits(company.mtess_employer_number)}
     branches = db.scalars(
         select(BranchComplianceProfile).join(
@@ -174,6 +178,7 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
         row["status"] = code
         row["problems"] = problems
         row["employee_id"] = matched[0].id if len(matched) == 1 else None
+        row["existing_records"] = history.get((row["employee_id"], item.get("period")), [])
         row["employee_name"] = matched[0].full_name if len(matched) == 1 else "Sin coincidencia"
         row["can_create_employee"] = (not matched and bool(item["ci"]) and item["ci"].isascii()
             and item["ci"].isdigit() and len(item["ci"]) <= 40
