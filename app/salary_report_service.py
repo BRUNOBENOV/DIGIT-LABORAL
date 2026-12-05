@@ -122,7 +122,12 @@ def build_salary_report_model(
         warnings.extend(clean_text(str(value), max_length=350) for value in source_warnings if value and str(value).strip())
 
     employer_name = clean_text(str(identity.get("employer") or inputs.get("employer") or company.legal_name or ""), max_length=220)
-    employer_ruc = clean_text(str(identity.get("ruc") or inputs.get("ruc") or company.ruc or ""), max_length=60)
+    # Current identity corrections belong to the linked employer, not the
+    # immutable monetary snapshot. Preserve historical cancelled receipts.
+    original_employer_ruc = clean_text(str(identity.get("ruc") or inputs.get("ruc") or ""), max_length=60)
+    current_employer_ruc = clean_text(str(company.ruc or ""), max_length=60)
+    employer_ruc = (original_employer_ruc or current_employer_ruc) if item.status == "Anulado" else current_employer_ruc
+    employer_ruc_corrected = bool(item.status != "Anulado" and original_employer_ruc and current_employer_ruc and original_employer_ruc != current_employer_ruc)
     employee_name = clean_text(str(identity.get("employee") or inputs.get("employee") or employee.full_name or ""), max_length=220)
     employee_ci = clean_text(str(identity.get("ci") or inputs.get("ci") or employee.document_number or ""), max_length=60)
     position = clean_text(str(identity.get("position") or inputs.get("position") or employee.position or ""), max_length=160)
@@ -235,6 +240,8 @@ def build_salary_report_model(
         "issued_date": issued_date or "No registrada",
         "employer_name": employer_name,
         "employer_ruc": employer_ruc,
+        "original_employer_ruc": original_employer_ruc,
+        "employer_ruc_corrected": employer_ruc_corrected,
         "employer_address": company.address or "",
         "employer_city": company.city or "",
         "employer_phone": company.phone or "",
