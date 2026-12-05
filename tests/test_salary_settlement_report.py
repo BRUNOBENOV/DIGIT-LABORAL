@@ -723,11 +723,11 @@ def test_receipt_total_hours_preserves_exact_overtime_and_imported_columns():
     ordinary = {"hours_worked": "200"}
     earned = [{"label":"Horas extraordinarias diurnas (mínimo 50 %)","amount":211458}]
     assert _salary_receipt_hours(item, {"day_extra_hours":"6.76665","night_premium_hours":"8",
-        "holiday_hours":"8"}, ordinary, earned) == ("206.76665",False)
+        "holiday_hours":"8"}, ordinary, earned) == ("207",False)
     assert _salary_receipt_hours(item, {"day_extra_hours":"6.76665","night_extra_hours":"1.25"},
-        ordinary, earned) == ("208.01665",False)
+        ordinary, earned) == ("208",False)
     assert _salary_receipt_hours(item, {"overtime_manual_type":"day","overtime_manual_hours":"6.76665"},
-        ordinary, earned) == ("206.76665",False)
+        ordinary, earned) == ("207",False)
     item.source = "Importación Excel REOP"
     assert _salary_receipt_hours(item, {"extra_hours":"7"},ordinary,earned) == ("207",False)
     assert _salary_receipt_hours(item, {"extra_hours":"7"},
@@ -735,6 +735,11 @@ def test_receipt_total_hours_preserves_exact_overtime_and_imported_columns():
     assert _salary_receipt_hours(item, {},ordinary,earned) == ("200",True)
     assert _receipt_worked_hours(None,["7"],overtime_paid=True) == ("No registrado",True)
     assert _receipt_worked_hours("200",["NaN"],overtime_paid=True) == ("Revisar",True)
+    assert _receipt_worked_hours("200",["6.499999"]) == ("206",False)
+    assert _receipt_worked_hours("200",["6.500000"]) == ("207",False)
+    assert _receipt_worked_hours("200",["0.25","0.25"]) == ("201",False)
+    assert _receipt_worked_hours("200.4",["0.4"]) == ("201",False)
+    assert _receipt_worked_hours("206.76665",["7"],already_total=True) == ("207",False)
 
 
 def test_receipt_pdf_total_hours_both_copies_without_recalculation():
@@ -748,12 +753,12 @@ def test_receipt_pdf_total_hours_both_copies_without_recalculation():
         item.input_json=json.dumps(inputs)
         original=(item.input_json,item.result_json,item.amount)
         model=build_salary_report_model(db,item,db.get(Company,company_id),db.get(Employee,employee_id))
-        assert model["hours_worked_display"]=="206.76665"
+        assert model["hours_worked_display"]=="207"
         assert not model["overtime_hours_pending"]
         with fitz.open(stream=build_salary_report_pdf(model),filetype="pdf") as doc:
             assert len(doc)==2
             for page in doc:
-                assert "206.76665" in page.get_text(clip=fitz.Rect(106,253,192,303))
+                assert page.get_text(clip=fitz.Rect(106,253,192,303)).strip()=="207"
                 assert "2.457.000" in page.get_text()
         assert (item.input_json,item.result_json,item.amount)==original
         db.rollback()
