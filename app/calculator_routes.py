@@ -1315,14 +1315,19 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
         raise HTTPException(409, "La nómina mixta consolida recibos existentes. Descargá los recibos individuales por vínculo; no emitas un nuevo recibo agregado.")
     details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
-    results = [payroll_result(payroll, line, details.get(line.id)) for line in lines]
-    if len(results) == 1:
-        return await download(results[0], "pdf")
+    from .salary_report_service import build_payroll_salary_report_model, build_salary_report_pdf
+    models = [build_payroll_salary_report_model(payroll, line, details.get(line.id),
+              payroll_result(payroll, line, details.get(line.id))) for line in lines]
+    if len(models) == 1:
+        model = models[0]
+        payload = await run_in_threadpool(build_salary_report_pdf, model)
+        return Response(payload, media_type="application/pdf", headers={**HEADERS,
+                        "Content-Disposition": f'attachment; filename="digit-laboral-{model["code"]}.pdf"'})
     def archive():
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as bundle:
-            for line, result in zip(lines, results):
-                bundle.writestr(f"recibo-{payroll.id}-{line.id}.pdf", build_liquidation_pdf(result))
+            for line, model in zip(lines, models):
+                bundle.writestr(f"recibo-{payroll.id}-{line.id}.pdf", build_salary_report_pdf(model))
         return stream.getvalue()
     return Response(await run_in_threadpool(archive), media_type="application/zip",
                     headers={**HEADERS, "Content-Disposition": f'attachment; filename="recibos-nomina-{payroll.id}.zip"'})

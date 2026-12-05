@@ -268,6 +268,47 @@ def build_salary_report_model(
     }
 
 
+
+def build_payroll_salary_report_model(payroll, line, detail, validated_result: dict[str, Any]) -> dict[str, Any]:
+    """Adapt a validated saved payroll line to the existing salary receipt format.
+
+    Do not synthesize a CalculationRecord or a payment date. Payroll references use
+    a separate namespace from numbered individual salary calculations.
+    """
+    identity = validated_result["identity"]
+    first = getattr(detail, "period_start", None)
+    last = getattr(detail, "period_end", None)
+
+    def quantity(value):
+        if value is None or value == "":
+            return "No registrado"
+        from decimal import Decimal
+        return format(Decimal(str(value)).normalize(), "f")
+
+    return {
+        "code": f"DL-NM-{payroll.id}-{line.id}",
+        "period": payroll.period,
+        "employer_name": identity["employer"],
+        "employer_ruc": identity["ruc"],
+        "employee_name": identity["employee"],
+        "employee_ci": identity["ci"],
+        "period_from_mtess_display": _receipt_long_date(first),
+        "period_to_mtess_display": _receipt_long_date(last),
+        "days_worked_display": quantity(getattr(detail, "days_worked", None)),
+        "hours_worked_display": quantity(getattr(detail, "hours_worked", None)),
+        "pieces_or_tasks_display": "No registrado",
+        "payment_method": getattr(detail, "payment_method", None) or "No registrado",
+        "payment_date_display": "No registrada",
+        "earnings": validated_result["earnings"],
+        "deductions": validated_result["deductions"],
+        "gross": validated_result["gross"],
+        "discounts": validated_result["discounts"],
+        "net": validated_result["net"],
+        "is_annulled": False,
+        "payroll_receipt_status": f"Nómina {payroll.status} · pendiente de constancia de pago y firma",
+    }
+
+
 def salary_report_history(db: Session, item: CalculationRecord) -> list[dict[str, Any]]:
     """Previous saved calculations for the same employee/company/month, oldest to newest."""
     query = select(CalculationRecord).where(
