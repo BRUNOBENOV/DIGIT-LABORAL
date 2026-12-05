@@ -249,6 +249,9 @@ def test_upload_preview_confirm_creates_draft_once_with_correct_provenance():
         check = client.get(next_preview)
         assert "YA EXISTE" in check.text
         assert "No se sobrescribe" in check.text
+        assert f'href="/app/reports/liquidaciones-salarios/{record_id}"' in check.text
+        assert f"Ver liquidación #{record_id}" in check.text
+        assert '<small class="reop-existing-status">Aprobado</small>' in check.text
 
 
 def test_reop_realistic_file_without_nocturnal_surcharge_auto_normalizes_dates():
@@ -396,15 +399,23 @@ def test_reimport_after_logical_deletion_keeps_history_and_blocks_new_duplicates
             "csrf_token":csrf,"reason":"Importación anterior eliminada por error","return_to":"report"},follow_redirects=False)
         assert removed.status_code == 303, removed.text
         second = preview()
-        assert "APTA" in client.get(second).text
+        second_page = client.get(second).text
+        assert "APTA" in second_page
+        assert "Importar 1 salario apto" in second_page
+        assert f'href="/app/reports/liquidaciones-salarios/{old_id}"' in second_page
+        assert '<small class="reop-existing-status">Anulado</small>' in second_page
         assert confirm(second).status_code == 303
         with SessionLocal() as db:
             records = list(db.scalars(select(CalculationRecord).where(CalculationRecord.employee_id==employee_id).order_by(CalculationRecord.id)))
             assert len(records) == 2 and [r.status for r in records] == ["Anulado","Borrador"]
             assert (records[0].input_json,records[0].result_json,records[0].amount) == old_snapshot
             assert records[1].amount == records[0].amount
+            new_id = records[1].id
         third = preview()
-        assert "YA EXISTE" in client.get(third).text
+        third_page = client.get(third).text
+        assert "YA EXISTE" in third_page
+        assert f'href="/app/reports/liquidaciones-salarios/{new_id}"' in third_page
+        assert f'href="/app/reports/liquidaciones-salarios/{old_id}"' in third_page
         assert confirm(third).status_code == 409
 
 
@@ -424,5 +435,7 @@ def test_annulled_salary_with_official_evidence_still_blocks_reimport():
             calculation_record_id=record.id,authority="REOP",batch_type="Liquidación salarial individual",
             period="2026-10",status="Presentado",external_reference="QA-REOP"))
         db.flush()
-        assert _match_rows(db,company,parsed)[1]["existing"] == 1
+        rows, summary = _match_rows(db,company,parsed)
+        assert summary["existing"] == 1
+        assert rows[0]["existing_records"] == [{"id": record.id, "status": "Anulado", "blocks_import": True}]
         db.rollback()
