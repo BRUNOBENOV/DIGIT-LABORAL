@@ -22,7 +22,7 @@
   @media(max-width:900px){.company-maintenance-filters{grid-template-columns:1fr 1fr}.company-maintenance-filters .search-field{grid-column:1/-1}}
   @media(max-width:560px){.company-maintenance-filters{grid-template-columns:1fr}.company-maintenance-filters .search-field{grid-column:auto}.company-card-actions{display:grid;grid-template-columns:1fr 1fr}.company-card-actions .btn{width:100%}}
 </style>
-<div class="page-header"><div><span class="eyebrow">MANTENIMIENTOS</span><h1>Empresas</h1><p>Directorio y fichas patronales.</p></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
+<div class="page-header"><div><span class="eyebrow">MANTENIMIENTOS</span><h1>Empresas</h1></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
 <nav class="maintenance-subnav" aria-label="Subsecciones de mantenimiento">
   <a class="is-active" href="/app/companies" aria-current="page">Empresas <span>Directorio patronal</span></a>
   <a href="/app/employees">Funcionarios <span>Legajos y secciones</span></a>
@@ -32,7 +32,7 @@
 {% if request.query_params.get('limit') %}<div class="alert warning" role="status">El plan alcanzó su límite de empresas.</div>{% endif %}
 {% if request.query_params.get('duplicate') %}<div class="alert danger" role="alert">Ya existe una empresa con ese RUC dentro del estudio.</div>{% endif %}
 {% if request.query_params.get('code_duplicate') %}<div class="alert danger" role="alert">Ese Código Empresa ya existe en el estudio. Ingresá otro código.</div>{% endif %}
-{% if request.query_params.get('archived') %}<div class="alert success" role="status">La empresa fue archivada. Se conserva su historial laboral y puede volver a mostrarse mediante el filtro de archivadas.</div>{% endif %}
+{% if request.query_params.get('archived') %}<div class="alert success" role="status">Empresa archivada. Historial conservado.</div>{% endif %}
 <form method="get" action="/app/companies" id="companyFilters" data-paginated-filters class="company-maintenance-filters" role="search" aria-label="Filtros de empresas">
   <input type="hidden" name="direction" value="{{ sort_direction }}">
   <input type="hidden" name="company_quick" value="{{ company_quick }}">
@@ -61,7 +61,7 @@
     <a class="company-card-open" href="/app/companies/{{ company.id }}">
       <div class="company-card-top">{% if company.id in logo_versions %}<span class="company-logo-card-frame"><img class="company-logo-card" src="/app/companies/{{ company.id }}/logo?variant=card&amp;v={{ logo_versions[company.id].isoformat() if logo_versions[company.id] else '0' }}" loading="lazy" decoding="async" alt="Logo de {{ company.legal_name }}"></span>{% else %}<span class="company-avatar large">{{ company.legal_name[:2]|upper }}</span>{% endif %}<span class="status-pill {{ company.status|lower }}">{{ company.status }}</span></div>
       <div class="company-code-pill">Código {{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin asignar') }}</div>
-      <h3>{{ company.legal_name }}</h3><p>{{ company.trade_name or company.owner_name or 'Sin nombre comercial ni propietario informado' }}</p>
+      <h3>{{ company.legal_name }}</h3>{% if company.trade_name or company.owner_name %}<p>{{ company.trade_name or company.owner_name }}</p>{% endif %}
       <dl><div><dt>RUC</dt><dd>{{ company.ruc or 'No validado' }}{% if not company.ruc and company.legacy_ruc %}<small>Dato antiguo: {{ company.legacy_ruc }}</small>{% endif %}</dd></div><div><dt>Ciudad</dt><dd>{{ company.city }}</dd></div><div><dt>Contacto</dt><dd>{{ company.contact_name or company.responsible_name or 'Sin contacto' }}</dd></div><div><dt>Funcionarios</dt><dd>{{ employee_counts.get(company.id, 0) }}</dd></div></dl>
       <div class="company-card-foot"><span class="brand-state {{ 'ready' if company.id in logo_versions else 'pending' }}">{{ 'Logo cargado' if company.id in logo_versions else ('Falta logo · solicitar actualización' if user.role == 'abogado' else 'Falta logo · abrí para subirlo') }}</span><span class="card-link">Abrir expediente →</span></div>
     </a>
@@ -84,11 +84,11 @@
 {{ render_pagination(pager, 'companyFilters', 'companyDirectoryGrid', 'empresas') }}
 
 {% if user.role in ['administrador','contador'] %}
-<div class="modal" id="companyModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close aria-label="Cerrar formulario">×</button><span class="eyebrow" id="companyFormEyebrow">MANTENIMIENTOS · EMPRESAS</span><h2 id="companyFormTitle">Registrar empresa</h2><p class="modal-intro">Completá los datos principales de la ficha. El código permite recuperar la empresa sin volver a cargar la información.</p>
+<div class="modal" id="companyModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close aria-label="Cerrar formulario">×</button><span class="eyebrow" id="companyFormEyebrow">MANTENIMIENTOS · EMPRESAS</span><h2 id="companyFormTitle">Registrar empresa</h2><p class="modal-intro">El código recupera empresas existentes.</p>
 <form method="post" action="/app/companies" id="companyForm" class="form-grid" novalidate>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="company-form-section">IDENTIFICACIÓN</div>
-<label>Código Empresa<input name="company_code" id="companyCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required aria-describedby="companyCodeFeedback"><small class="company-field-help">Código numérico único dentro del estudio.</small></label>
+<label>Código Empresa<input name="company_code" id="companyCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required aria-describedby="companyCodeFeedback"><small class="company-field-help">Único en el estudio.</small></label>
 <label>Nombre Empresa<input name="legal_name" required maxlength="200" autocomplete="organization"></label>
 <label>Nombre comercial<input name="trade_name" maxlength="160"></label>
 <label>N.º RUC<input name="ruc" id="companyRuc" required inputmode="numeric" pattern="[0-9.\- ]{4,14}" maxlength="14" placeholder="Ej.: 80000519-8"><small class="company-field-help">RUC con 3 a 8 dígitos base y verificador módulo 11.</small></label>
