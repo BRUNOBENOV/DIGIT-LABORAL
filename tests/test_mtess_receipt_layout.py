@@ -82,21 +82,39 @@ def test_annulled_record_is_marked_on_both_copies():
         assert "ANULADO" in page.extract_text()
 
 
-def test_many_saved_concepts_are_not_silently_omitted():
+def test_multiple_saved_concepts_appear_inside_both_receipts_without_annex():
     model = _model(
+        issued_datetime_display="2026-12-05 10:31",
         earnings=[
             {"label": "Salario Básico", "amount": 3044000},
-            {"label": "Bonificación", "amount": 100000},
+            {"label": "Horas extras diurnas (50%)", "amount": 100000},
+            {"label": "Comisiones", "amount": 200000},
         ],
+        gross=3344000, net=3070040,
     )
-    pages = PdfReader(io.BytesIO(build_mtess_style_salary_pdf(model))).pages
-    assert len(pages) == 3
+    with fitz.open(stream=build_mtess_style_salary_pdf(model),filetype="pdf") as doc:
+        assert len(doc) == 2
+        for page in doc:
+            table = page.get_text(clip=fitz.Rect(20,313,574,414))
+            for fragment in ("Salario Básico","Horas extras diurnas (50%)","Comisiones",
+                             "Aporte Seg. Social","3.044.000","100.000","200.000","273.960"):
+                assert fragment in table
+            text = page.get_text()
+            assert "3.344.000" in text and "3.070.040" in text
+            assert "detalle en anexo" not in text.lower()
+            assert "FIRMA DEL EMPLEADOR" in text and "FIRMA DEL EMPLEADO" in text
+            assert "RECIBO NO OFICIAL" in text
+
+
+def test_exceptional_concept_count_preserves_full_annex():
+    rows=[{"label":f"Haber {i:02d}","amount":1000} for i in range(13)]
+    pages=PdfReader(io.BytesIO(build_mtess_style_salary_pdf(
+        _model(earnings=rows,gross=13000,discounts=0,net=13000,deductions=[])))).pages
+    assert len(pages)==3
     assert "detalle en anexo" in pages[0].extract_text().lower()
-    annex = pages[2].extract_text()
-    assert "Salario Básico" in annex
-    assert "Bonificación" in annex
-    assert "Aporte Seg. Social" in annex
-    assert "3.144.000" in annex
+    annex=pages[2].extract_text()
+    assert all(row["label"] in annex for row in rows)
+
 
 
 def test_browser_uses_pdf_not_a_separate_html_replica():
