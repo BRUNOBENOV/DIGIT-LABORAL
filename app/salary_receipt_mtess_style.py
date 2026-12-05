@@ -140,9 +140,7 @@ def _draw_itemized_receipt_body(page, model, rows, *, final_page, copy_label, pa
     y += 14
     if model.get("payment_date_display") not in (None,"","No registrada"):
         _put(page,"Fecha efectiva de pago: "+model["payment_date_display"],(20,y,574,y+13),size=8.5)
-    else:
-        _put(page,"Fecha efectiva de pago: No registrada",(20,y,574,y+13),size=8.5)
-    y += 14
+        y += 14
     if model.get("overtime_hours_pending"):
         _put(page,"Total de horas pendiente: verificá la cantidad de horas extraordinarias.",(20,y,574,y+13),size=8.5)
         y += 14
