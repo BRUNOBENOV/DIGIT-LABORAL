@@ -68,7 +68,9 @@ def test_employee_workspace_no_source_classification():
     dossier = (views / "employee_detail.html").read_text(encoding="utf-8")
     filters = (views / "components/history_workspace.html").read_text(encoding="utf-8")
     salary = (views / "salary_settlement_index.html").read_text(encoding="utf-8")
-    assert "Directorio único de legajos de Digit Laboral" in employee
+    assert "<h1>Funcionarios</h1>" in employee
+    assert 'name="history_source"' not in employee
+    assert "Directorio único de legajos de Digit Laboral" not in employee
     assert "(legajo histórico)" not in employee
     assert "Antecedentes importados (referencia)" not in dossier
     assert "unified_periods" in dossier
