@@ -8423,6 +8423,27 @@ def salary_settlement_report_pdf(
 
     item, company, employee = _salary_report_record(db, user, calculation_id)
     model = build_salary_report_model(db, item, company, employee)
+    # Read the QR only from an individually linked, accepted salary receipt.
+    # Never query an external URL or reuse a token from another calculation.
+    if item.status == "Aprobado" and not model.get("is_annulled"):
+        from .reop_receipt_qr import recover_reop_qr
+        candidates = list(db.scalars(select(IntegrationBatch).where(
+            IntegrationBatch.company_id == company.id,
+            IntegrationBatch.calculation_record_id == item.id,
+            IntegrationBatch.authority == "REOP",
+            IntegrationBatch.batch_type == "Liquidación salarial individual",
+            IntegrationBatch.period == item.reference_period,
+            IntegrationBatch.status == "Aceptado",
+        ).order_by(IntegrationBatch.id.desc()).limit(2)))
+        if len(candidates) == 1:
+            batch = candidates[0]
+            try:
+                official_pdf = (bytes(batch.receipt_bytes) if batch.receipt_bytes is not None
+                                else storage.get(batch.receipt_storage_key) if batch.receipt_storage_key else None)
+                model["reop_consultation_url"] = recover_reop_qr(official_pdf, model)
+            except Exception:
+                # Missing storage or invalid documentary evidence must not break the receipt.
+                pass
     # Se usa el MISMO PDF para vista previa y descarga. La vista previa es
     # una consulta interna, no una reimpresión: no debe registrar una descarga.
     payload = build_salary_report_pdf(model)
