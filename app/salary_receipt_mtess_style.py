@@ -140,9 +140,7 @@ def _draw_itemized_receipt_body(page, model, rows, *, final_page, copy_label, pa
     y += 14
     if model.get("payment_date_display") not in (None,"","No registrada"):
         _put(page,"Fecha efectiva de pago: "+model["payment_date_display"],(20,y,574,y+13),size=8.5)
-    else:
-        _put(page,"Fecha efectiva de pago: No registrada",(20,y,574,y+13),size=8.5)
-    y += 14
+        y += 14
     if model.get("overtime_hours_pending"):
         _put(page,"Total de horas pendiente: verificá la cantidad de horas extraordinarias.",(20,y,574,y+13),size=8.5)
         y += 14
@@ -173,7 +171,7 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                 # The source already excludes the QR. Remove any residual third-box border.
                 page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
                 page.apply_redactions(images=0, graphics=0, text=0)
-                _put(page, "DIGIT-LABORAL · RECIBO NO OFICIAL", (430, 54.5, 570, 64.5), size=7, color=WHITE)
+                _put(page, "DIGIT-LABORAL", (430, 54.5, 570, 64.5), size=7, color=WHITE)
                 _put(page, str(model.get("code") or ""), (430, 64.5, 570, 75), size=9, color=WHITE)
                 _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)
                 _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)

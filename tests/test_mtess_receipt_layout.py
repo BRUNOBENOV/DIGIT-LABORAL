@@ -57,9 +57,10 @@ def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
             "DL-LS-000021", "MINISTERIO DE TRABAJO",
             "LIQUIDACIÓN DE SALARIO", "FIRMA DEL EMPLEADOR",
             "FIRMA DEL EMPLEADO", "3.144.000", "273.960",
-            "2.870.040", "DIGIT-LABORAL", "RECIBO NO OFICIAL",
+            "2.870.040", "DIGIT-LABORAL",
         ]:
             assert fragment in text
+        assert "RECIBO NO OFICIAL" not in text
         assert "MODELO MTESS · DOCUMENTO INTERNO NO OFICIAL" not in text
         assert "Este recibo fue generado por DIGIT-LABORAL" not in text
         assert "No es comprobante emitido por el MTESS" not in text
@@ -73,6 +74,20 @@ def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
             for item in page.get_images(full=True):
                 assert all(box.y1 < 108 for box in page.get_image_rects(item[0]))
         assert "ORIGINAL" not in document[1].get_text()
+
+
+def test_missing_payment_date_is_hidden_but_recorded_payment_date_is_kept():
+    for value in (None, "", "No registrada", "05/12/2026"):
+        with fitz.open(stream=build_mtess_style_salary_pdf(
+                _model(payment_date_display=value)), filetype="pdf") as doc:
+            assert len(doc) == 2
+            for page in doc:
+                text = page.get_text()
+                if value == "05/12/2026":
+                    assert "Fecha efectiva de pago: 05/12/2026" in text
+                else:
+                    assert "Fecha efectiva de pago:" not in text
+                assert "FIRMA DEL EMPLEADOR" in text
 
 
 def test_annulled_record_is_marked_on_both_copies():
@@ -103,7 +118,8 @@ def test_multiple_saved_concepts_appear_inside_both_receipts_without_annex():
             assert "3.344.000" in text and "3.070.040" in text
             assert "detalle en anexo" not in text.lower()
             assert "FIRMA DEL EMPLEADOR" in text and "FIRMA DEL EMPLEADO" in text
-            assert "RECIBO NO OFICIAL" in text
+            assert "DIGIT-LABORAL" in text
+            assert "RECIBO NO OFICIAL" not in text
 
 
 def test_many_concepts_continue_inside_each_receipt_without_annex():

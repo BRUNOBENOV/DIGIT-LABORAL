@@ -1869,8 +1869,9 @@ def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
         for page in (first,second):
             assert model["code"] in page
             assert "3.044.000" in page and "273.960" in page and "2.770.040" in page
-            assert "Efectivo" in page and "No registrada" in page
-            assert "RECIBO NO OFICIAL" in page
+            assert "Efectivo" in page and "Fecha efectiva de pago:" not in page
+            assert "DIGIT-LABORAL" in page
+            assert "RECIBO NO OFICIAL" not in page
             assert "No es comprobante emitido por el MTESS" not in page
         assert "ORIGINAL" in first and "DUPLICADO" in second
     from app.models import Employee
@@ -1886,5 +1887,6 @@ def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
         assert len(bundle.namelist())==2
         for filename in bundle.namelist():
             with fitz.open(stream=bundle.read(filename),filetype="pdf") as doc:
-                assert "RECIBO NO OFICIAL" in doc[0].get_text()
+                assert "DIGIT-LABORAL" in doc[0].get_text()
+                assert "RECIBO NO OFICIAL" not in doc[0].get_text()
                 assert "No es comprobante emitido por el MTESS" not in doc[0].get_text()
