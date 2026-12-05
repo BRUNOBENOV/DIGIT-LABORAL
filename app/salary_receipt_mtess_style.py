@@ -42,6 +42,83 @@ def _positive(values):
     return [r for r in (values or []) if isinstance(r, dict) and int(r.get("amount") or 0) > 0]
 
 
+def _receipt_label(value, width):
+    """Keep long concept descriptions inside their cell; annex retains full text."""
+    value = " ".join(str(value or "Concepto").split())
+    if fitz.get_text_length(value, fontname="helv", fontsize=8) <= width - 4:
+        return value
+    while value and fitz.get_text_length(value + "...", fontname="helv", fontsize=8) > width - 4:
+        value = value[:-1]
+    return value.rstrip() + "..."
+
+
+def _draw_itemized_body(page, model):
+    """Extend only the lower half of the existing receipt; never recalculate."""
+    # Remove original aggregate labels and borders visually, keeping the validated
+    # header, period, issue date, and attendance cells exactly as before.
+    area = fitz.Rect(15, 310, 580, 820)
+    page.add_redact_annot(area, fill=WHITE)
+    page.apply_redactions(images=0, graphics=0, text=0)
+    page.draw_rect(area, fill=WHITE, color=None, overlay=True)
+    left, income_x, deduction_x, right = 20, 350, 462, 574
+    y = 315
+    page.draw_rect(fitz.Rect(left, y, right, y + 18), fill=NAVY, color=BLACK, width=.5)
+    for text, x0, x1 in (("CONCEPTO", left, income_x),
+                         ("INGRESOS (Gs.)", income_x, deduction_x),
+                         ("EGRESOS (Gs.)", deduction_x, right)):
+        _put(page, text, (x0, y, x1, y + 18), size=8.5, color=WHITE, center=True, bold=True)
+    y += 18
+
+    rows = [("earnings", r) for r in _positive(model.get("earnings"))]
+    rows += [("deductions", r) for r in _positive(model.get("deductions"))]
+    max_rows = 16
+    shown = rows if len(rows) <= max_rows else rows[:max_rows - 1] + [("overflow", {})]
+    for index, (kind, row) in enumerate(shown):
+        fill = (0.96, 0.97, 0.98) if index % 2 == 0 else WHITE
+        page.draw_rect(fitz.Rect(left, y, right, y + 16), fill=fill, color=BLACK, width=.45)
+        for x in (income_x, deduction_x):
+            page.draw_line(fitz.Point(x, y), fitz.Point(x, y + 16), color=BLACK, width=.45)
+        if kind == "overflow":
+            _put(page, "Otros conceptos: ver anexo completo", (left + 3, y, income_x - 2, y + 16), size=8, bold=True)
+        else:
+            _put(page, _receipt_label(row.get("label"), income_x - left - 6),
+                 (left + 3, y, income_x - 2, y + 16), size=8)
+            x0, x1 = (income_x, deduction_x) if kind == "earnings" else (deduction_x, right)
+            _put(page, _gs(row.get("amount")), (x0, y, x1, y + 16), size=9, center=True)
+        y += 16
+
+    # Use persisted totals, including when an older record has an inconsistent
+    # sum of itemized rows. Neither this view nor its annex changes the source.
+    y += 8
+    for label, key in (("MONTO TOTAL DE INGRESOS", "gross"),
+                       ("MONTO TOTAL DE EGRESOS", "discounts"),
+                       ("MONTO TOTAL A COBRAR", "net")):
+        page.draw_rect(fitz.Rect(left, y, income_x, y + 18), fill=NAVY, color=BLACK, width=.5)
+        page.draw_rect(fitz.Rect(income_x, y, right, y + 18), fill=WHITE, color=BLACK, width=.5)
+        _put(page, label, (left + 3, y, income_x, y + 18), size=9, color=WHITE, bold=True)
+        _put(page, _gs(model.get(key)), (income_x, y, right, y + 18), size=10, bold=True, center=True)
+        y += 18
+
+    y += 10
+    middle = (left + right) / 2
+    for x0, x1, label in ((left, middle - 3, "FIRMA DEL EMPLEADOR"),
+                          (middle + 3, right, "FIRMA DEL EMPLEADO")):
+        page.draw_rect(fitz.Rect(x0, y, x1, y + 60), color=BLACK, width=.6, fill=WHITE)
+        page.draw_rect(fitz.Rect(x0, y, x1, y + 15), color=BLACK, width=.5, fill=NAVY)
+        _put(page, label, (x0, y, x1, y + 15), size=8.5, color=WHITE, center=True, bold=True)
+    y += 67
+    if model.get("payroll_receipt_status"):
+        _put(page, model["payroll_receipt_status"], (left, y, right, y + 12), size=8.5)
+        y += 13
+    _put(page, "Fecha efectiva de pago: " + (model.get("payment_date_display") or "No registrada"),
+         (left, y, right, y + 12), size=8.5)
+    y += 15
+    if model.get("is_annulled"):
+        page.draw_rect(fitz.Rect(left, y, right, y + 17), fill=RED, color=None)
+        _put(page, "ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
+             (left + 3, y, right - 3, y + 17), size=9, color=WHITE, center=True, bold=True)
+
+
 def _append_concept_annex(result, model):
     """Preserve every saved itemized component when a category exceeds one row."""
     items = [("INGRESOS", r) for r in model.get("earnings", []) if isinstance(r, dict)]
@@ -95,7 +172,8 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
             # The source already excludes the QR. Remove any residual third-box border.
             page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
             page.apply_redactions(images=0, graphics=0, text=0)
-            _put(page, str(model.get("code") or ""), (430, 54.5, 570, 75), size=10, color=WHITE)
+            _put(page, "DIGIT-LABORAL · RECIBO INTERNO", (430, 54.5, 570, 64.5), size=7, color=WHITE)
+            _put(page, str(model.get("code") or ""), (430, 64.5, 570, 75), size=9, color=WHITE)
             _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)
             _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)
             _put(page, model.get("employee_name"), (20, 172.5, 438, 193), size=10)
@@ -118,6 +196,11 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                 ("pieces_or_tasks_display", (482, 253, 574, 303)),
             ]:
                 _put(page, model.get(key) or "No registrado", box, size=10, center=True)
+            # Keep the existing one-concept layout; only expand when several saved
+            # concepts require the detail shown in the MTESS practical guide.
+            if len(_positive(model.get("earnings"))) > 1 or len(_positive(model.get("deductions"))) > 1:
+                _draw_itemized_body(page, model)
+                continue
             for kind, rect, amount_box, total in [
                 ("earnings", (101, 333, 300, 353), (301, 333, 428, 353), "gross"),
                 ("deductions", (101, 353, 300, 373), (430, 353, 571, 373), "discounts"),
@@ -137,12 +220,6 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                 ("net", (300, 423, 569, 442)),
             ]:
                 _put(page, _gs(model.get(key)), rect, size=10)
-            page.insert_text((20, 588),
-                             "Este recibo fue generado por DIGIT-LABORAL con datos suministrados por el empleador.",
-                             fontsize=9, fontname="heit", color=BLACK)
-            page.insert_text((20, 603),
-                             "No es comprobante emitido por el MTESS ni acredita presentación en REOP o pago efectivo.",
-                             fontsize=8.5, fontname="heit", color=BLACK)
             if model.get("payroll_receipt_status"):
                 _put(page, model["payroll_receipt_status"], (20, 606, 572, 623), size=8.5)
             _put(page, "Fecha efectiva de pago: " + (model.get("payment_date_display") or "No registrada"),
