@@ -84,8 +84,8 @@ def _amount_rows(value: Any) -> list[dict[str, Any]]:
 
 
 def _receipt_worked_hours(ordinary, extra_quantities, *, already_total=False, overtime_paid=False):
-    """Return display total and whether overtime quantity is missing; never infer from money."""
-    from decimal import Decimal
+    """Round the total only for receipt display; never change quantities or infer from money."""
+    from decimal import Decimal, ROUND_HALF_UP
     try:
         if ordinary in (None, ""):
             return "No registrado", bool(overtime_paid)
@@ -93,7 +93,7 @@ def _receipt_worked_hours(ordinary, extra_quantities, *, already_total=False, ov
         if not base.is_finite() or not 0 <= base <= 744:
             raise ValueError
         if already_total:
-            return format(base.normalize(), "f"), False
+            return str(base.quantize(Decimal("1"), rounding=ROUND_HALF_UP)), False
         documented = [Decimal(str(value)) for value in extra_quantities if value not in (None, "")]
         if any(not value.is_finite() or not 0 <= value <= 744 for value in documented):
             raise ValueError
@@ -101,8 +101,8 @@ def _receipt_worked_hours(ordinary, extra_quantities, *, already_total=False, ov
         if base + extra > 744:
             raise ValueError
         if overtime_paid and extra == 0:
-            return format(base.normalize(), "f"), True
-        return format((base + extra).normalize(), "f"), False
+            return str(base.quantize(Decimal("1"), rounding=ROUND_HALF_UP)), True
+        return str((base + extra).quantize(Decimal("1"), rounding=ROUND_HALF_UP)), False
     except (ValueError, TypeError, ArithmeticError):
         return "Revisar", True
 
