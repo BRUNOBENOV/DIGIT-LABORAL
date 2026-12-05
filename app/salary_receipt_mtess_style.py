@@ -95,7 +95,8 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
             # The source already excludes the QR. Remove any residual third-box border.
             page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
             page.apply_redactions(images=0, graphics=0, text=0)
-            _put(page, str(model.get("code") or ""), (430, 54.5, 570, 75), size=10, color=WHITE)
+            _put(page, "DIGIT-LABORAL · RECIBO NO OFICIAL", (430, 54.5, 570, 64.5), size=7, color=WHITE)
+            _put(page, str(model.get("code") or ""), (430, 64.5, 570, 75), size=9, color=WHITE)
             _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)
             _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)
             _put(page, model.get("employee_name"), (20, 172.5, 438, 193), size=10)
@@ -133,12 +134,6 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                 ("net", (300, 423, 569, 442)),
             ]:
                 _put(page, _gs(model.get(key)), rect, size=10)
-            page.insert_text((20, 588),
-                             "Este recibo fue generado por DIGIT-LABORAL con datos suministrados por el empleador.",
-                             fontsize=9, fontname="heit", color=BLACK)
-            page.insert_text((20, 603),
-                             "No es comprobante emitido por el MTESS ni acredita presentación en REOP o pago efectivo.",
-                             fontsize=8.5, fontname="heit", color=BLACK)
             if model.get("payroll_receipt_status"):
                 _put(page, model["payroll_receipt_status"], (20, 606, 572, 623), size=8.5)
             if model.get("is_annulled"):
