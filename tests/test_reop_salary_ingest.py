@@ -369,3 +369,60 @@ def test_create_missing_legajo_from_preview_uses_next_company_code_and_keeps_sal
         with SessionLocal() as db:
             record=db.scalar(select(CalculationRecord).where(CalculationRecord.employee_id==employee_id))
             assert record.status=="Borrador" and record.amount==3350000-292500
+
+
+def test_reimport_after_logical_deletion_keeps_history_and_blocks_new_duplicates():
+    company_id, employee_id, ci = _test_company()
+    blob = _workbook(_excel_rows(ci=ci, duplicate_night=False))
+    url = "/app/liquidaciones/salarios/importar-reop"
+    with TestClient(app) as client:
+        _login(client)
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', client.get(url).text).group(1)
+        def preview():
+            response = client.post(url+"/previsualizar", data={"csrf_token":csrf,"company_id":company_id},
+                files={"file":("reop.xlsx",blob,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                follow_redirects=False)
+            assert response.status_code == 303, response.text
+            return response.headers["location"]
+        def confirm(link):
+            return client.post(link+"/confirmar", data={"csrf_token":csrf,"confirm":"true"}, follow_redirects=False)
+        first = preview()
+        assert confirm(first).status_code == 303
+        with SessionLocal() as db:
+            record = db.scalar(select(CalculationRecord).where(CalculationRecord.employee_id==employee_id))
+            old_id = record.id
+            old_snapshot = (record.input_json,record.result_json,record.amount)
+        removed = client.post(f"/app/calculations/{old_id}/delete",data={
+            "csrf_token":csrf,"reason":"Importación anterior eliminada por error","return_to":"report"},follow_redirects=False)
+        assert removed.status_code == 303, removed.text
+        second = preview()
+        assert "APTA" in client.get(second).text
+        assert confirm(second).status_code == 303
+        with SessionLocal() as db:
+            records = list(db.scalars(select(CalculationRecord).where(CalculationRecord.employee_id==employee_id).order_by(CalculationRecord.id)))
+            assert len(records) == 2 and [r.status for r in records] == ["Anulado","Borrador"]
+            assert (records[0].input_json,records[0].result_json,records[0].amount) == old_snapshot
+            assert records[1].amount == records[0].amount
+        third = preview()
+        assert "YA EXISTE" in client.get(third).text
+        assert confirm(third).status_code == 409
+
+
+def test_annulled_salary_with_official_evidence_still_blocks_reimport():
+    from app.models import IntegrationBatch
+    from app.reop_salary_ingest_routes import _match_rows
+    company_id, employee_id, ci = _test_company()
+    parsed = parse_reop_workbook(_workbook(_excel_rows(ci=ci,duplicate_night=False)),"source.xlsx")
+    with SessionLocal() as db:
+        company = db.get(Company,company_id)
+        record = CalculationRecord(company_id=company_id,employee_id=employee_id,
+            calculation_type="suite_salary",reference_period="2026-10",status="Anulado",
+            input_json="{}",result_json="{}",amount=100)
+        db.add(record); db.flush()
+        assert _match_rows(db,company,parsed)[1]["ready"] == 1
+        db.add(IntegrationBatch(company_id=company_id,studio_id=company.studio_id,
+            calculation_record_id=record.id,authority="REOP",batch_type="Liquidación salarial individual",
+            period="2026-10",status="Presentado",external_reference="QA-REOP"))
+        db.flush()
+        assert _match_rows(db,company,parsed)[1]["existing"] == 1
+        db.rollback()
