@@ -6,7 +6,7 @@
   <div>
     <span class="eyebrow">MANTENIMIENTOS · SALUD OCUPACIONAL</span>
     <h1>Exámenes médicos</h1>
-    <p>Registrá y controlá los exámenes médicos ocupacionales vinculados a los legajos de funcionarios.</p>
+    
   </div>
   <div class="header-actions medical-exams-header-actions">
     <a class="btn outline" href="/app/medical-exams/export.csv?q={{ q|urlencode }}&employee_id={{ employee_filter or '' }}&exam_type={{ exam_type|urlencode }}&result_filter={{ result_filter|urlencode }}">
@@ -25,7 +25,7 @@
 
 <div class="medical-exams-notice" role="note">
   <span class="medical-exams-notice-icon" aria-hidden="true">i</span>
-  <p>Este módulo gestiona datos administrativos de exámenes ocupacionales. No reemplaza el informe ni el certificado emitido por un profesional o centro médico habilitado.</p>
+  <p>Registro administrativo; no sustituye el certificado médico.</p>
 </div>
 
 {% if form_error %}
@@ -97,7 +97,7 @@
     <div><span class="eyebrow">LEGAJO DE SALUD OCUPACIONAL</span><h2 id="medicalExamEditorTitle">{{ 'Editar registro · ' ~ edit_record.exam_code if edit_record else 'Registrar nuevo examen' }}</h2></div>
     {% if edit_record %}<a class="btn ghost" href="/app/medical-exams#medicalExamEditor">Cancelar edición</a>{% endif %}
   </div>
-  <p class="medical-exams-panel-intro">Los campos marcados con * son obligatorios. El código puede asignarse automáticamente si lo dejás vacío.</p>
+  <p class="medical-exams-panel-intro">Código automático si se deja vacío.</p>
   <form method="post" action="{{ '/app/medical-exams/' ~ edit_record.id ~ '/edit' if edit_record else '/app/medical-exams/create' }}" class="medical-exams-editor-form" id="medicalExamForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Empleado asociado *
