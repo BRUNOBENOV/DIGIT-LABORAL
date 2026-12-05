@@ -627,3 +627,47 @@ def test_company_user_cannot_open_another_company_salary_receipt():
             params={"company_id": other_company_id, "employee_id": other_employee_id},
         )
         assert listing.status_code == 404
+
+
+def test_receipt_refreshes_corrected_company_ruc_without_changing_saved_calculation():
+    from app.salary_report_service import build_salary_report_model
+    record_id, company_id, employee_id, _ = _create_salary_record()
+    with SessionLocal() as db:
+        record = db.get(CalculationRecord, record_id)
+        company = db.get(Company, company_id)
+        old_ruc = company.ruc
+        original = (record.input_json, record.result_json, record.amount)
+        new_ruc = "89987654-3" if old_ruc != "89987654-3" else "89987655-1"
+        company.ruc = new_ruc
+        db.commit()
+    try:
+        with TestClient(app) as client:
+            _login(client)
+            url = f"/app/reports/liquidaciones-salarios/{record_id}/pdf"
+            for suffix in ("?vista=1", ""):
+                response = client.get(url + suffix)
+                assert response.status_code == 200
+                pages = PdfReader(io.BytesIO(response.content)).pages
+                for page in pages[:2]:
+                    extracted = page.extract_text()
+                    assert new_ruc in extracted
+                    assert "2.700.000" in extracted and "243.000" in extracted and "2.457.000" in extracted
+            with SessionLocal() as db:
+                record = db.get(CalculationRecord, record_id)
+                assert (record.input_json, record.result_json, record.amount) == original
+                model = build_salary_report_model(db, record, db.get(Company, company_id), db.get(Employee, employee_id))
+                assert model["employer_ruc"] == new_ruc
+                assert model["original_employer_ruc"] == old_ruc
+                events = list(db.scalars(select(AuditLog).where(AuditLog.entity == "liquidacion_salario",
+                    AuditLog.entity_id == str(record_id), AuditLog.action == "reimpresion_pdf_liquidacion_salario")))
+                assert any(new_ruc in event.detail and old_ruc in event.detail for event in events)
+                record.status = "Anulado"
+                db.commit()
+            archived = client.get(url)
+            assert archived.status_code == 200
+            text = PdfReader(io.BytesIO(archived.content)).pages[0].extract_text()
+            assert old_ruc in text and "ANULADO" in text
+    finally:
+        with SessionLocal() as db:
+            db.get(Company, company_id).ruc = old_ruc
+            db.commit()
