@@ -8100,6 +8100,74 @@ def salary_settlements_report_page(
         pager=pager,
     )
 
+@app.get("/app/reports/liquidaciones-salarios/recibos.zip")
+def salary_settlement_company_zip(
+    company_id: int,
+    period: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Download all operational salary receipts for an authorized company/month."""
+    from .salary_report_service import build_salary_report_model, build_salary_report_pdf
+    from .unified_labor_history import _superseded_salary_record_ids
+    import unicodedata
+
+    if company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404, "Empresa no encontrada.")
+    if not re.fullmatch(r"\d{4}-\d{2}", period):
+        raise HTTPException(422, "Seleccioná un mes válido.")
+    try:
+        date.fromisoformat(period + "-01")
+    except ValueError as exc:
+        raise HTTPException(422, "Seleccioná un mes válido.") from exc
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(404, "Empresa no encontrada.")
+    superseded = _superseded_salary_record_ids(db, (company_id,), company_id, None)
+    query = (
+        select(CalculationRecord, Employee)
+        .join(Employee, Employee.id == CalculationRecord.employee_id)
+        .where(CalculationRecord.company_id == company_id,
+               Employee.company_id == company_id,
+               CalculationRecord.calculation_type.in_(_SALARY_REPORT_TYPES),
+               CalculationRecord.reference_period == period,
+               CalculationRecord.status.in_(("Borrador", "Revisar", "En Revisión", "Aprobado", "Validado")))
+        .order_by(Employee.full_name, Employee.id, CalculationRecord.id)
+    )
+    if superseded:
+        query = query.where(CalculationRecord.id.not_in(superseded))
+    records = list(db.execute(query.limit(501)))
+    if not records:
+        raise HTTPException(404, "No hay liquidaciones operativas para esta empresa y mes.")
+    if len(records) > 500:
+        raise HTTPException(422, "El ZIP admite hasta 500 recibos por empresa y mes.")
+
+    def slug(value):
+        ascii_name = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode()
+        return re.sub(r"[^A-Za-z0-9]+", "-", ascii_name).strip("-")[:90] or "sin-nombre"
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for item, employee in records:
+            model = build_salary_report_model(db, item, company, employee)
+            payload = build_salary_report_pdf(model)
+            if not payload.startswith(b"%PDF"):
+                raise HTTPException(500, "No se pudo generar un recibo válido. No se descargó un ZIP parcial.")
+            name = f"{slug(employee.full_name)}-{model['code']}.pdf"
+            bundle.writestr(name, payload)
+            ruc_trace = (f" · RUC original {model['original_employer_ruc']} · RUC impreso {model['employer_ruc']}"
+                         if model.get("employer_ruc_corrected") else "")
+            write_audit(db, user, "reimpresion_pdf_liquidacion_salario", "liquidacion_salario", str(item.id),
+                        f"ZIP mensual · período {period} · neto Gs. {format_gs(model['net'])}" + ruc_trace)
+    write_audit(db, user, "descargar_zip", "liquidacion_salario_empresa", str(company_id),
+                f"Período {period} · recibos={len(records)}")
+    db.commit()
+    return Response(output.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="Liquidaciones-{slug(company.legal_name)}-{period}.zip"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @app.get("/app/reports/liquidaciones-salarios/{calculation_id}", response_class=HTMLResponse)
 def salary_settlement_report_detail(
     request: Request,
