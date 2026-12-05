@@ -83,6 +83,47 @@ def _amount_rows(value: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _receipt_worked_hours(ordinary, extra_quantities, *, already_total=False, overtime_paid=False):
+    """Round the total only for receipt display; never change quantities or infer from money."""
+    from decimal import Decimal, ROUND_HALF_UP
+    try:
+        if ordinary in (None, ""):
+            return "No registrado", bool(overtime_paid)
+        base = Decimal(str(ordinary))
+        if not base.is_finite() or not 0 <= base <= 744:
+            raise ValueError
+        if already_total:
+            return str(base.quantize(Decimal("1"), rounding=ROUND_HALF_UP)), False
+        documented = [Decimal(str(value)) for value in extra_quantities if value not in (None, "")]
+        if any(not value.is_finite() or not 0 <= value <= 744 for value in documented):
+            raise ValueError
+        extra = sum(documented, Decimal("0"))
+        if base + extra > 744:
+            raise ValueError
+        if overtime_paid and extra == 0:
+            return str(base.quantize(Decimal("1"), rounding=ROUND_HALF_UP)), True
+        return str((base + extra).quantize(Decimal("1"), rounding=ROUND_HALF_UP)), False
+    except (ValueError, TypeError, ArithmeticError):
+        return "Revisar", True
+
+
+def _salary_receipt_hours(item, inputs, attendance, earnings):
+    # The REOP Excel columns are explicitly ordinary and extraordinary hours.
+    # A total explicitly identified as such is never added a second time.
+    imported = bool(inputs.get("reop_import_sha256")) or item.source == "Importación Excel REOP"
+    if imported:
+        quantities = [inputs.get("extra_hours")]
+    else:
+        quantities = [inputs.get("day_extra_hours"), inputs.get("night_extra_hours")]
+        if inputs.get("overtime_manual_type") in {"day", "night"}:
+            quantities.append(inputs.get("overtime_manual_hours"))
+    paid = any(row.get("amount", 0) > 0 and
+               ("extraordinari" in row.get("label", "").lower() or "horas extra" in row.get("label", "").lower())
+               for row in earnings)
+    return _receipt_worked_hours(attendance.get("hours_worked"), quantities,
+        already_total=attendance.get("hours_worked_basis") == "total", overtime_paid=paid)
+
+
 def build_salary_report_model(
     db: Session, item: CalculationRecord, company: Company, employee: Employee
 ) -> dict[str, Any]:
@@ -206,6 +247,9 @@ def build_salary_report_model(
             warnings.append(f"El campo {key} contiene un valor inválido; revisá la asistencia guardada.")
             return fallback
 
+    receipt_hours, overtime_hours_pending = _salary_receipt_hours(item, inputs, attendance, earnings)
+    if overtime_hours_pending:
+        warnings.append("Horas extraordinarias sin cantidad verificable; no se estiman a partir de los haberes.")
     pieces_raw = (attendance.get("pieces_or_tasks") if attendance.get("pieces_or_tasks") not in (None, "")
                   else saved.get("pieces_or_tasks", inputs.get("pieces_or_tasks", inputs.get("tasks_count"))))
     pieces_display = clean_text(str(pieces_raw), max_length=90) if pieces_raw not in (None, "") else "No registrado"
@@ -244,7 +288,8 @@ def build_salary_report_model(
         "period_from_mtess_display": _receipt_long_date(period_start),
         "period_to_mtess_display": _receipt_long_date(period_end),
         "days_worked_display": quantity("days_worked"),
-        "hours_worked_display": quantity("hours_worked"),
+        "hours_worked_display": receipt_hours,
+        "overtime_hours_pending": overtime_hours_pending,
         "pieces_or_tasks_display": pieces_display,
         "payment_date_display": payment_date_display,
         "issued_date": issued_date or "No registrada",
@@ -303,6 +348,11 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         from decimal import Decimal
         return format(Decimal(str(value)).normalize(), "f")
 
+    extra = getattr(detail, "extra_hours", None) if getattr(detail, "extra_hours_documented", False) else None
+    receipt_hours, overtime_hours_pending = _receipt_worked_hours(
+        getattr(detail, "hours_worked", None), [extra],
+        overtime_paid=any(row.get("amount", 0) > 0 and "horas extra" in row.get("label", "").lower()
+                          for row in validated_result["earnings"]))
     return {
         "code": f"DL-NM-{payroll.id}-{line.id}",
         "period": payroll.period,
@@ -313,7 +363,8 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         "period_from_mtess_display": _receipt_long_date(first),
         "period_to_mtess_display": _receipt_long_date(last),
         "days_worked_display": quantity(getattr(detail, "days_worked", None)),
-        "hours_worked_display": quantity(getattr(detail, "hours_worked", None)),
+        "hours_worked_display": receipt_hours,
+        "overtime_hours_pending": overtime_hours_pending,
         "pieces_or_tasks_display": "No registrado",
         "payment_method": getattr(detail, "payment_method", None) or "No registrado",
         "payment_date_display": "No registrada",

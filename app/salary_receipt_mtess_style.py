@@ -42,41 +42,117 @@ def _positive(values):
     return [r for r in (values or []) if isinstance(r, dict) and int(r.get("amount") or 0) > 0]
 
 
-def _append_concept_annex(result, model):
-    """Preserve every saved itemized component when a category exceeds one row."""
-    items = [("INGRESOS", r) for r in model.get("earnings", []) if isinstance(r, dict)]
-    items += [("EGRESOS", r) for r in model.get("deductions", []) if isinstance(r, dict)]
-    page = None
-    y = 0
-    for i, (kind, row) in enumerate(items):
-        if page is None or y > 755:
-            page = result.new_page(width=595, height=842)
-            page.draw_rect(fitz.Rect(20, 20, 575, 68), fill=NAVY, color=None)
-            _put(page, "ANEXO DE CONCEPTOS · DIGIT-LABORAL", (25, 27, 570, 48), size=13, color=WHITE, bold=True)
-            _put(page, f"N.º {model.get('code', '')} · DOCUMENTO INTERNO NO OFICIAL",
-                 (25, 47, 570, 64), size=9, color=WHITE)
-            _put(page, "Detalle asociado al Original y Duplicado. Importes del cálculo guardado.",
-                 (25, 75, 570, 96), size=9)
-            if model.get("is_annulled"):
-                page.draw_rect(fitz.Rect(20, 98, 575, 116), color=None, fill=RED)
-                _put(page, "ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
-                     (24, 98, 571, 116), size=10, color=WHITE, center=True, bold=True)
-                y = 128
-            else:
-                y = 112
-        page.draw_rect(fitz.Rect(20, y, 575, y + 25), color=BLACK, width=.55)
-        page.draw_line(fitz.Point(95, y), fitz.Point(95, y + 25), color=BLACK, width=.55)
-        page.draw_line(fitz.Point(450, y), fitz.Point(450, y + 25), color=BLACK, width=.55)
-        _put(page, kind, (22, y + 3, 92, y + 23), size=8, bold=True)
-        _put(page, str(row.get("label") or "Concepto"), (98, y + 3, 447, y + 23), size=9)
-        _put(page, _gs(row.get("amount")), (453, y + 3, 572, y + 23), size=9)
-        y += 25
-    if page is not None:
-        y += 12
-        for label, value in (("TOTAL INGRESOS", "gross"), ("TOTAL EGRESOS", "discounts"), ("NETO", "net")):
-            _put(page, label, (25, y, 255, y + 17), size=9, bold=True)
-            _put(page, _gs(model.get(value)), (451, y, 570, y + 17), size=9)
-            y += 18
+def _concept_lines(label):
+    """Wrap rather than truncate long saved concepts in the existing column."""
+    words = str(label or "Concepto").split()
+    lines = []
+    line = ""
+    width = 191
+    for word in words:
+        while fitz.get_text_length(word, fontname="helv", fontsize=9) > width:
+            if line:
+                lines.append(line)
+                line = ""
+            n = len(word)
+            while fitz.get_text_length(word[:n], fontname="helv", fontsize=9) > width:
+                n -= 1
+            lines.append(word[:n])
+            word = word[n:]
+        candidate = (line + " " + word).strip()
+        if line and fitz.get_text_length(candidate, fontname="helv", fontsize=9) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines or ["Concepto"]
+
+
+def _receipt_pages(model):
+    """Each copy contains its own full detail; no separate annex."""
+    pages, rows, used = [], [], 0
+    for kind, values in (("INGRESOS", model.get("earnings")), ("EGRESOS", model.get("deductions"))):
+        for row in _positive(values) or [{"label": "Sin conceptos registrados", "amount": 0}]:
+            lines = _concept_lines(row.get("label"))
+            height = max(20, len(lines) * 11 + 6)
+            if rows and (used + height > 240 or len(rows) >= 12):
+                pages.append(rows)
+                rows, used = [], 0
+            rows.append((kind, row, lines, height))
+            used += height
+    if rows:
+        pages.append(rows)
+    return pages
+
+
+def _draw_itemized_receipt_body(page, model, rows, *, final_page, copy_label, page_number, page_count):
+    """Keep the existing REOP columns, extending each copy onto continuation pages."""
+    # Remove the fixed two-row body and its original footer before rebuilding.
+    page.add_redact_annot(fitz.Rect(19, 312, 580, 655), fill=WHITE)
+    page.apply_redactions(images=0, graphics=0, text=0)
+
+    def cell(x0, y0, x1, y1, value="", blue=False, bold=False, center=False, size=9):
+        page.draw_rect(fitz.Rect(x0,y0,x1,y1), color=BLACK, fill=NAVY if blue else WHITE, width=.65)
+        _put(page, value, (x0+1,y0,x1-1,y1), size=size,
+             color=WHITE if blue else BLACK, bold=bold, center=center)
+
+    y = 313
+    cell(20,y,300,y+20,"CONCEPTO",True,True,True)
+    cell(300,y,430,y+20,"MONTO EN GS.",True,True,True)
+    cell(430,y,574,y+20,"MONTO EN GS.",True,True,True)
+    y += 20
+    from itertools import groupby
+    for kind, group in groupby(rows, key=lambda entry: entry[0]):
+        items = list(group)
+        cell(20,y,101,y+sum(entry[3] for entry in items),kind,True,True)
+        for _, row, lines, height in items:
+            cell(101,y,300,y+height)
+            for index, line in enumerate(lines):
+                top = y + (height - len(lines) * 11) / 2 + index * 11
+                _put(page,line,(102,top,299,top+11),size=9)
+            amount = _gs(row.get("amount")) if row.get("amount") else ""
+            cell(300,y,430,y+height,amount if kind=="INGRESOS" else "")
+            cell(430,y,574,y+height,amount if kind=="EGRESOS" else "")
+            y += height
+    y += 10
+    if not final_page:
+        _put(page, f"{copy_label} · Página {page_number} de {page_count} · Continúa en la página siguiente",
+             (20,y,574,y+15),size=9,bold=True)
+        if model.get("is_annulled"):
+            _put(page,"ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
+                 (20,y+18,574,y+35),size=9,color=RED,bold=True)
+        return
+
+    for label,key in (("MONTO TOTAL DE INGRESO","gross"),
+                      ("MONTO TOTAL DE EGRESO","discounts"),
+                      ("MONTO TOTAL A COBRAR","net")):
+        cell(20,y,300,y+20,label,True,True)
+        cell(300,y,574,y+20,_gs(model.get(key)),size=10)
+        y += 20
+    y += 13
+    signature_h = 65 if sum(entry[3] for entry in rows) <= 160 else 49
+    for x0,x1,label in ((20,225,"FIRMA DEL EMPLEADOR"),(240,445,"FIRMA DEL EMPLEADO")):
+        cell(x0,y,x1,y+signature_h)
+        cell(x0,y+signature_h+9,x1,y+signature_h+31,label,True,True)
+    y += signature_h+40
+    _put(page,"Original: Empleador. Duplicado: Trabajador.",(20,y,574,y+13),size=8.5,bold=True)
+    y += 14
+    if model.get("payment_date_display") not in (None,"","No registrada"):
+        _put(page,"Fecha efectiva de pago: "+model["payment_date_display"],(20,y,574,y+13),size=8.5)
+    else:
+        _put(page,"Fecha efectiva de pago: No registrada",(20,y,574,y+13),size=8.5)
+    y += 14
+    if model.get("overtime_hours_pending"):
+        _put(page,"Total de horas pendiente: verificá la cantidad de horas extraordinarias.",(20,y,574,y+13),size=8.5)
+        y += 14
+    if model.get("payroll_receipt_status"):
+        _put(page,model["payroll_receipt_status"],(20,y,574,y+13),size=8)
+        y += 14
+    if model.get("is_annulled"):
+        page.draw_rect(fitz.Rect(20,y,574,y+17),fill=RED,color=None)
+        _put(page,"ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
+             (24,y,570,y+17),size=9,color=WHITE,bold=True,center=True)
 
 
 def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
@@ -84,77 +160,54 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
     source = fitz.open(stream=template_data, filetype="pdf")
     result = fitz.open()
     try:
+        pages = _receipt_pages(model)
         for label in ("ORIGINAL", "DUPLICADO"):
-            result.insert_pdf(source, from_page=0, to_page=0)
-            page = result[-1]
-            if label == "DUPLICADO":
-                # Remove the embedded ORIGINAL word (not merely cover it visually).
-                page.add_redact_annot(fitz.Rect(399, 82, 580, 102), fill=RED)
+            for page_number, rows in enumerate(pages, start=1):
+                result.insert_pdf(source, from_page=0, to_page=0)
+                page = result[-1]
+                if label == "DUPLICADO":
+                    # Remove the embedded ORIGINAL word (not merely cover it visually).
+                    page.add_redact_annot(fitz.Rect(399, 82, 580, 102), fill=RED)
+                    page.apply_redactions(images=0, graphics=0, text=0)
+                    _put(page, label, (404, 84, 515, 100), size=8, color=WHITE, bold=True)
+                # The source already excludes the QR. Remove any residual third-box border.
+                page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
                 page.apply_redactions(images=0, graphics=0, text=0)
-                _put(page, label, (404, 84, 515, 100), size=8, color=WHITE, bold=True)
-            # The source already excludes the QR. Remove any residual third-box border.
-            page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
-            page.apply_redactions(images=0, graphics=0, text=0)
-            _put(page, str(model.get("code") or ""), (430, 54.5, 570, 75), size=10, color=WHITE)
-            _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)
-            _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)
-            _put(page, model.get("employee_name"), (20, 172.5, 438, 193), size=10)
-            _put(page, model.get("employee_ci"), (439, 172.5, 571, 193), size=10)
-            # Distinguish the saved issue timestamp from actual payment evidence.
-            page.add_redact_annot(fitz.Rect(320, 204, 438, 221), fill=NAVY)
-            page.apply_redactions(images=0, graphics=0, text=0)
-            _put(page, "FECHA DE EMISIÓN", (320, 204, 438, 221), size=8.5, color=WHITE, bold=True, center=True)
-            for key, box in [
-                ("period_from_mtess_display", (79, 222.5, 199, 243)),
-                ("period_to_mtess_display", (199, 222.5, 319, 243)),
-                ("issued_datetime_display", (319, 222.5, 439, 243)),
-                ("payment_method", (439, 222.5, 573, 243)),
-            ]:
-                fallback = model.get(key.replace("_mtess", ""))
-                _put(page, model.get(key) or fallback or "No registrado", box, size=9)
-            for key, box in [
-                ("hours_worked_display", (106, 253, 192, 303)),
-                ("days_worked_display", (301, 253, 383, 303)),
-                ("pieces_or_tasks_display", (482, 253, 574, 303)),
-            ]:
-                _put(page, model.get(key) or "No registrado", box, size=10, center=True)
-            for kind, rect, amount_box, total in [
-                ("earnings", (101, 333, 300, 353), (301, 333, 428, 353), "gross"),
-                ("deductions", (101, 353, 300, 373), (430, 353, 571, 373), "discounts"),
-            ]:
-                rows = _positive(model.get(kind))
-                if not rows:
-                    _put(page, "Sin conceptos registrados", rect, size=8.4)
-                elif len(rows) == 1:
-                    _put(page, rows[0].get("label"), rect, size=9)
-                    _put(page, _gs(rows[0].get("amount")), amount_box, size=9)
-                else:
-                    _put(page, f"{len(rows)} conceptos (detalle en anexo)", rect, size=8)
-                    _put(page, _gs(model.get(total)), amount_box, size=9)
-            for key, rect in [
-                ("gross", (300, 383, 569, 402)),
-                ("discounts", (300, 403, 569, 422)),
-                ("net", (300, 423, 569, 442)),
-            ]:
-                _put(page, _gs(model.get(key)), rect, size=10)
-            page.insert_text((20, 588),
-                             "Este recibo fue generado por DIGIT-LABORAL con datos suministrados por el empleador.",
-                             fontsize=9, fontname="heit", color=BLACK)
-            page.insert_text((20, 603),
-                             "No es comprobante emitido por el MTESS ni acredita presentación en REOP o pago efectivo.",
-                             fontsize=8.5, fontname="heit", color=BLACK)
-            if model.get("payroll_receipt_status"):
-                _put(page, model["payroll_receipt_status"], (20, 606, 572, 623), size=8.5)
-            _put(page, "Fecha efectiva de pago: " + (model.get("payment_date_display") or "No registrada"),
-                 (20, 621, 572, 632), size=8.5)
-            if model.get("is_annulled"):
-                page.draw_rect(fitz.Rect(20, 633, 572, 650), fill=RED, color=None)
-                _put(page, "ANULADO · COPIA HISTÓRICA · NO UTILIZAR COMO RECIBO VIGENTE",
-                     (26, 633, 566, 650), size=10, color=WHITE, center=True, bold=True)
+                _put(page, "DIGIT-LABORAL · RECIBO NO OFICIAL", (430, 54.5, 570, 64.5), size=7, color=WHITE)
+                _put(page, str(model.get("code") or ""), (430, 64.5, 570, 75), size=9, color=WHITE)
+                _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)
+                _put(page, model.get("employer_ruc"), (439, 122.5, 571, 143), size=10)
+                _put(page, model.get("employee_name"), (20, 172.5, 438, 193), size=10)
+                _put(page, model.get("employee_ci"), (439, 172.5, 571, 193), size=10)
+                # Distinguish the saved issue timestamp from actual payment evidence.
+                date_labels = page.search_for("FECHA")
+                if date_labels:
+                    bounds = date_labels[0]
+                    page.add_redact_annot(bounds, fill=NAVY)
+                    page.apply_redactions(images=0, graphics=0, text=0)
+                    _put(page, "FECHA DE EMISIÓN", (320, bounds.y0, 438, bounds.y1),
+                         size=8.5, color=WHITE, bold=True, center=True)
+                for key, box in [
+                    ("period_from_mtess_display", (79, 222.5, 199, 243)),
+                    ("period_to_mtess_display", (199, 222.5, 319, 243)),
+                    ("issued_datetime_display", (319, 222.5, 439, 243)),
+                    ("payment_method", (439, 222.5, 573, 243)),
+                ]:
+                    fallback = model.get(key.replace("_mtess", ""))
+                    _put(page, model.get(key) or fallback or "No registrado", box, size=9)
+                for key, box in [
+                    ("hours_worked_display", (106, 253, 192, 303)),
+                    ("days_worked_display", (301, 253, 383, 303)),
+                    ("pieces_or_tasks_display", (482, 253, 574, 303)),
+                ]:
+                    _put(page, model.get(key) or "No registrado", box, size=10, center=True)
+                if len(pages) > 1:
+                    _put(page, f"Pág. {page_number}/{len(pages)}", (500,84,570,100),
+                         size=8,color=WHITE,bold=True)
+                _draw_itemized_receipt_body(page, model, rows,
+                    final_page=page_number == len(pages), copy_label=label,
+                    page_number=page_number, page_count=len(pages))
 
-        # Only make annex pages when the original reference has insufficient rows.
-        if len(_positive(model.get("earnings"))) > 1 or len(_positive(model.get("deductions"))) > 1:
-            _append_concept_annex(result, model)
         return result.tobytes(garbage=4, deflate=True)
     finally:
         result.close()

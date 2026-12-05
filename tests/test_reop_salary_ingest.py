@@ -249,6 +249,47 @@ def test_upload_preview_confirm_creates_draft_once_with_correct_provenance():
         check = client.get(next_preview)
         assert "YA EXISTE" in check.text
         assert "No se sobrescribe" in check.text
+        assert f'href="/app/reports/liquidaciones-salarios/{record_id}"' in check.text
+        assert f"Ver liquidación #{record_id}" in check.text
+        assert '<small class="reop-existing-status">Aprobado</small>' in check.text
+        assert client.get(f"/app/reports/liquidaciones-salarios/{record_id}").status_code == 200
+        with SessionLocal() as db:
+            db.get(CalculationRecord, record_id).status = "Anulado"
+            db.commit()
+        cancelled = client.get(next_preview)
+        assert "APTA" in cancelled.text
+        assert "Antecedentes anulados" in cancelled.text
+        assert "Importar 1 salario apto" in cancelled.text
+        assert f'href="/app/reports/liquidaciones-salarios/{record_id}"' in cancelled.text
+        assert '<small class="reop-existing-status">Anulado</small>' in cancelled.text
+        retry = client.post(next_preview + "/confirmar",
+            data={"csrf_token": csrf, "confirm": "true"}, follow_redirects=False)
+        assert retry.status_code == 303, retry.text[:400]
+        with SessionLocal() as db:
+            records = list(db.scalars(select(CalculationRecord).where(
+                CalculationRecord.company_id == company_id,
+                CalculationRecord.employee_id == employee_id,
+                CalculationRecord.reference_period == "2026-10"
+            ).order_by(CalculationRecord.id)))
+            assert len(records) == 2
+            assert records[0].id == record_id
+            assert records[0].status == "Anulado"
+            assert records[1].status == "Borrador"
+            assert records[1].amount == 2_957_500
+            new_record_id = records[1].id
+        again = client.post(url + "/previsualizar", data={
+            "csrf_token": csrf, "company_id": str(company_id),
+        }, files={"file":("reop.xlsx",blob,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        follow_redirects=False)
+        assert again.status_code == 303
+        again_url = again.headers["location"]
+        assert client.post(again_url + "/resolver", data={
+            "csrf_token": csrf, "action": "total_nocturno"}, follow_redirects=False).status_code == 303
+        repeated = client.get(again_url)
+        assert "YA EXISTE" in repeated.text
+        assert f'href="/app/reports/liquidaciones-salarios/{new_record_id}"' in repeated.text
+        assert client.post(again_url + "/confirmar", data={
+            "csrf_token": csrf, "confirm": "true"}, follow_redirects=False).status_code == 409
 
 
 def test_reop_realistic_file_without_nocturnal_surcharge_auto_normalizes_dates():

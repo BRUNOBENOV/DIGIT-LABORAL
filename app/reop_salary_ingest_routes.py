@@ -109,19 +109,20 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
         if ci:
             by_ci.setdefault(ci, []).append(employee)
     periods = {row["period"] for row in payload["rows"] if row.get("period")}
-    existing: set[tuple[int, str]] = set()
+    existing: dict[tuple[int, str], list[dict]] = {}
     if periods:
-        existing = {
-            (employee_id, period)
-            for employee_id, period in db.execute(
-                select(CalculationRecord.employee_id, CalculationRecord.reference_period).where(
-                    CalculationRecord.company_id == company.id,
-                    CalculationRecord.calculation_type.in_(TYPES),
-                    CalculationRecord.reference_period.in_(periods),
-                    _blocks_salary_import(),
-                )
-            )
-        }
+        for record_id, employee_id, period, status, blocks in db.execute(
+            select(CalculationRecord.id, CalculationRecord.employee_id,
+                   CalculationRecord.reference_period, CalculationRecord.status,
+                   _blocks_salary_import().label("blocks")).where(
+                CalculationRecord.company_id == company.id,
+                CalculationRecord.calculation_type.in_(TYPES),
+                CalculationRecord.reference_period.in_(periods),
+            ).order_by(CalculationRecord.id.desc())
+        ):
+            existing.setdefault((employee_id, period), []).append({
+                "id": record_id, "status": status, "blocks": bool(blocks),
+            })
     allowed_patronals = {_digits(company.mtess_employer_number)}
     branches = db.scalars(
         select(BranchComplianceProfile).join(
@@ -157,7 +158,7 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
             )
         elif not item.get("period"):
             code = "blocked"
-        elif (matched[0].id, item["period"]) in existing:
+        elif any(record["blocks"] for record in existing.get((matched[0].id, item["period"]), [])):
             code = "existing"
             problems.append("Ya existe una liquidación vigente o con respaldo oficial para este funcionario y mes. No se sobrescribe.")
         else:
@@ -174,6 +175,7 @@ def _match_rows(db: Session, company: Company, payload: dict) -> tuple[list[dict
         row["status"] = code
         row["problems"] = problems
         row["employee_id"] = matched[0].id if len(matched) == 1 else None
+        row["existing_records"] = existing.get((row["employee_id"], item.get("period")), [])
         row["employee_name"] = matched[0].full_name if len(matched) == 1 else "Sin coincidencia"
         row["can_create_employee"] = (not matched and bool(item["ci"]) and item["ci"].isascii()
             and item["ci"].isdigit() and len(item["ci"]) <= 40
