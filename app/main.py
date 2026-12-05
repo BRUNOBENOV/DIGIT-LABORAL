@@ -8429,11 +8429,13 @@ def salary_settlement_report_pdf(
     if not payload.startswith(b"%PDF"):
         raise HTTPException(500, "No se pudo generar un archivo PDF válido.")
     if not vista:
+        ruc_trace = (f" · RUC original {model['original_employer_ruc']} · RUC impreso {model['employer_ruc']}"
+                     if model.get("employer_ruc_corrected") else "")
         write_audit(
             db, user,
             "descarga_pdf_anulado" if model["is_annulled"] else "reimpresion_pdf_liquidacion_salario",
             "liquidacion_salario", str(item.id),
-            f"{'Copia anulada' if model['is_annulled'] else 'PDF'} · período {model['period']} · neto Gs. {format_gs(model['net'])}",
+            f"{'Copia anulada' if model['is_annulled'] else 'PDF'} · período {model['period']} · neto Gs. {format_gs(model['net'])}" + ruc_trace,
         )
         db.commit()
     filename = f"digit-laboral-{model['code']}{'-ANULADO' if model['is_annulled'] else ''}.pdf"
