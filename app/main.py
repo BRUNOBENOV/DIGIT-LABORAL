@@ -488,7 +488,9 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if location and 300 <= exc.status_code < 400:
         return RedirectResponse(location, status_code=exc.status_code)
     if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal", "/api/employees/", "/api/companies/")) or request.url.path in {"/api/employees", "/api/companies"} or (
-        request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"} and "application/json" in request.headers.get("accept", "")
+        (request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"}
+         or re.fullmatch(r"/app/calculations/\d+/status", request.url.path))
+        and "application/json" in request.headers.get("accept", "")
     ):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
     body = templates.get_template("http_error.html").render(
@@ -6415,7 +6417,9 @@ def delete_calculation_from_workspace(
 @app.post("/app/calculations/{calculation_id}/status")
 def calculation_status(
     calculation_id: int,
+    request: Request,
     status_value: Annotated[str, Form(alias="status")],
+    return_to: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
@@ -6500,6 +6504,27 @@ def calculation_status(
         target = f"/app/reports/liquidaciones-salarios/{item.id}"
     elif item.calculation_type == "suite_salary" and item.source == "Centro laboral":
         target = f"/app/liquidaciones/{item.id}"
+    # Keep the normal approval path, including audit and rectification checks.
+    # Only an explicitly scoped, same-company/period export return is accepted.
+    if return_to and len(return_to) <= 3000 and status_value == "Aprobado" and item.calculation_type in {"salary", "suite_salary"}:
+        from urllib.parse import urlsplit
+        try:
+            requested = urlsplit(return_to)
+            values = parse_qs(requested.query, keep_blank_values=True)
+        except ValueError:
+            requested, values = None, {}
+        if (requested and not requested.scheme and not requested.netloc
+                and requested.path == "/app/compliance/salary-import"
+                and values.get("company_id") == [str(item.company_id)]
+                and values.get("period") == [item.reference_period]):
+            allowed = {"company_id", "period", "authority", "source_type", "employee_id",
+                       "payment_code", "other_category", "rei_category", "name_order",
+                       "only_missing", "missing_patronal"}
+            query = {key: vals[0] for key, vals in values.items() if key in allowed and len(vals) == 1}
+            query["approved_id"] = str(item.id)
+            target = requested.path + "?" + urlencode(query) + "#aprobaciones-exportacion"
+            if "application/json" in request.headers.get("accept", ""):
+                return JSONResponse({"approved": True, "redirect": target})
     return RedirectResponse(target, status_code=303)
 
 
