@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from calendar import monthrange
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 from io import BytesIO
 from html import escape
 from typing import Any
@@ -35,6 +36,15 @@ def _receipt_long_date(value: date | None) -> str:
         return "No registrado"
     return f"{value.day:02d} de {_RECEIPT_MONTHS_ES[value.month - 1]} de {value.year}"
 
+
+
+def _receipt_issue_datetime(value: datetime | None, fallback: str = "") -> str:
+    """Timestamp of the saved liquidation in Paraguay, never proof of payment."""
+    if value is None:
+        return fallback or "No registrada"
+    # The application's persisted naive timestamps are UTC.
+    instant = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return instant.astimezone(ZoneInfo("America/Asuncion")).strftime("%Y-%m-%d %H:%M")
 
 
 def _dict_json(raw: str | None) -> dict[str, Any]:
@@ -238,6 +248,7 @@ def build_salary_report_model(
         "pieces_or_tasks_display": pieces_display,
         "payment_date_display": payment_date_display,
         "issued_date": issued_date or "No registrada",
+        "issued_datetime_display": _receipt_issue_datetime(item.created_at, issued_date),
         "employer_name": employer_name,
         "employer_ruc": employer_ruc,
         "original_employer_ruc": original_employer_ruc,
@@ -306,6 +317,7 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         "pieces_or_tasks_display": "No registrado",
         "payment_method": getattr(detail, "payment_method", None) or "No registrado",
         "payment_date_display": "No registrada",
+        "issued_datetime_display": _receipt_issue_datetime(payroll.closed_at or payroll.created_at),
         "earnings": validated_result["earnings"],
         "deductions": validated_result["deductions"],
         "gross": validated_result["gross"],
