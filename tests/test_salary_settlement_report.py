@@ -627,6 +627,9 @@ def test_company_user_cannot_open_another_company_salary_receipt():
             params={"company_id": other_company_id, "employee_id": other_employee_id},
         )
         assert listing.status_code == 404
+        denied = client.get("/app/reports/liquidaciones-salarios/recibos.zip",
+            params={"company_id":other_company_id,"period":"2026-10"})
+        assert denied.status_code == 404
 
 
 def test_receipt_refreshes_corrected_company_ruc_without_changing_saved_calculation():
@@ -765,3 +768,57 @@ def test_receipt_pdf_total_hours_both_copies_without_recalculation():
                 assert "2.457.000" in page.get_text()
         assert (item.input_json,item.result_json,item.amount)==original
         db.rollback()
+
+
+def test_monthly_company_receipts_zip_includes_all_operational_records_without_recalculation():
+    import zipfile
+    marker = uuid.uuid4().hex[:10]
+    with SessionLocal() as db:
+        studio = db.scalar(select(Studio).order_by(Studio.id))
+        company = Company(studio_id=studio.id, legal_name="Empresa ZIP "+marker,
+            ruc=f"98{uuid.uuid4().int % 10**7:07d}-0", address="Prueba", city="Ciudad del Este")
+        db.add(company); db.flush()
+        employees = [Employee(company_id=company.id, full_name=name,
+            document_number=f"ZIP-{marker}-{i}", position="Auxiliar", ips_contributor=bool(i))
+            for i,name in enumerate(("Ana María ZIP","Pedro ZIP","Eliminado ZIP","Otro mes ZIP","Rectificado ZIP"))]
+        db.add_all(employees); db.flush()
+        company_id, employee_ids = company.id, [e.id for e in employees]
+        db.commit()
+    ids = [_create_salary_record(company_id=company_id, employee_id=eid)[0] for eid in employee_ids]
+    with SessionLocal() as db:
+        db.get(CalculationRecord,ids[0]).status="Borrador"
+        db.get(CalculationRecord,ids[2]).status="Anulado"
+        db.get(CalculationRecord,ids[3]).reference_period="2026-09"
+        db.get(CalculationRecord,ids[4]).status="Rectificado"
+        db.commit()
+        before={i:(db.get(CalculationRecord,i).input_json,db.get(CalculationRecord,i).result_json,
+            db.get(CalculationRecord,i).amount,db.get(CalculationRecord,i).status) for i in ids}
+    url="/app/reports/liquidaciones-salarios"
+    params={"company_id":company_id,"period":"2026-10"}
+    with TestClient(app) as client:
+        _login(client)
+        listing=client.get(url,params={**params,"page_size":1})
+        assert listing.status_code==200
+        assert "Descargar recibos del mes (ZIP)" in listing.text
+        response=client.get(url+"/recibos.zip",params=params)
+        assert response.status_code==200,response.text[:200]
+        assert response.headers["content-type"]=="application/zip"
+        assert f'Liquidaciones-Empresa-ZIP-{marker}-2026-10.zip' in response.headers["content-disposition"]
+        with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+            names=bundle.namelist()
+            assert names==[f"Ana-Maria-ZIP-DL-LS-{ids[0]:06d}.pdf",f"Pedro-ZIP-DL-LS-{ids[1]:06d}.pdf"]
+            for name,record_id in zip(names,ids[:2]):
+                pages=PdfReader(io.BytesIO(bundle.read(name))).pages
+                assert len(pages)==2
+                for page in pages:
+                    text=page.extract_text()
+                    assert f"DL-LS-{record_id:06d}" in text and "2.457.000" in text
+                assert "ORIGINAL" in pages[0].extract_text()
+                assert "DUPLICADO" in pages[1].extract_text()
+        assert client.get(url+"/recibos.zip",params={**params,"period":"2026-13"}).status_code==422
+        assert client.get(url+"/recibos.zip",params={**params,"period":"2025-01"}).status_code==404
+    with SessionLocal() as db:
+        assert {i:(db.get(CalculationRecord,i).input_json,db.get(CalculationRecord,i).result_json,
+            db.get(CalculationRecord,i).amount,db.get(CalculationRecord,i).status) for i in ids}==before
+        assert db.scalar(select(AuditLog.id).where(AuditLog.entity=="liquidacion_salario_empresa",
+            AuditLog.entity_id==str(company_id),AuditLog.action=="descargar_zip"))
