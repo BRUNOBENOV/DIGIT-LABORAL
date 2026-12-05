@@ -714,3 +714,46 @@ def test_payroll_receipt_issue_uses_saved_close_or_creation_datetime():
     assert model["payment_date_display"]=="No registrada"
     payroll.closed_at=None
     assert build_payroll_salary_report_model(payroll,N(id=1),None,result)["issued_datetime_display"]=="2026-12-01 10:00"
+
+
+def test_receipt_total_hours_preserves_exact_overtime_and_imported_columns():
+    from types import SimpleNamespace
+    from app.salary_report_service import _salary_receipt_hours, _receipt_worked_hours
+    item = SimpleNamespace(source="Centro laboral")
+    ordinary = {"hours_worked": "200"}
+    earned = [{"label":"Horas extraordinarias diurnas (mínimo 50 %)","amount":211458}]
+    assert _salary_receipt_hours(item, {"day_extra_hours":"6.76665","night_premium_hours":"8",
+        "holiday_hours":"8"}, ordinary, earned) == ("206.76665",False)
+    assert _salary_receipt_hours(item, {"day_extra_hours":"6.76665","night_extra_hours":"1.25"},
+        ordinary, earned) == ("208.01665",False)
+    assert _salary_receipt_hours(item, {"overtime_manual_type":"day","overtime_manual_hours":"6.76665"},
+        ordinary, earned) == ("206.76665",False)
+    item.source = "Importación Excel REOP"
+    assert _salary_receipt_hours(item, {"extra_hours":"7"},ordinary,earned) == ("207",False)
+    assert _salary_receipt_hours(item, {"extra_hours":"7"},
+        {"hours_worked":"207","hours_worked_basis":"total"},earned) == ("207",False)
+    assert _salary_receipt_hours(item, {},ordinary,earned) == ("200",True)
+    assert _receipt_worked_hours(None,["7"],overtime_paid=True) == ("No registrado",True)
+    assert _receipt_worked_hours("200",["NaN"],overtime_paid=True) == ("Revisar",True)
+
+
+def test_receipt_pdf_total_hours_both_copies_without_recalculation():
+    import fitz
+    from app.salary_report_service import build_salary_report_model, build_salary_report_pdf
+    record_id, company_id, employee_id, _ = _create_salary_record()
+    with SessionLocal() as db:
+        item = db.get(CalculationRecord,record_id)
+        inputs = json.loads(item.input_json)
+        inputs.update(hours_worked="200",day_extra_hours="6.76665")
+        item.input_json=json.dumps(inputs)
+        original=(item.input_json,item.result_json,item.amount)
+        model=build_salary_report_model(db,item,db.get(Company,company_id),db.get(Employee,employee_id))
+        assert model["hours_worked_display"]=="206.76665"
+        assert not model["overtime_hours_pending"]
+        with fitz.open(stream=build_salary_report_pdf(model),filetype="pdf") as doc:
+            assert len(doc)==2
+            for page in doc:
+                assert "206.76665" in page.get_text(clip=fitz.Rect(106,253,192,303))
+                assert "2.457.000" in page.get_text()
+        assert (item.input_json,item.result_json,item.amount)==original
+        db.rollback()
