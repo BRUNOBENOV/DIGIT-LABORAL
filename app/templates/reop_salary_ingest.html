@@ -30,6 +30,8 @@
 .reop-ingest .s-ready{color:#157248;font-weight:800}
 .reop-ingest .s-blocked{color:#9a5611;font-weight:800}
 .reop-ingest .s-existing{color:#596e85;font-weight:800}
+.reop-ingest .reop-existing-link{display:block;margin-top:6px;color:#174a87;text-decoration:underline;font-size:.78rem}
+.reop-ingest .reop-existing-status{display:block;font-weight:500;font-size:.7rem}
 .reop-ingest .s-missing_employee{color:#b04a31;font-weight:800}
 .reop-ingest li{margin:0 0 5px}
 .reop-ingest-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:15px}
@@ -110,7 +112,7 @@
       <div class="reop-ingest-kpi"><strong>{{ summary.existing }}</strong><span>Ya existentes</span></div>
       <div class="reop-ingest-kpi"><strong>{{ summary.missing_employee }}</strong><span>Sin C.I. único</span></div>
     </div>
-    <p class="reop-ingest-note"><strong>Períodos de la planilla:</strong> {{ summary.periods_suggested|join(', ') or 'No identificados' }}. <strong>Formato de origen REOP:</strong> MES/DÍA/AÑO; el sistema presenta las fechas en DÍA/MES/AÑO. Solo se importarán las filas aptas; nunca se sustituirán cálculos existentes.</p>
+    <p class="reop-ingest-note"><strong>Períodos de la planilla:</strong> {{ summary.periods_suggested|join(', ') or 'No identificados' }}. <strong>Formato de origen REOP:</strong> MES/DÍA/AÑO; el sistema presenta las fechas en DÍA/MES/AÑO. Solo se importarán las filas aptas sin liquidación vigente ni respaldo oficial; se conservarán los antecedentes anulados.</p>
     {% if summary.date_suggestions %}
       <section class="issue-panel is-resolved" aria-label="Fechas REOP interpretadas automáticamente">
         <h3>Fechas REOP interpretadas automáticamente · {{ summary.date_suggestions }} filas</h3>
@@ -173,7 +175,16 @@
               </details>
             {% endif %}
           </td>
-          <td class="s-{{ row.status }}">{{ {'ready':'APTA','blocked':'REVISAR','existing':'YA EXISTE','missing_employee':'SIN LEGAJO'}[row.status] }}</td>
+          <td class="s-{{ row.status }}">
+            {{ {'ready':'APTA','blocked':'REVISAR','existing':'YA EXISTE','missing_employee':'SIN LEGAJO'}[row.status] }}
+            {% if row.existing_records %}
+              {% if row.status != 'existing' %}<small class="reop-existing-status">Antecedentes anulados</small>{% endif %}
+              {% for record in row.existing_records %}
+                <a class="reop-existing-link" href="/app/reports/liquidaciones-salarios/{{ record.id }}" target="_blank" rel="noopener">Ver liquidación #{{ record.id }}</a>
+                <small class="reop-existing-status">{{ record.status }}{% if record.status == 'Anulado' and record.blocks_import %} · Con respaldo oficial{% endif %}</small>
+              {% endfor %}
+            {% endif %}
+          </td>
           <td class="num">{{ row.gross|gs }}</td>
           <td class="num">{{ row.discounts|gs }}</td>
           <td class="num"><strong>{{ row.net|gs }}</strong></td>
@@ -191,7 +202,7 @@
         <input type="hidden" name="confirm" value="true">
         <p class="reop-ingest-note">Al pulsar el botón se crearán <strong>{{ summary.ready }} liquidaciones en Borrador</strong>. No se importan filas observadas ni duplicadas; esto no acredita presentación ni recepción oficial del REOP.</p>
         <div class="reop-ingest-actions">
-          <button type="submit">Confirmar e importar {{ summary.ready }} salarios en Borrador</button>
+          <button type="submit">Importar {{ summary.ready }} {{ 'salario apto' if summary.ready == 1 else 'salarios aptos' }}</button>
           <a class="btn ghost" href="/app/liquidaciones/salarios/importar-reop?company_id={{ selected.id }}">Analizar otro archivo</a>
         </div>
       </form>
