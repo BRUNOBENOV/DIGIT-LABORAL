@@ -106,3 +106,53 @@ def test_qr_binding_is_invalidated_when_listing_candidate_changes():
     raw["records"][0]["qrCandidate"]=URL+"different"
     second=checked_snapshot(raw,"12345","2026-11")
     assert first["digest"]!=second["digest"]
+
+
+# Isolated real calculation and database, with no portal credentials or private records.
+from tests.test_labor_suite import web_case
+
+
+def test_automatic_qr_binding_scoped_to_approved_calculation(web_case):
+    from app.models import CalculationRecord
+    from app.reop_month import lock_month
+    from app.reop_receipt_qr import bind_portal_receipts, attach_reop_qr
+    from app.salary_report_service import build_salary_report_model
+    from tests.test_salary_rectification import _save_salary, _saved
+    from tests.test_labor_suite import token
+    client,db,_,company,worker,*_=web_case
+    company.mtess_employer_number="12345"
+    worker.ips_contributor=True
+    db.commit()
+    assert _save_salary(client,company,worker).status_code==303
+    item=_saved(db,worker)[0]
+    csrf=token(client,f"/app/liquidaciones/{item.id}")
+    response=client.post(f"/app/calculations/{item.id}/status",
+                         data={"status":"Aprobado","csrf_token":csrf},follow_redirects=False)
+    assert response.status_code==303,response.text[:300]
+    db.expire_all()
+    item=db.get(CalculationRecord,item.id)
+    model=build_salary_report_model(db,item,company,worker)
+    ref="Abc1234567890DefGhiJ"
+    url=URL.split("&q=")[0]+"&q="+ref
+    text="\n".join(["MINISTERIO DE TRABAJO","LIQUIDACION DE SALARIO",ref,
+        "EMPLEADOR",model["employer_ruc"],model["employee_ci"],
+        model["period_start"].isoformat(),model["period_end"].isoformat(),
+        *[str(model[k]) for k in ("gross","discounts","net")]])
+    snapshot={"records":[{"number":"42","document":worker.document_number,
+                          "income":model["gross"],"status":"Confirmado","receipt":ref}]}
+    wrong={"number":"99","evidence":{"url":url,"text":text}}
+    bindings,accepted=bind_portal_receipts(db,company,item.reference_period,"12345",snapshot,[wrong])
+    assert not bindings and accepted==0
+    entry={"number":"42","evidence":{"url":url,"text":text}}
+    bindings,accepted=bind_portal_receipts(db,company,item.reference_period,"12345",snapshot,[entry])
+    assert accepted==1 and bindings[str(item.id)]["url"]==url
+    month=lock_month(db,company.id,item.reference_period)
+    month.snapshots={"12345":{**snapshot,"receipt_qrs":bindings}}
+    db.commit()
+    attach_reop_qr(db,company,item,model,None)
+    assert model["reop_consultation_url"]==url
+    item.status="Anulado"
+    db.commit()
+    changed=build_salary_report_model(db,item,company,worker)
+    attach_reop_qr(db,company,item,changed,None)
+    assert not changed.get("reop_consultation_url")
