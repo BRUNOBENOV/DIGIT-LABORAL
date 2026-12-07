@@ -1969,9 +1969,9 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         automation_alerts.append({"level": "warning", "title": "Presentaciones pendientes", "detail": f"{compliance_pending_count} registros REI/REOP requieren validación o presentación.", "href": "/app/compliance"})
     monthly_work = None
     if user.role in {"administrador","contador","auxiliar"}:
-        from .monthly_dashboard import build_monthly_dashboard
+        from .monthly_dashboard import build_monthly_dashboard, preferred_work_period
         today=current_paraguay_date()
-        work_period=work_period or today.strftime("%Y-%m")
+        work_period=work_period or preferred_work_period(db,company_ids,today)
         if work_filter not in {"all","pending","critical","complete","reop_done","reop_review","salary_pending"}:
             raise HTTPException(422,"Filtro de trabajo mensual inválido.")
         try:
@@ -1983,7 +1983,7 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
                   (work_filter=="critical" and r["priority"]==0) or
                   (work_filter=="complete" and r["priority"]==2 and r["expected"]>0) or
                   (work_filter=="salary_pending" and r["missing"]+r["review"]>0) or
-                  (work_filter=="reop_done" and any(r["reop_progress"][k] for k in ("prevalidated","imported","presented"))) or
+                  (work_filter=="reop_done" and (r["reop_list"]["observed"] or any(r["reop_progress"][k] for k in ("prevalidated","imported","presented")))) or
                   (work_filter=="reop_review" and r["reop_progress"]["corrections"]>0)]
         work_q=work_q.strip()[:120]
         if work_q:
