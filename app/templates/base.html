@@ -198,7 +198,7 @@
 {% else %}
   {% block public_content %}{% endblock %}
 {% endif %}
-<script src="{{ url_for('static', path='entity-selects.js') }}?v={{ app_version }}-maintenance-search1"></script>
+<script src="{{ url_for('static', path='entity-selects.js') }}?v={{ app_version }}-salary-context2"></script>
 <script src="{{ url_for('static', path='app.js') }}?v={{ app_version }}"></script>
 {% if active_calculation_type == 'notice' %}<script src="{{ url_for('static', path='notice-auto.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if certificate_autofill_data is defined %}<script src="{{ url_for('static', path='certificate-autofill.js') }}?v={{ app_version }}-issuer1" defer></script><script src="{{ url_for('static', path='contract-simplified.js') }}?v={{ app_version }}" defer></script>{% endif %}
@@ -209,7 +209,7 @@
 <script src="{{ url_for('static', path='v23.js') }}?v={{ app_version }}"></script>
 <script src="{{ url_for('static', path='v24.js') }}?v={{ app_version }}"></script>
 {% if active_path.startswith('/app/vacations') %}<script src="{{ url_for('static', path='vacations-workspace-2693.js') }}?v={{ app_version }}" defer></script>{% endif %}
-<script src="{{ url_for('static', path='labor-suite.js') }}?v={{ app_version }}" defer></script>
+<script src="{{ url_for('static', path='labor-suite.js') }}?v={{ app_version }}-salary-context2" defer></script>
 {% if kind == 'settlement' %}<script src="{{ url_for('static', path='settlement-presets.js') }}?v={{ app_version }}" defer></script><script src="{{ url_for('static', path='settlement-preview.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' and private %}<script src="{{ url_for('static', path='payroll-average.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' %}<script src="{{ url_for('static', path='payroll-annual.js') }}?v={{ app_version }}" defer></script>{% endif %}
