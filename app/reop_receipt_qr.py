@@ -84,7 +84,7 @@ def _matches_official_reference(text, url):
     reference = parse_qs(urlsplit(url).query)["q"][0]
     # Use case-sensitive text: official IDs are opaque, not case-folded.
     header = re.split(r"(?im)^\s*EMPLEADOR\s*$", text, maxsplit=1)[0]
-    return bool(re.search(r"(?m)^\s*" + re.escape(reference) + r"\s*$", header))
+    return bool(re.search(r"(?m)^\s*(?:N[°ºo]\.?\s*:?\s*)?" + re.escape(reference) + r"\s*$", header))
 
 
 def recover_reop_qr(content, model):
@@ -130,3 +130,141 @@ def recover_reop_qr(content, model):
         return next(iter(urls)) if matched and len(urls) == 1 else None
     except Exception:
         return None
+
+
+def recover_portal_evidence(evidence, model, listed_reference=""):
+    """Accept only actual readable receipt evidence returned by the assistant."""
+    import base64
+    if not isinstance(evidence, dict) or model.get("is_annulled"):
+        return None
+    url = evidence.get("url", "")
+    if evidence.get("pdf"):
+        raw = evidence["pdf"]
+        if not isinstance(raw, str) or len(raw) > 1_000_000:
+            return None
+        try:
+            recovered = recover_reop_qr(base64.b64decode(raw, validate=True), model)
+        except (ValueError, TypeError):
+            return None
+        if not recovered or (url and url != recovered):
+            return None
+        url = recovered
+    else:
+        text = evidence.get("text")
+        if (not isinstance(text, str) or not 0 < len(text) <= 16000
+                or not valid_reop_qr_url(url)
+                or not _matches_receipt(text, model)
+                or not _matches_official_reference(text, url)):
+            return None
+    if not valid_reop_qr_url(url):
+        return None
+    token = parse_qs(urlsplit(url).query)["q"][0]
+    if re.fullmatch(r"[A-Za-z0-9]{20}", listed_reference or "") and token != listed_reference:
+        return None
+    return url
+
+
+def receipt_signature(item, model):
+    from hashlib import sha256
+    import json
+    from .salary_data import calculation_fingerprint
+    data = [item.id, calculation_fingerprint(item), item.amount,
+            *[model.get(k) for k in ("employer_ruc","employee_ci","period_start",
+                                    "period_end","gross","discounts","net")]]
+    return sha256(json.dumps(data, default=str, separators=(",",":")).encode()).hexdigest()
+
+
+def bind_portal_receipts(db, company, period, patronal, snapshot, evidence):
+    """Store links by immutable calculation identity, not worker name or gross alone."""
+    from sqlalchemy import select
+    from .models import Employee
+    from .official_salary_import import _patronal
+    from .reop_ledger import doc_key
+    from .salary_data import salary_query, select_salary_versions, APPROVED
+    from .salary_report_service import build_salary_report_model
+    rows = list(db.scalars(salary_query(company.id, period)))
+    selected = select_salary_versions(rows)
+    workers = {e.id:e for e in db.scalars(select(Employee).where(Employee.company_id==company.id))}
+    bindings = dict(snapshot.get("receipt_qrs") or {})
+    accepted = 0
+    for entry in evidence:
+        if not isinstance(entry,dict) or not isinstance(entry.get("number"),str):
+            continue
+        listed = [r for r in snapshot["records"] if r["number"]==entry["number"]]
+        if len(listed)!=1:
+            continue
+        row=listed[0]
+        if row["status"].casefold() not in {"confirmado","confirmada"}:
+            continue
+        if sum(r["document"]==row["document"] for r in snapshot["records"])!=1:
+            continue
+        matches = [(item,workers[eid]) for eid,item in selected.items()
+                   if eid in workers and item.status in APPROVED and workers[eid].ips_contributor
+                   and doc_key(workers[eid].document_number)==row["document"]
+                   and _patronal(db,company,workers[eid],"REOP").replace(".","")==patronal]
+        if len(matches)!=1:
+            continue
+        item,worker=matches[0]
+        # Multiple approved local versions cannot be assigned by identical amounts.
+        if sum(r.employee_id==worker.id and r.status in APPROVED for r in rows)!=1:
+            continue
+        model=build_salary_report_model(db,item,company,worker)
+        if model["gross"]!=row["income"] or model["net"]!=item.amount:
+            continue
+        url=recover_portal_evidence(entry.get("evidence"),model,row.get("receipt",""))
+        if not url:
+            continue
+        if any(v.get("url")==url and k!=str(item.id) for k,v in bindings.items()):
+            continue
+        bindings[str(item.id)]={"url":url,"number":row["number"],
+                                "signature":receipt_signature(item,model)}
+        accepted+=1
+    return bindings,accepted
+
+
+def attach_reop_qr(db, company, item, model, storage):
+    """Same lookup for preview, individual PDF and monthly ZIP; never use a stale mapping."""
+    from sqlalchemy import select
+    from .models import IntegrationBatch, Employee
+    from .reop_month import read_month
+    from .reop_ledger import doc_key
+    from .official_salary_import import _patronal
+    from .salary_data import APPROVED, salary_query, select_salary_versions
+    if item.status not in APPROVED or model.get("is_annulled"):
+        return
+    records=list(db.scalars(salary_query(company.id,item.reference_period,item.employee_id)))
+    current=select_salary_versions(records).get(item.employee_id)
+    if not current or current.id!=item.id or sum(r.status in APPROVED for r in records)!=1:
+        return
+    employee=db.get(Employee,item.employee_id)
+    if not employee or employee.company_id!=company.id or not employee.ips_contributor:
+        return
+    patronal=_patronal(db,company,employee,"REOP").replace(".","")
+    month=read_month(db,company.id,item.reference_period)
+    snapshot=(month.snapshots or {}).get(patronal) if month else None
+    if snapshot is not None:
+        matches=[r for r in snapshot.get("records",[]) if r["document"]==doc_key(employee.document_number)]
+        if (len(matches)!=1 or matches[0]["status"].casefold() not in {"confirmado","confirmada"}
+                or matches[0]["income"]!=model.get("gross")):
+            return
+        binding=(snapshot.get("receipt_qrs") or {}).get(str(item.id),{})
+        url=binding.get("url")
+        if (binding.get("number")==matches[0]["number"] and
+                binding.get("signature")==receipt_signature(item,model) and valid_reop_qr_url(url)):
+            model["reop_consultation_url"]=url
+        # Once a listing has been reviewed, do not fall back to an older receipt
+        # if its current reference could not be recovered.
+        return
+    candidates=list(db.scalars(select(IntegrationBatch).where(
+        IntegrationBatch.company_id==company.id, IntegrationBatch.calculation_record_id==item.id,
+        IntegrationBatch.authority=="REOP",IntegrationBatch.batch_type=="Liquidación salarial individual",
+        IntegrationBatch.period==item.reference_period,IntegrationBatch.status=="Aceptado"
+    ).order_by(IntegrationBatch.id.desc()).limit(2)))
+    if len(candidates)==1:
+        batch=candidates[0]
+        try:
+            pdf=bytes(batch.receipt_bytes) if batch.receipt_bytes is not None else (
+                storage.get(batch.receipt_storage_key) if batch.receipt_storage_key else None)
+            model["reop_consultation_url"]=recover_reop_qr(pdf,model)
+        except Exception:
+            pass
