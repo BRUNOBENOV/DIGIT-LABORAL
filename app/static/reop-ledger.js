@@ -120,7 +120,8 @@
       const response = await fetch('/app/compliance/salary-import/' + company + '/' + period + '/ledger', {
         method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json', 'X-CSRF-Token':csrf, Accept:'application/json'},
         body:JSON.stringify({snapshot, patronal, previous:button.dataset.digest, source_type:source,
-          employee_id:worker ? Number(worker) : null, other_category:category}),
+          employee_id:worker ? Number(worker) : null, other_category:category,
+          refresh_qr:Boolean(capabilities.salaryQr && !quiet)}),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.digest) throw new Error(result.detail || 'No se pudo guardar la lectura del listado en Digit Laboral.');
