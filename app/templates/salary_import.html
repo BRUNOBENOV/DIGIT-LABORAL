@@ -244,7 +244,7 @@
   <section class="import-salary-card">
     <div class="salary-export-summary">
       <div><div class="salary-export-step"><span class="salary-export-step-no" aria-hidden="true">2</span><h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}</h2></div>
-        <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }} · Solo IPS Sí{% if authority == "REI" %} · Activos{% endif %}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación{% endif %}{% if payroll_ips_no_count %} · {{ payroll_ips_no_count }} con IPS No excluidos{% endif %}</p>
+        <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }} · Solo funcionarios con IPS Sí{% if authority == "REI" %} · Activos{% endif %}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación{% endif %}{% if payroll_ips_no_count %} · {{ payroll_ips_no_count }} con IPS No excluidos{% endif %}</p>
       </div>
       <span class="salary-export-state{{ ' is-warning' if errors else '' }}">{% if errors %}{{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %}Verificada en Digit{% else %}Listo para descargar{% endif %}</span>
     </div>
@@ -342,7 +342,7 @@
     </div>
     {% if excluded_salary %}
     <details {% if request.query_params.get('approved_id') %}open{% endif %} style="margin:12px 0;font-size:.8rem;color:#425776">
-      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · revisar pendientes <span class="salary-export-muted">(exportación parcial disponible)</span></summary>
+      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · ver excluidos <span class="salary-export-muted">(no bloquean esta exportación parcial)</span></summary>
       <ul>{% for excluded in excluded_salary[:30] %}
         <li>{% if excluded.employee_code is not none %}Legajo {{ excluded.employee_code }}{% else %}Funcionario ID {{ excluded.employee_id }}{% endif %} · {{ excluded.employee_name }} · cálculo #{{ excluded.calculation_id }}: <strong>{{ excluded.status }}</strong>
           · <a href="/app/reports/liquidaciones-salarios/{{ excluded.calculation_id }}">Ver cálculo</a>
