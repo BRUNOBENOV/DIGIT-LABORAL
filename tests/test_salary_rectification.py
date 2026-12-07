@@ -339,3 +339,36 @@ def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeyp
     origin.result_json="{}"
     with pytest.raises(ValueError,match="vínculo original"):
         check("2026-09",1)
+
+
+def test_salary_form_defaults_to_zero_pieces_and_effective_reop_payment(web_case):
+    from bs4 import BeautifulSoup
+    client, db, _, company, employee, *_ = web_case
+    response = client.get(f"/app/liquidaciones?tipo=salary&company_id={company.id}&employee_id={employee.id}&month=2026-10")
+    assert response.status_code == 200
+    form = BeautifulSoup(response.text, "html.parser").select_one("#labor-form")
+    pieces = form.select_one('[name="pieces_or_tasks"]')
+    method = form.select_one('select[name="payment_method"]')
+    assert pieces["value"] == "0"
+    assert [o["value"] for o in method.select("option")] == ["Efectivo", "Cheque", "Banco", "Giro"]
+    assert method.select_one("option[selected]")["value"] == "Efectivo"
+    assert _save_salary(client, company, employee, pieces_or_tasks="", payment_method="").status_code == 303
+    first = _saved(db, employee)[0]
+    inputs = json.loads(first.input_json)
+    assert inputs["pieces_or_tasks"] == "0"
+    assert inputs["payment_method"] == "Efectivo"
+    assert _save_salary(client, company, employee, pieces_or_tasks="7", payment_method="Cheque").status_code == 303
+    second = _saved(db, employee)[-1]
+    inputs = json.loads(second.input_json)
+    assert inputs["pieces_or_tasks"] == "7"
+    assert inputs["payment_method"] == "Cheque"
+    assert json.loads(second.result_json)["identity"]["payment_method"] == "Cheque"
+    assert json.loads(first.input_json)["payment_method"] == "Efectivo"
+
+
+def test_salary_defaults_do_not_replace_inherited_values():
+    from app.calculator_routes import salary_form_defaults
+    from app.official_salary_import import reop_payment_code
+    data = {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
+    assert salary_form_defaults(data) == {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
+    assert [reop_payment_code(x) for x in ("Efectivo","Cheque","Banco","Giro")] == ["1","2","3","4"]

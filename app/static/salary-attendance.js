@@ -8,7 +8,26 @@
   const status = panel.querySelector('[data-attendance-status]');
   const manual = field('attendance_override'), month = field('month');
   let inherited = Object.fromEntries(names.map(name => [name, field(name)?.value || '']));
+  if (field('payment_method')?.hasAttribute('data-payment-defaulted')) inherited.payment_method = '';
   let sequence = 0, controller, pending = false;
+  function assign(name, value) {
+    const input = field(name);
+    if (!input) return;
+    if (name !== 'payment_method' || input.tagName !== 'SELECT') {
+      input.value = value;
+      return;
+    }
+    const selected = value || 'Efectivo';
+    input.querySelectorAll('[data-inherited-payment]').forEach(option => option.remove());
+    if (![...input.options].some(option => option.value === selected)) {
+      const option = document.createElement('option');
+      option.value = selected;
+      option.textContent = selected + ' (registrado)';
+      option.dataset.inheritedPayment = '';
+      input.append(option);
+    }
+    input.value = selected;
+  }
   function suggestFullMonthDates() {
     const selected = String(month?.value || '');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(selected)) return;
@@ -33,14 +52,18 @@
   function locks() {
     for (const name of names) {
       const input = field(name);
-      if (input) input.readOnly = pending || (!manual.checked && Boolean(field('attendance_source_id').value) && inherited[name] !== '');
+      if (input) {
+        const locked = pending || (!manual.checked && Boolean(field('attendance_source_id').value) && inherited[name] !== '');
+        if (input.tagName === 'SELECT') input.disabled = locked;
+        else input.readOnly = locked;
+      }
     }
     manual.disabled = pending;
     field('days_worked').setCustomValidity(pending ? 'Esperá a que termine la consulta de asistencia.' : '');
   }
   manual.addEventListener('change', () => {
     if (!manual.checked && field('attendance_source_id').value) {
-      for (const name of names) if (inherited[name] !== '' && field(name)) field(name).value = inherited[name];
+      for (const name of names) if (inherited[name] !== '' && field(name)) assign(name, inherited[name]);
     }
     locks();
     status.textContent = manual.checked ? 'Edición manual para esta liquidación. Se conserva la referencia al cálculo de origen.'
@@ -56,7 +79,7 @@
     field('attendance_source_id').value = ''; field('attendance_source_sha256').value = '';
     manual.checked = false;
     inherited = Object.fromEntries(names.map(name => [name, '']));
-    for (const name of names) if (field(name)) field(name).value = '';
+    for (const name of names) assign(name, '');
     syncBrowserPeriod();
     suggestFullMonthDates();
     if (!month.value || !field('company_id')?.value || !field('employee_id')?.value) {
@@ -76,7 +99,7 @@
       field('attendance_source_id').value = proposal.calculation_id || '';
       field('attendance_source_sha256').value = proposal.fingerprint || '';
       inherited = Object.fromEntries(names.map(name => [name, String(proposal.values?.[name] ?? '')]));
-      for (const name of names) if (field(name)) field(name).value = inherited[name];
+      for (const name of names) assign(name, inherited[name]);
       if (!proposal.available) suggestFullMonthDates();
       status.textContent = proposal.available ? 'Asistencia del cálculo aprobado #' + proposal.calculation_id + ' · ' + proposal.period + '. Completá solo los datos faltantes.'
         : 'Sin cálculo aprobado para el mes seleccionado. Se propone el primer y último día del mes; revisá las fechas reales y la asistencia.';
