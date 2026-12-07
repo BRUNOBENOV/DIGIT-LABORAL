@@ -91,7 +91,9 @@ async def observe_list(company_id: int, period: str, request: Request, user: Ope
     prior = month.snapshots.get(patronal, {})
     if prior.get("digest", "") != body.get("previous", "") and prior.get("digest") != snapshot["digest"]:
         raise HTTPException(409, "Hay una lectura más reciente. Recargá y volvé a consultar REOP.")
-    if prior.get("digest")==snapshot["digest"] and prior.get("receipt_qrs"):
+    if body.get("refresh_qr") is True:
+        snapshot["receipt_qrs"]={}
+    elif prior.get("digest")==snapshot["digest"] and prior.get("receipt_qrs"):
         snapshot["receipt_qrs"]=prior["receipt_qrs"]
     month.snapshots = {**month.snapshots, patronal: snapshot}
     core.write_audit(db, user, "conciliar_listado_reop", "empresa", str(company_id),
