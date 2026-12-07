@@ -272,16 +272,23 @@
       </table>
     </div></details>
     {% endif %}
+    <div id="aprobaciones-exportacion" style="scroll-margin-top:90px">
+      {% if request.query_params.get('approved_id') %}
+      <div class="import-salary-ok" role="status">Liquidación #{{ request.query_params.get('approved_id') }} aprobada. Vista previa actualizada.</div>
+      {% endif %}
+      <div data-inline-approval-status role="status" aria-live="polite" class="import-salary-download-status" hidden></div>
+    </div>
     {% if excluded_salary %}
-    <details style="margin:12px 0;font-size:.8rem;color:#425776">
+    <details {% if request.query_params.get('approved_id') %}open{% endif %} style="margin:12px 0;font-size:.8rem;color:#425776">
       <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · ver excluidos (no bloquean esta exportación parcial)</summary>
       <ul>{% for excluded in excluded_salary[:30] %}
         <li>{% if excluded.employee_code is not none %}Legajo {{ excluded.employee_code }}{% else %}Funcionario ID {{ excluded.employee_id }}{% endif %} · {{ excluded.employee_name }} · cálculo #{{ excluded.calculation_id }}: <strong>{{ excluded.status }}</strong>
           · <a href="/app/reports/liquidaciones-salarios/{{ excluded.calculation_id }}">Ver cálculo</a>
           {% if user.role in ['administrador','contador'] and excluded.status not in ['Anulado','Aprobado','Validado'] %}
-          <form method="post" action="/app/calculations/{{ excluded.calculation_id }}/status" style="display:inline" onsubmit="return confirm('¿Aprobar este cálculo salarial para su uso operativo? El sistema volverá a validar los datos antes de aceptar.')">
+          <form method="post" action="/app/calculations/{{ excluded.calculation_id }}/status" style="display:inline" data-inline-salary-approval>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="status" value="Aprobado">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}?{{ request.url.query }}">
             <button type="submit" class="btn ghost" style="padding:3px 8px;font-size:.75rem">Revisado · Aprobar</button>
           </form>
           {% endif %}
