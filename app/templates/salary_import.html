@@ -78,6 +78,10 @@
 .salary-export-summary .import-salary-info{margin:4px 0 0}
 .salary-export-state{font-size:.77rem;font-weight:750;color:#17603e}
 .salary-export-state.is-warning{color:#85380f}
+.salary-export-muted{font-size:.75rem;font-weight:400;color:#52637d}
+.import-salary-page .salary-export-secondary>summary,.import-salary-page #asistencia-exportacion>summary{padding:2px 0}
+.import-salary-page [data-import-worker-count]{margin:5px 0 9px}
+.import-salary-page .import-worker-search input{max-width:100%}
 .salary-export-secondary{border-top:1px solid #e5ebf4;padding-top:10px;margin:12px 0}
 .salary-export-secondary>summary{font-size:.83rem;font-weight:750;color:#17335e;cursor:pointer}
 .salary-export-secondary[open]>summary{margin-bottom:10px}
@@ -338,7 +342,7 @@
     </div>
     {% if excluded_salary %}
     <details {% if request.query_params.get('approved_id') %}open{% endif %} style="margin:12px 0;font-size:.8rem;color:#425776">
-      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · ver excluidos (no bloquean esta exportación parcial)</summary>
+      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · revisar pendientes <span class="salary-export-muted">(exportación parcial disponible)</span></summary>
       <ul>{% for excluded in excluded_salary[:30] %}
         <li>{% if excluded.employee_code is not none %}Legajo {{ excluded.employee_code }}{% else %}Funcionario ID {{ excluded.employee_id }}{% endif %} · {{ excluded.employee_name }} · cálculo #{{ excluded.calculation_id }}: <strong>{{ excluded.status }}</strong>
           · <a href="/app/reports/liquidaciones-salarios/{{ excluded.calculation_id }}">Ver cálculo</a>
