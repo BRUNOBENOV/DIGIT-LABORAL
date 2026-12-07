@@ -244,7 +244,13 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 err.append("los descuentos o el neto no concuerdan con el recibo cerrado")
         if gross <= 0:
             err.append("no hay remuneración positiva que comunicar en el período")
-        if line.ips_base is None:
+        imported_columns = getattr(detail, "reop_import_columns", None) if effective_source == "approved" else None
+        imported_reop = authority == "REOP" and imported_columns is not None
+        if imported_reop:
+            original_patronal = getattr(detail, "reop_import_patronal", "")
+            if not original_patronal or original_patronal.lstrip("0") != patronal.lstrip("0"):
+                err.append("la patronal actual no coincide con la planilla REOP de origen")
+        elif line.ips_base is None:
             if authority == "REI" or line.ips_employee:
                 err.append("falta base imponible IPS guardada")
         else:
@@ -342,6 +348,21 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                 # Keep identity for the blocked preview; do not invent missing export values.
                 continue_row = [None] * len(REOP_HEADERS)
                 continue_row[0], continue_row[1] = patronal, ci
+            elif imported_reop:
+                # REOP's source format has the contribution itself, not an IPS base/rate.
+                # Reuse the original declared concepts; no monetary reconstruction.
+                extra_hours = detail.extra_hours
+                continue_row = [
+                    patronal, ci, dstart, dend, int(row_payment) if row_payment in REOP_PAYMENT_LABELS else 0,
+                    getattr(detail, "days_reop", days), detail.reop_import_pieces,
+                    int(hours) if hours == int(hours) else float(hours),
+                    int(extra_hours.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+                    *imported_columns[9:32],
+                ]
+                if sum(continue_row[9:24]) != gross:
+                    err.append("los conceptos de ingreso REOP no concuerdan con el bruto guardado")
+                if sum(continue_row[i] for i in (24,25,26,28,30)) != discounts:
+                    err.append("los descuentos REOP no concuerdan con el total guardado")
             else:
                 overtime_day = _number(detail.overtime_day, "Horas extras diurnas", err)
                 overtime_night = _number(detail.overtime_night, "Horas extras nocturnas", err)

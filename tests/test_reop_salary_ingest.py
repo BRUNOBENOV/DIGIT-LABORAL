@@ -238,6 +238,25 @@ def test_upload_preview_confirm_creates_draft_once_with_correct_provenance():
             assert approved.status == "Aprobado"
             assert approved.amount == 2_957_500  # Aprobar no recalcula.
             assert json.loads(approved.result_json)["gross"] == 3_250_000
+        # Round-trip the actual approved imported calculation, without changing its snapshot.
+        from app.official_salary_import import prepare_import
+        with SessionLocal() as db:
+            approved = db.get(CalculationRecord, record_id)
+            company = db.get(Company, company_id)
+            original = (approved.input_json, approved.result_json, approved.amount, approved.status)
+            rows, errors = prepare_import(db, company, "2026-10", "REOP",
+                                         source_type="approved", payment_code="auto")
+            assert not errors, errors
+            assert len(rows) == 1
+            row = rows[0]
+            assert row[9:14] == [3000000, 200000, 50000, 0, 0]
+            assert row[8] == 13  # Only the exported quantity is rounded.
+            assert row[25] == 292500
+            assert sum(row[9:24]) == 3250000
+            assert (approved.input_json, approved.result_json, approved.amount, approved.status) == original
+            _rei_rows, rei_errors = prepare_import(db, company, "2026-10", "REI",
+                source_type="approved", name_order="nombre_primero", rei_category="E")
+            assert any("sin base ni tasa IPS verificadas" in issue for issue in rei_errors)
         assert client.get(preview_url).status_code == 410
         reupload = client.post(url + "/previsualizar", data={
             "csrf_token": csrf, "company_id": str(company_id),
@@ -467,3 +486,32 @@ def test_annulled_salary_with_official_evidence_still_blocks_reimport():
         db.flush()
         assert _match_rows(db,company,parsed)[1]["existing"] == 1
         db.rollback()
+
+
+def test_reop_imported_columns_preserve_every_concept_and_three_discounts():
+    from types import SimpleNamespace
+    from app.approved_salary_import import _imported_reop_line
+    row = _excel_rows(duplicate_night=False)[0]
+    for idx in range(14,24):
+        row[idx] = idx * 1000
+    row[6] = 4
+    row[24] = 20000
+    row[26:32] = [1000,"Cuota A",2000,"Cuota B",3000,"Cuota C"]
+    parsed = parse_reop_workbook(_workbook([row]), "original.xlsx")
+    data = parsed["rows"][0]
+    assert not data["errors"]
+    inputs = {**data, "reop_import_sha256":parsed["sha256"],"reop_import_source_row":2,
+              "reop_employer_number":data["patronal"]}
+    errors = []
+    line, complements = _imported_reop_line(SimpleNamespace(),inputs,data,errors,"REOP")
+    assert not errors, errors
+    columns = complements["reop_import_columns"]
+    assert columns[9:24] == row[9:24]
+    assert columns[24:32] == [20000,292500,1000,"Cuota A",2000,"Cuota B",3000,"Cuota C"]
+    assert line.gross == data["gross"] and line.net == data["net"]
+    assert line.ips_base is None and line.ips_rate is None
+    assert complements["reop_import_pieces"] == 4
+    corrupted = dict(data, gross=data["gross"]+1)
+    errors = []
+    _imported_reop_line(SimpleNamespace(),inputs,corrupted,errors,"REOP")
+    assert any("no concuerdan con el bruto" in issue for issue in errors)
