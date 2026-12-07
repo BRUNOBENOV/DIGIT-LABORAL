@@ -23,6 +23,14 @@
 .import-salary-download-status[data-state="error"]{border-color:#e5c0a4;background:#fff8ef;color:#85380f}
 .import-salary-download-status[data-state="success"]{border-color:#c4e8d2;background:#f2faf5;color:#17603e}
 .import-salary-actions [hidden],.import-salary-form [data-download-batch][hidden]{display:none}
+.patronal-review{margin:12px 0;border:1px solid #d8e1ef;border-radius:9px;padding:12px 14px;background:#f8faff;scroll-margin-top:80px}
+.patronal-review h3{font-size:.9rem;margin:0 0 8px;color:#17335e}
+.patronal-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #e0e8f2}
+.patronal-row strong{font-size:1rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.patronal-row small{display:block;font-size:.76rem;color:#52637d}
+.patronal-state{font-size:.75rem;font-weight:700;color:#17603e}.patronal-state.invalid{color:#85380f}
+.patronal-edit summary{cursor:pointer;color:#174b9b;font-size:.8rem;font-weight:700}
+.patronal-edit[open]{flex-basis:100%}.patronal-edit form{margin-top:8px;max-width:480px}
 .import-salary-setup summary{cursor:pointer;font-size:.83rem;font-weight:750;color:#17335e}
 @media(max-width:800px){.import-salary-grid{grid-template-columns:1fr}.import-salary-hero{padding:18px}}
 
@@ -199,6 +207,44 @@
     <h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}{% if errors %} · {{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %} · Verificada en Digit{% else %} · Listo para descargar{% endif %}</h2>
     <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación no se incluirán{% endif %}</p>
     <p class="import-salary-info"><strong>Solo funcionarios con IPS Sí</strong>{% if payroll_ips_no_count is not none %} · {{ payroll_ips_no_count }} con IPS No excluidos de la nómina oficial{% endif %}{% if authority == "REI" %} · REI: únicamente activos{% endif %}.</p>
+    {% if patronal_review %}
+    <section class="patronal-review" id="patronal-reop" aria-label="Número patronal REOP">
+      <h3>Patronal REOP · MTESS</h3>
+      {% if request.query_params.get('patronal_saved') == '1' %}<p class="import-salary-ok" role="status">Patronal guardada. Archivo verificado nuevamente.</p>{% endif %}
+      {% for item in patronal_review %}
+      <div class="patronal-row">
+        <div><small>{{ item.source }} · {{ item.label }} · {{ item.count }} {{ 'trabajador' if item.count == 1 else 'trabajadores' }}</small>
+          <strong>{{ item.raw if item.raw else 'Sin número registrado' }}</strong>
+          {% if item.valid and item.normalized != item.raw %}<small>Se exportará: {{ item.normalized }}</small>{% endif %}
+        </div>
+        <span class="patronal-state{{ ' invalid' if not item.valid else '' }}">{{ 'Formato válido' if item.valid else 'Requiere corrección' }}</span>
+        {% if user.role in ['administrador','contador'] %}
+        <details class="patronal-edit"{% if not item.valid %} open{% endif %}>
+          <summary>{{ 'Editar patronal' if item.valid else 'Corregir patronal' }}</summary>
+          <form method="post" action="/app/compliance/salary-import/patronal" class="import-salary-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="company_id" value="{{ selected_company.id }}">
+            <input type="hidden" name="period" value="{{ period }}">
+            <input type="hidden" name="previous" value="{{ item.raw }}">
+            {% if item.branch_id %}<input type="hidden" name="branch_id" value="{{ item.branch_id }}">{% endif %}
+            {% if employee_id %}<input type="hidden" name="employee_id" value="{{ employee_id }}">{% endif %}
+            <input type="hidden" name="payment_code" value="{{ payment_code }}">
+            <input type="hidden" name="other_category" value="{{ other_category }}">
+            <input type="hidden" name="source_type" value="{{ source_type }}">
+            <label>Número patronal correcto
+              <input name="patronal" inputmode="numeric" autocomplete="off" maxlength="20" pattern="[0-9]{1,20}" value="{{ item.normalized if item.valid else '' }}" placeholder="Número que figura en REOP" required>
+            </label>
+            <label class="import-salary-confirm"><input type="checkbox" name="confirmed" value="on" required> Confirmo que coincide con el registro MTESS/REOP de esta {{ item.source|lower }}.</label>
+            <p class="import-salary-info">Actualiza el dato maestro de {{ item.source|lower }} para futuras exportaciones. No cambia salarios ni lotes históricos. Si había un lote de faltantes, consultá nuevamente el listado REOP.</p>
+            <button type="submit" class="btn primary">Guardar y verificar</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <p class="import-salary-info">Compará el número con tu cuenta REOP. El formato válido no confirma que pertenezca a la empresa. La patronal propia de una sucursal tiene prioridad.</p>
+    </section>
+    {% endif %}
     {% if reop_assistant_id %}{% include "reop_month_review.html" %}{% endif %}
     {% if authority == 'REOP' and vacation_links %}
     <section class="import-salary-card" aria-label="Conciliación de vacaciones" style="margin:12px 0;background:#f7faff">

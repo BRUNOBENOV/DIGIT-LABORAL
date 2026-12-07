@@ -7,6 +7,34 @@ from .official_salary_import import REOP_PAYMENT_LABELS
 from .reop_ledger import gross_income
 
 
+def reop_patronal_review(db, company, employees, rows, employee_id=None):
+    """Group by the actual master-data source, never by an invented patronal."""
+    from sqlalchemy import select
+    from .models import Branch, BranchComplianceProfile
+    from .official_salary_import import _text
+    documents = {str(row[1] or "").strip() for row in rows}
+    selected = [e for e in employees if e.company_id == company.id
+                and e.ips_contributor and (employee_id is None or e.id == employee_id)
+                and (not documents or str(e.document_number).strip() in documents)]
+    branches = {b.id: b for b in db.scalars(select(Branch).where(
+        Branch.company_id == company.id, Branch.id.in_({e.branch_id for e in selected if e.branch_id})))}
+    profiles = {p.branch_id: p for p in db.scalars(select(BranchComplianceProfile).where(
+        BranchComplianceProfile.branch_id.in_(branches.keys())))}
+    groups = {}
+    for employee in selected:
+        profile = profiles.get(employee.branch_id)
+        branch_id = employee.branch_id if profile and _text(profile.mtess_employer_number) else None
+        target = profile if branch_id else company
+        raw = target.mtess_employer_number or ""
+        normalized = _text(raw).replace(".", "")
+        group = groups.setdefault(branch_id, dict(
+            branch_id=branch_id, label=branches[branch_id].name if branch_id else company.legal_name,
+            source="Sucursal" if branch_id else "Empresa", raw=raw, normalized=normalized,
+            valid=bool(re.fullmatch(r"[0-9]{1,20}", normalized)), count=0))
+        group["count"] += 1
+    return sorted(groups.values(), key=lambda g: (not g["valid"], g["source"], g["label"]), reverse=True)
+
+
 def group_import_errors(errors: list[str], company_id: int, *, payroll_attendance_url: str = "") -> list[dict]:
     groups: dict[str, dict] = {}
     for error in errors:

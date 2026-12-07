@@ -11758,7 +11758,7 @@ def salary_import_page(
         salary_excluded_records, approved_employee_choices, salary_export_employee_eligible,
     )
     from .reop_assistant import REOP_ASSISTANT_ID, REOP_ASSISTANT_VERSION, reop_assistant_patronal, reop_assistant_review
-    from .salary_import_view import group_import_errors, reviewed_workers
+    from .salary_import_view import group_import_errors, reviewed_workers, reop_patronal_review
     from .reop_ledger import compare_ledger, doc_key
     from .reop_month import read_month, payment_settings, submitted_documents
 
@@ -11895,6 +11895,7 @@ def salary_import_page(
     )
     review_hash = reop_assistant_review(rows, excluded_salary, effective_source) if preview and not errors else ""
     worker_rows = reviewed_workers(rows, approved_choices, errors, authority)
+    patronal_review = reop_patronal_review(db, company, approved_choices, rows, employee_id) if preview and company and authority == 'REOP' else []
     payroll_ips_no_count = None
     if preview and company and effective_source == "payroll" and employee_id is None:
         payroll_ips_no_count = db.scalar(select(func.count(PayrollLine.id))
@@ -11907,6 +11908,11 @@ def salary_import_page(
         source_payroll = db.scalar(select(Payroll).where(Payroll.company_id == company.id, Payroll.period == period))
         if source_payroll:
             payroll_attendance_url = f"/app/payrolls/{source_payroll.id}#calendar-assistance" if can_complete_closed_payroll_attendance(db, source_payroll, user) else f"/app/payrolls/{source_payroll.id}"
+    error_groups = group_import_errors(errors, company.id, payroll_attendance_url=payroll_attendance_url) if company else []
+    if patronal_review:
+        for group in error_groups:
+            if group["message"] in {"falta número patronal del organismo", "el número patronal del organismo debe contener hasta 20 dígitos"}:
+                group.update(action="Revisar patronal aquí", url="#patronal-reop")
     saved_batch = None
     if company and preview and user.role in {"administrador", "contador"}:
         recent = [selected_batch] if selected_batch else db.scalars(select(IntegrationBatch).options(defer(IntegrationBatch.file_bytes)).where(
@@ -11946,10 +11952,68 @@ def salary_import_page(
         reop_assistant_version=REOP_ASSISTANT_VERSION,
         reop_assistant_review=review_hash if assistant_patronal else "",
         vacation_links=vacation_links,
-        worker_rows=worker_rows, payroll_attendance_url=payroll_attendance_url, payroll_ips_no_count=payroll_ips_no_count, error_groups=group_import_errors(errors, company.id, payroll_attendance_url=payroll_attendance_url) if company else [],
+        worker_rows=worker_rows, payroll_attendance_url=payroll_attendance_url, payroll_ips_no_count=payroll_ips_no_count, error_groups=error_groups, patronal_review=patronal_review,
         saved_batch=saved_batch, selected_batch=selected_batch, payments=payments, ledger=ledger,
         ledger_snapshots=snapshots, ledger_patronales=patronales, only_missing=only_missing, missing_patronal=missing_patronal,
     )
+
+
+@app.post("/app/compliance/salary-import/patronal")
+def update_salary_import_patronal(
+    company_id: Annotated[int, Form()],
+    period: Annotated[str, Form()],
+    patronal: Annotated[str, Form()],
+    previous: Annotated[str, Form()] = "",
+    branch_id: Annotated[int | None, Form()] = None,
+    employee_id: Annotated[int | None, Form()] = None,
+    payment_code: Annotated[str, Form()] = "auto",
+    other_category: Annotated[str, Form()] = "",
+    source_type: Annotated[str, Form()] = "auto",
+    confirmed: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador")),
+    db: Session = Depends(get_db),
+):
+    """Update only the master REOP registration and re-run local preview."""
+    company_allowed(db, user, company_id)
+    if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", period):
+        raise HTTPException(422, "Período inválido.")
+    if source_type not in {"auto", "approved", "payroll"} or payment_code not in {"auto", "", "1", "2", "3", "4"}:
+        raise HTTPException(422, "Selección inválida.")
+    if confirmed != "on":
+        raise HTTPException(422, "Confirmá el número patronal consultado en REOP.")
+    value = patronal.strip().replace(".", "")
+    if not re.fullmatch(r"[0-9]{1,20}", value):
+        raise HTTPException(422, "El número patronal debe contener de 1 a 20 dígitos.")
+    if employee_id is not None and not db.scalar(select(Employee.id).where(
+            Employee.id == employee_id, Employee.company_id == company_id)):
+        raise HTTPException(404, "Funcionario no encontrado.")
+    if branch_id is not None:
+        branch = db.scalar(select(Branch).where(Branch.id == branch_id, Branch.company_id == company_id))
+        if not branch:
+            raise HTTPException(404, "Sucursal no encontrada.")
+        target = db.scalar(select(BranchComplianceProfile).where(
+            BranchComplianceProfile.branch_id == branch.id).with_for_update())
+        if not target:
+            raise HTTPException(409, "El origen de la patronal cambió. Volvé a verificar.")
+        entity, target_id = "perfil_cumplimiento_sucursal", branch.id
+    else:
+        target = db.scalar(select(Company).where(Company.id == company_id).with_for_update()
+                           .execution_options(populate_existing=True))
+        entity, target_id = "empresa", company_id
+    if (target.mtess_employer_number or "") != previous:
+        raise HTTPException(409, "El número patronal cambió. Volvé a verificar antes de guardar.")
+    if target.mtess_employer_number != value:
+        target.mtess_employer_number = value
+        target.updated_at = datetime.now(UTC)
+        write_audit(db, user, "corregir_patronal_reop", entity, str(target_id),
+                    "Corrección de patronal desde preparación salarial; sin modificar salarios ni lotes históricos.")
+        db.commit()
+    params = {"company_id": company_id, "period": period, "authority": "REOP",
+              "payment_code": payment_code, "other_category": other_category, "source_type": source_type,
+              "patronal_saved": "1"}
+    if employee_id is not None:
+        params["employee_id"] = employee_id
+    return RedirectResponse("/app/compliance/salary-import?" + urlencode(params) + "#patronal-reop", status_code=303)
 
 
 @app.post("/app/compliance/salary-import/approve-pending")
