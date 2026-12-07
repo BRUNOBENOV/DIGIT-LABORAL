@@ -109,6 +109,12 @@ IDENTITY = group("Datos del documento", [
     field("issued_date", "Fecha del documento", "date", required=True),
     field("notes", "Observaciones", "textarea", maxlength="600"),
     field("two_copies", "PDF con original y duplicado", "checkbox", "on")])
+SALARY_IDENTITY = {**IDENTITY, "fields": [
+    field("payment_method", "Medio de pago previsto", "select", "Efectivo",
+          options=[("Efectivo", "Efectivo"), ("Cheque", "Cheque"),
+                   ("Banco", "Banco (depósito o transferencia)"), ("Giro", "Giro")])
+    if item["name"] == "payment_method" else item for item in IDENTITY["fields"]
+]}
 GROUPS = {
     "salary": [
         group("Salario del período", [field("month", "Mes liquidado", "month", required=True),
@@ -119,8 +125,8 @@ GROUPS = {
                   help="Asistencia real del período; debe ser compatible con las jornadas declaradas. No equivale al divisor horario ni incluye horas extra."),
             field("payment_date", "Fecha efectiva del pago (si ya se abonó)", "date",
                   help="Distinta de la fecha de emisión del recibo. Si todavía no se pagó, dejala vacía."),
-            field("pieces_or_tasks", "Piezas o tareas realizadas", max="100000000", step="1",
-                  help="Escribí 0 si no aplica, solo con respaldo real. Se conserva en el recibo REOP."),
+            field("pieces_or_tasks", "Piezas o tareas realizadas", value="0", max="100000000", step="1",
+                  help="Dejá 0 si no corresponde o indicá la cantidad real. Se conserva en el recibo REOP."),
             field("minimum_wage_category", "Escala de salario mínimo aplicable", "select", "general_day",
                   options=[("general_day", "Actividades diversas · jornada diurna"),
                            ("general_night", "Jornada nocturna · escala general"),
@@ -140,7 +146,7 @@ GROUPS = {
         group("Conceptos separados", [
             field("family", "Bonificación familiar manual (excepción) · Gs.",
                   help="Usá la cantidad de hijos para el cálculo automático. Este importe se reserva para casos excepcionales revisados manualmente."),
-            field("reimbursements", "Reintegros documentados · Gs.")], True), SALARY_IPS, RECEIPT_REVIEW, IDENTITY],
+            field("reimbursements", "Reintegros documentados · Gs.")], True), SALARY_IPS, RECEIPT_REVIEW, SALARY_IDENTITY],
     "settlement": [
         group("Relación laboral", [PAY_BASIS, SALARY, DAILY_RATE,
             field("days_paid", "Días de salario pendientes / jornales efectivamente adeudados", value="0", max="31", required=True,
