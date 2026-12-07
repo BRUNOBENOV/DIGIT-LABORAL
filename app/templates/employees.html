@@ -197,11 +197,11 @@
     <button class="modal-x" type="button" data-modal-close aria-label="Cerrar formulario">×</button>
     <span class="eyebrow" id="employeeFormEyebrow">MANTENIMIENTOS · FUNCIONARIOS</span>
     <h2 id="employeeFormTitle">Registrar funcionario</h2>
-    <p class="modal-intro" id="employeeFormIntro">Empresa y legajo permiten recuperar registros existentes.</p>
+    <p class="modal-intro" id="employeeFormIntro">Seleccioná la empresa y completá los datos del funcionario.</p>
     <form method="post" action="/app/employees" id="employeeForm" class="form-grid" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="employee-form-section">IDENTIFICACIÓN DEL LEGAJO</div>
-      <label>Código Legajo<input name="employee_code" id="employeeCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required aria-describedby="employeeCodeFeedback"><small class="employee-field-help">Único por empresa.</small></label>
+      <label>Código Legajo<input name="employee_code" id="employeeCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" placeholder="Automático" aria-describedby="employeeCodeFeedback"><small class="employee-field-help">Se asigna al guardar. Opcional para consultar un legajo existente.</small></label>
       <label>Empresa<select name="company_id" id="employeeCompany" required data-searchable-entity="company" data-entity-scope="current">{% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company == company.id }}>{{ company.legacy_code or (company.company_code if company.company_code is not none else 'Sin código') }} - {{ company.legal_name }}</option>{% endfor %}</select></label>
       <div class="employee-code-feedback" id="employeeCodeFeedback" role="status" aria-live="polite"></div>
       <div class="employee-form-section">DATOS PERSONALES Y CONTACTO</div>
@@ -318,7 +318,7 @@
     loadedEmployeeId = null;
     title.textContent = "Registrar funcionario";
     eyebrow.textContent = "MANTENIMIENTOS · FUNCIONARIOS";
-    intro.textContent = "Empresa y legajo permiten recuperar registros existentes.";
+    intro.textContent = "Seleccioná la empresa y completá los datos del funcionario.";
     submit.textContent = "Registrar funcionario";
     if (archiveButton) archiveButton.hidden = true;
     companySelect.disabled = false;
@@ -443,9 +443,10 @@
   });
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (!codeInput.value.trim() || !/^[0-9]+$/.test(codeInput.value.trim()) || Number(codeInput.value) <= 0) {
+    const code = codeInput.value.trim();
+    if ((loadedEmployeeId || code) && (!/^[0-9]+$/.test(code) || Number(code) <= 0 || Number(code) > 2147483647)) {
       event.preventDefault();
-      setFeedback("El Código Legajo es obligatorio y debe ser numérico.", "error");
+      setFeedback("Ingresá un Código Legajo numérico positivo o dejalo vacío para asignación automática.", "error");
       codeInput.focus();
       return;
     }
@@ -454,7 +455,7 @@
       setFeedback("Completá el nombre, la cédula y el cargo.", "error");
       return;
     }
-    if (!companySelect.value || checkedKey !== companySelect.value + ":" + codeInput.value.trim()) {
+    if (!companySelect.value || (code && checkedKey !== companySelect.value + ":" + code)) {
       setFeedback("Confirmá el Código Legajo y esperá la consulta antes de guardar.", "error");
       return;
     }
@@ -464,6 +465,7 @@
     delete payload.csrf_token;
     payload.company_id = Number(companySelect.value);
     const editing = Boolean(loadedEmployeeId);
+    if (!editing && !code) delete payload.employee_code;
     const label = submit.textContent;
     submit.disabled = true;
     submit.textContent = "Guardando…";
