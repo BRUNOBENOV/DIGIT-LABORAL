@@ -3,7 +3,12 @@
   const form = document.getElementById("labor-form");
   const result = document.getElementById("labor-result");
   let formChanged = false;
-  if (form) form.addEventListener("input", () => { formChanged = true; });
+  const salaryContext = document.querySelector("[data-salary-context]");
+  if (form) {
+    const markChanged = event => { if (!salaryContext || event.isTrusted) formChanged = true; };
+    form.addEventListener("input", markChanged);
+    form.addEventListener("change", markChanged);
+  }
   const copyScenario = document.querySelector("[data-copy-scenario]");
   if (copyScenario && form) {
     copyScenario.hidden = false;
@@ -44,7 +49,60 @@
   const employee = document.getElementById("ctx-employee");
   // An explicit button remains available without JavaScript. Avoid reloading
   // a form with unsaved edits automatically.
-  if (company && employee) {
+  if (salaryContext && company && employee && form) {
+    const layout = form.closest(".dl-calculator-layout") || form;
+    const help = document.getElementById("context-help");
+    const loadButton = salaryContext.querySelector('button');
+    const originalCompany = form.elements.namedItem("company_id").value;
+    const originalEmployee = form.elements.namedItem("employee_id").value;
+    const normalize = value => String(value || "").replace(/^(0|None)$/, "");
+    const pending = new Set();
+    let navigating = false;
+    const mismatch = () => normalize(company.value) !== normalize(originalCompany) ||
+      normalize(employee.value) !== normalize(originalEmployee);
+    function updateContext() {
+      layout.inert = navigating || pending.size > 0 || mismatch();
+      if (layout.inert) layout.setAttribute("aria-busy", String(navigating || pending.size > 0));
+      else layout.removeAttribute("aria-busy");
+      loadButton.disabled = navigating || pending.size > 0;
+      help.textContent = navigating || pending.size ? "Cargando selección…"
+        : mismatch() ? (employee.value ? "Pulsá Cargar selección para continuar." : "Seleccioná el funcionario para cargar sus datos.")
+        : "Selección lista. Podés completar los datos.";
+    }
+    salaryContext.addEventListener("digit:selection-pending", event => {
+      if (event.detail?.pending) pending.add(event.target);
+      else pending.delete(event.target);
+      updateContext();
+    });
+    salaryContext.addEventListener("submit", event => {
+      if (navigating || pending.size) { event.preventDefault(); return; }
+      if (!mismatch()) { event.preventDefault(); updateContext(); return; }
+      if (formChanged && !window.confirm("Cambiar de funcionario descartará los datos sin guardar. ¿Continuar?")) {
+        event.preventDefault(); updateContext(); return;
+      }
+      navigating = true;
+      updateContext();
+    });
+    company.addEventListener("change", () => {
+      pending.delete(employee);
+      updateContext();
+      // No intermediate page load: the searchable picker already scopes its
+      // employee query to the new company.
+    });
+    employee.addEventListener("change", event => {
+      pending.delete(employee);
+      updateContext();
+      if (event.detail?.source === "company-context" || !employee.value || !mismatch() || formChanged || pending.size) return;
+      salaryContext.requestSubmit();
+    });
+    form.addEventListener("submit", event => {
+      if (navigating || pending.size || mismatch()) { event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) { navigating = false; pending.clear(); updateContext(); }
+    });
+    updateContext();
+  } else if (company && employee) {
     company.addEventListener("change", () => {
       employee.value = "";
       employee.querySelectorAll("option:not(:first-child)").forEach(option => option.remove());
