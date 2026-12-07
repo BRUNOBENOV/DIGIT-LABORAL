@@ -488,7 +488,9 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if location and 300 <= exc.status_code < 400:
         return RedirectResponse(location, status_code=exc.status_code)
     if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal", "/api/employees/", "/api/companies/")) or request.url.path in {"/api/employees", "/api/companies"} or (
-        request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"} and "application/json" in request.headers.get("accept", "")
+        (request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"}
+         or re.fullmatch(r"/app/calculations/\d+/status", request.url.path))
+        and "application/json" in request.headers.get("accept", "")
     ):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
     body = templates.get_template("http_error.html").render(
@@ -1969,9 +1971,9 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
         automation_alerts.append({"level": "warning", "title": "Presentaciones pendientes", "detail": f"{compliance_pending_count} registros REI/REOP requieren validación o presentación.", "href": "/app/compliance"})
     monthly_work = None
     if user.role in {"administrador","contador","auxiliar"}:
-        from .monthly_dashboard import build_monthly_dashboard
+        from .monthly_dashboard import build_monthly_dashboard, preferred_work_period
         today=current_paraguay_date()
-        work_period=work_period or today.strftime("%Y-%m")
+        work_period=work_period or preferred_work_period(db,company_ids,today)
         if work_filter not in {"all","pending","critical","complete","reop_done","reop_review","salary_pending"}:
             raise HTTPException(422,"Filtro de trabajo mensual inválido.")
         try:
@@ -1983,7 +1985,7 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
                   (work_filter=="critical" and r["priority"]==0) or
                   (work_filter=="complete" and r["priority"]==2 and r["expected"]>0) or
                   (work_filter=="salary_pending" and r["missing"]+r["review"]>0) or
-                  (work_filter=="reop_done" and any(r["reop_progress"][k] for k in ("prevalidated","imported","presented"))) or
+                  (work_filter=="reop_done" and (r["reop_list"]["observed"] or any(r["reop_progress"][k] for k in ("prevalidated","imported","presented")))) or
                   (work_filter=="reop_review" and r["reop_progress"]["corrections"]>0)]
         work_q=work_q.strip()[:120]
         if work_q:
@@ -6418,6 +6420,8 @@ def calculation_status(
     status_value: Annotated[str, Form(alias="status")],
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
+    return_to: Annotated[str, Form()] = "",
+    request: Request = None,
 ):
     item = db.scalar(select(CalculationRecord).where(CalculationRecord.id==calculation_id).with_for_update())
     if not item or item.company_id not in company_ids_for_user(db, user):
@@ -6500,6 +6504,27 @@ def calculation_status(
         target = f"/app/reports/liquidaciones-salarios/{item.id}"
     elif item.calculation_type == "suite_salary" and item.source == "Centro laboral":
         target = f"/app/liquidaciones/{item.id}"
+    # Keep the normal approval path, including audit and rectification checks.
+    # Only an explicitly scoped, same-company/period export return is accepted.
+    if return_to and len(return_to) <= 3000 and status_value == "Aprobado" and item.calculation_type in {"salary", "suite_salary"}:
+        from urllib.parse import urlsplit
+        try:
+            requested = urlsplit(return_to)
+            values = parse_qs(requested.query, keep_blank_values=True)
+        except ValueError:
+            requested, values = None, {}
+        if (requested and not requested.scheme and not requested.netloc
+                and requested.path == "/app/compliance/salary-import"
+                and values.get("company_id") == [str(item.company_id)]
+                and values.get("period") == [item.reference_period]):
+            allowed = {"company_id", "period", "authority", "source_type", "employee_id",
+                       "payment_code", "other_category", "rei_category", "name_order",
+                       "only_missing", "missing_patronal"}
+            query = {key: vals[0] for key, vals in values.items() if key in allowed and len(vals) == 1}
+            query["approved_id"] = str(item.id)
+            target = requested.path + "?" + urlencode(query) + "#aprobaciones-exportacion"
+            if request is not None and "application/json" in request.headers.get("accept", ""):
+                return JSONResponse({"approved": True, "redirect": target})
     return RedirectResponse(target, status_code=303)
 
 

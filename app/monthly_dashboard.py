@@ -1,6 +1,6 @@
 """Read-only monthly work coverage, using persisted statuses, not official compliance."""
 from collections import defaultdict, Counter
-from datetime import date
+from datetime import date, timedelta
 from calendar import monthrange
 import re
 import json
@@ -9,9 +9,10 @@ from sqlalchemy import select, or_, func, case
 
 from .models import (Company, Employee, Payroll, PayrollLine, CalculationRecord,
                      ComplianceEvent, IntegrationBatch, FinalSettlement, EmployeeExit,
-                     EmploymentPeriod, EmploymentPayrollReconciliation)
+                     EmploymentPeriod, EmploymentPayrollReconciliation, ReopSalaryMonth)
 from .salary_data import SALARY_TYPES, APPROVED, select_salary_versions, object_json
 from .salary_import_view import checked_progress
+from .reop_ledger import doc_key
 
 
 def period_bounds(period, today):
@@ -24,6 +25,65 @@ def period_bounds(period, today):
     return first, min(last,today)
 
 
+def preferred_work_period(db, company_ids, today):
+    """Prefer actual work in the current month, otherwise the preceding payroll month."""
+    current = today.strftime("%Y-%m")
+    previous = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    for period in (current, previous):
+        progress = reop_salary_progress(db, company_ids, period)
+        if any(any(counts[k] for k in ("prevalidated", "imported", "presented", "processing", "corrections"))
+               for counts in progress.values()):
+            return period
+        if any(month.snapshots for month in db.scalars(select(ReopSalaryMonth).where(
+                ReopSalaryMonth.company_id.in_(company_ids), ReopSalaryMonth.period == period))):
+            return period
+        if db.scalar(select(Payroll.id).where(Payroll.company_id.in_(company_ids),
+                     Payroll.period == period, Payroll.status == "Cerrada").limit(1)):
+            return period
+        if db.scalar(select(CalculationRecord.id).where(CalculationRecord.company_id.in_(company_ids),
+                     CalculationRecord.reference_period == period,
+                     CalculationRecord.calculation_type.in_(SALARY_TYPES),
+                     CalculationRecord.status.in_(APPROVED)).limit(1)):
+            return period
+    return current
+
+
+def reop_list_progress(db, company_ids, period, eligible):
+    """Portal observations, separate from lot status and monetary reconciliation.
+
+    Only uniquely identifiable current IPS-eligible workers in scope are counted.
+    A repeated listing or patronal does not multiply the worker count.
+    """
+    workers = defaultdict(lambda: defaultdict(set))
+    for cid, eid, document in db.execute(select(Employee.company_id, Employee.id, Employee.document_number)
+            .where(Employee.company_id.in_(company_ids), Employee.ips_contributor.is_(True))):
+        if eid in eligible[cid] and document:
+            workers[cid][doc_key(document)].add(eid)
+    output = defaultdict(Counter)
+    for month in db.scalars(select(ReopSalaryMonth).where(
+            ReopSalaryMonth.company_id.in_(company_ids), ReopSalaryMonth.period == period)):
+        observed, confirmed, ambiguous = set(), set(), set()
+        for snapshot in (month.snapshots or {}).values():
+            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("records"), list):
+                continue
+            seen = Counter()
+            for record in snapshot["records"]:
+                if not isinstance(record, dict) or not record.get("document"):
+                    continue
+                ids = workers[month.company_id].get(doc_key(record["document"]), set())
+                if len(ids) != 1:
+                    continue
+                eid = next(iter(ids))
+                seen[eid] += 1
+                observed.add(eid)
+                if str(record.get("status", "")).strip().casefold() in {"confirmado", "confirmada"}:
+                    confirmed.add(eid)
+            ambiguous.update(eid for eid, count in seen.items() if count > 1)
+        output[month.company_id].update(observed=len(observed), confirmed=len(confirmed - ambiguous),
+                                        ambiguous=len(ambiguous))
+    return output
+
+
 def reop_salary_progress(db, company_ids, period):
     """Latest observed salary workflow per exact REOP document scope.
 
@@ -31,7 +91,7 @@ def reop_salary_progress(db, company_ids, period):
     certificate. A successful prevalidation does not change official status.
     """
     counts = defaultdict(Counter)
-    seen = set()
+    states = {}
     query = select(IntegrationBatch.id, IntegrationBatch.company_id,
         IntegrationBatch.status, IntegrationBatch.item_count, IntegrationBatch.payload_json
     ).where(IntegrationBatch.company_id.in_(company_ids),
@@ -46,18 +106,20 @@ def reop_salary_progress(db, company_ids, period):
             isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v.strip() for v in pair)
             for pair in documents
         ):
-            scope = tuple(sorted((p.strip(), d.strip()) for p, d in documents))
+            scope = tuple(sorted(set((p.strip(), doc_key(d)) for p, d in documents)))
         key = (cid, scope if scope is not None else batch_id)
-        if key in seen:
+        # A newly generated retry must not erase the last observed result.
+        # Corrections, cancellations and newer actual portal progress remain authoritative.
+        if key in states and states[key] != "pending":
             continue
-        seen.add(key)
         if status in {"Presentado", "Aceptado"}:
-            counts[cid]["presented"] += 1
+            states[key] = "presented"
             continue
         if status == "Rechazado":
-            counts[cid]["corrections"] += 1
+            states[key] = "corrections"
             continue
         if status in {"Anulado", "Cancelado"}:
+            states[key] = "cancelled"
             continue
         progress = data.get("assistant_progress")
         phase = None
@@ -67,14 +129,15 @@ def reop_salary_progress(db, company_ids, period):
                     phase = checked_progress(progress, rows)["phase"]
             except ValueError:
                 pass
-        if phase in {"prevalidated", "imported"}:
-            counts[cid][phase] += 1
-        elif phase == "corrections":
-            counts[cid]["corrections"] += 1
+        if phase in {"prevalidated", "imported", "corrections"}:
+            states[key] = phase
         elif phase in {"attached", "validation-requested", "processing"}:
-            counts[cid]["processing"] += 1
+            states[key] = "processing"
         else:
-            counts[cid]["pending"] += 1
+            states[key] = "pending"
+    for (cid, _), state in states.items():
+        if state != "cancelled":
+            counts[cid][state] += 1
     return counts
 
 
@@ -219,6 +282,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         Employee.company_id.in_(ids),Employee.ips_contributor.is_(True))):
         if eid in expected[cid]:
             ips_eligible[cid].add(eid)
+    listed = reop_list_progress(db, ids, period, ips_eligible)
     rows=[]
     for c in companies:
         cid=c.id
@@ -241,6 +305,7 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
             mixed_pending=len(mixed_pending[cid]),ips_expected=len(ips_eligible[cid]),
             reop=evidence("REOP"),rei=evidence("REI"),priority=priority,
             reop_progress={k:reop_progress[cid][k] for k in ("prevalidated","imported","presented","processing","corrections","pending")},
+            reop_list={k:listed[cid][k] for k in ("observed","confirmed","ambiguous")},
             payroll_id=payrolls[cid].id if cid in payrolls else None,
             payroll_status=payrolls[cid].status if cid in payrolls else None))
     rows.sort(key=lambda r:(r["priority"],-r["overdue"],-r["issues"],-r["missing"],-r["review"],r["name"].casefold(),r["id"]))
@@ -251,7 +316,8 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
     return dict(rows=rows,totals=totals_all,company_count=len(rows),reop_totals=reop_totals,
         salary_complete_companies=sum(r["expected"]>0 and r["complete"]==r["expected"] for r in rows),
         ips_expected=sum(r["ips_expected"] for r in rows),
-        reop_done_companies=sum(bool(r["reop_progress"]["prevalidated"] or r["reop_progress"]["imported"] or r["reop_progress"]["presented"]) for r in rows),
+        reop_list_totals={k:sum(r['reop_list'][k] for r in rows) for k in ('observed','confirmed','ambiguous')},
+        reop_done_companies=sum(bool(r["reop_progress"]["prevalidated"] or r["reop_progress"]["imported"] or r["reop_progress"]["presented"] or r["reop_list"]["observed"]) for r in rows),
         reop_review_companies=sum(bool(r["reop_progress"]["corrections"]) for r in rows),
         pending_companies=sum(r["priority"]<2 for r in rows),critical_companies=sum(r["priority"]==0 for r in rows),
         period=period,cutoff=cutoff)

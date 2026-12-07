@@ -175,3 +175,48 @@ def test_home_filters_operational_reop_without_hiding_ips_no_from_salary(web_cas
         assert "Hecho · prevalidado" in page.text
         assert "Nóminas mensuales" in page.text
         assert "0 IPS Sí de 1 esperados" in page.text
+
+
+def test_dashboard_period_and_retry_recovery(web_case):
+    import json
+    from app.models import IntegrationBatch
+    from app.monthly_dashboard import preferred_work_period, reop_salary_progress
+    _, db, _, company, employee, outsider = web_case
+    def add(period, progress):
+        payload = {"reop_documents": [["100", "123"]]}
+        if progress:
+            payload["assistant_progress"] = {"phase": "prevalidated", "rows": 1,
+                                             "valid": 1, "errors": 0, "imported": 0}
+        db.add(IntegrationBatch(studio_id=company.studio_id, company_id=company.id,
+            authority="REOP", batch_type="Importación de salarios", period=period,
+            status="Generado", item_count=1, payload_json=json.dumps(payload)))
+        db.flush()
+    add("2026-11", True)
+    add("2026-11", False)
+    assert preferred_work_period(db, [company.id], date(2026, 12, 7)) == "2026-11"
+    counts = reop_salary_progress(db, [company.id], "2026-11")[company.id]
+    assert counts["prevalidated"] == 1 and counts["pending"] == 0
+    add("2026-12", True)
+    assert preferred_work_period(db, [company.id], date(2026, 12, 7)) == "2026-12"
+
+
+def test_dashboard_reop_listing_counts_only_unique_eligible_workers(web_case):
+    from app.models import ReopSalaryMonth
+    from app.monthly_dashboard import reop_list_progress
+    from collections import defaultdict
+    _, db, _, company, employee, outsider = web_case
+    employee.ips_contributor = True
+    employee.document_number = "123456"
+    eligible = defaultdict(set, {company.id: {employee.id}})
+    rec = {"document": "123456", "status": "Confirmado"}
+    db.add(ReopSalaryMonth(company_id=company.id, period="2026-11", payments={},
+        snapshots={"100": {"records": [rec, {"document": "999", "status": "Confirmado"}]},
+                   "200": {"records": [rec]}}))
+    db.flush()
+    counts = reop_list_progress(db, [company.id], "2026-11", eligible)[company.id]
+    assert counts["observed"] == counts["confirmed"] == 1
+    assert not reop_list_progress(db, [company.id], "2026-12", eligible)
+    employee.ips_contributor = False
+    db.flush()
+    counts = reop_list_progress(db, [company.id], "2026-11", eligible)[company.id]
+    assert counts["observed"] == counts["confirmed"] == 0

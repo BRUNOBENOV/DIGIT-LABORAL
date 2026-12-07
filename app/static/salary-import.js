@@ -50,6 +50,51 @@
       if (exportForm.dataset.reviewStale === 'true') event.preventDefault();
     }, true);
   }
+  // Use the existing protected approval endpoint, then refresh the same
+  // export review so the totals, exclusions and review hash are never stale.
+  let approving = false;
+  for (const approval of document.querySelectorAll('[data-inline-salary-approval]')) {
+    approval.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (approving) return;
+      approving = true;
+      const buttons = [...document.querySelectorAll('[data-inline-salary-approval] button')];
+      const button = approval.querySelector('button');
+      const message = document.querySelector('[data-inline-approval-status]');
+      const label = button.textContent;
+      buttons.forEach(item => { item.disabled = true; });
+      button.textContent = 'Aprobando…';
+      if (message) {
+        message.hidden = false;
+        message.dataset.state = 'loading';
+        message.textContent = 'Validando la liquidación…';
+      }
+      try {
+        const response = await fetch(approval.action, {
+          method: 'POST', body: new FormData(approval),
+          headers: {Accept: 'application/json'}, credentials: 'same-origin'
+        });
+        const contentType = response.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await response.json() : null;
+        if (!response.ok || !data?.approved || !data.redirect) {
+          throw new Error(typeof data?.detail === 'string' ? data.detail : 'No se pudo confirmar la aprobación. Verificá el estado antes de reintentar.');
+        }
+        const target = new URL(data.redirect, window.location.href);
+        if (target.origin !== window.location.origin || target.pathname !== '/app/compliance/salary-import') {
+          throw new Error('No se pudo actualizar la vista. Pulsá Verificar archivo.');
+        }
+        window.location.assign(target.href);
+      } catch (error) {
+        if (message) {
+          message.dataset.state = 'error';
+          message.textContent = error.message || 'No se pudo aprobar. Revisá los datos.';
+        }
+        buttons.forEach(item => { item.disabled = false; });
+        button.textContent = label;
+        approving = false;
+      }
+    });
+  }
   const search = document.querySelector('[data-import-worker-search]');
   if (search) {
     const rows = [...document.querySelectorAll('[data-import-worker-row]')];
