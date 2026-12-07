@@ -988,6 +988,7 @@ def saved_page(request: Request, record_id: int, user: User = Depends(core.requi
             if str(candidate_inputs.get("rectifies_record_id") or "") == str(item.id):
                 revisions.append(candidate)
     response = core.render(request, "liquidation_saved.html", db, user, item=item, result=result,
+                           salary_next_url=core.next_salary_url(item),
                            rectification_origin=origin, approved_rectifications=revisions)
     response.headers.update(HEADERS)
     return response
