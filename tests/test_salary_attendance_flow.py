@@ -60,12 +60,34 @@ def test_approved_salary_prefills_liquidation_with_readonly_attendance(attendanc
     response = client.get("/app/liquidaciones", params={"tipo":"salary","company_id":company.id,"employee_id":employee.id,"month":"2026-10"})
     assert response.status_code == 200
     form = BeautifulSoup(response.text,"html.parser").select_one("#labor-form")
-    for name, value in (("days_worked","22"),("hours_worked","176.5"),("payment_method","Transferencia")):
+    for name, value in (("days_worked","22"),("hours_worked","176.5")):
         assert form.select_one(f'[name="{name}"]')["value"] == value
         assert form.select_one(f'[name="{name}"]').has_attr("readonly")
+    method = form.select_one('select[name="payment_method"]')
+    assert method.select_one("option[selected]")["value"] == "Transferencia"
+    assert method.has_attr("disabled")
+    assert {"Efectivo", "Cheque", "Banco", "Giro"}.issubset(
+        {option["value"] for option in method.select("option")}
+    )
     assert form.select_one('[name="attendance_source_id"]')["value"] == str(source.id)
     assert form.select_one('[name="attendance_override"]')
     assert proposal(attendance_case)["values"]["hours_worked"] == "176.5"
+
+
+def test_disabled_payment_selector_preserves_saved_method_on_submit(attendance_case):
+    client, db, _, company, employee, _, source = attendance_case
+    original = source.input_json, source.result_json
+    data = linked_form(attendance_case)
+    # Disabled HTML controls are not submitted. The server must restore the
+    # approved method, not substitute the default Efectivo.
+    data.pop("payment_method", None)
+    response = client.post("/app/liquidaciones/guardar", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text[:300]
+    db.expire_all()
+    draft = db.scalar(select(CalculationRecord).where(CalculationRecord.calculation_type == "suite_salary"))
+    assert json.loads(draft.input_json)["payment_method"] == "Transferencia"
+    assert json.loads(draft.result_json)["identity"]["payment_method"] == "Transferencia"
+    assert (source.input_json, source.result_json) == original
 
 
 @pytest.mark.parametrize("manual", [False, True])
