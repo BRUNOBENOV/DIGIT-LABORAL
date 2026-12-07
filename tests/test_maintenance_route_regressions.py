@@ -87,3 +87,36 @@ def test_duplicate_document_api_rejects_without_changing_existing_legajo(web_cas
     result = client.put(f"/api/employees/{employee.id}", headers=headers, json={"phone":"0981000000"})
     assert result.status_code == 200, result.text
     assert result.json()["contract_type"] == "Contrato histórico QA"
+
+
+def test_new_employee_form_and_api_assign_one_company_sequence(web_case):
+    from bs4 import BeautifulSoup
+    client, db, _, company, employee, other = web_case
+    employee.employee_code = 8321
+    employee.status = "Archivado"
+    other.employee_code = 99000
+    db.commit()
+    page = client.get(f"/app/employees?company_id={company.id}")
+    assert page.status_code == 200
+    code = BeautifulSoup(page.text, "html.parser").select_one("#employeeForm #employeeCode")
+    assert code is not None and not code.has_attr("required")
+    assert code["placeholder"] == "Automático"
+    csrf = token(client)
+    headers = {"X-CSRF-Token": csrf, "Accept": "application/json"}
+    payload = {"company_id":company.id, "full_name":"Funcionario QA automático",
+               "document_number":"8765432", "position":"Auxiliar",
+               "admission_date":"2026-01-02", "base_salary":3500000}
+    first = client.post("/api/employees", headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+    assert first.json()["employee_code"] == 8322
+    second = client.post("/api/employees", headers=headers,
+                         json={**payload,"employee_code":"","document_number":"8765433"})
+    assert second.status_code == 201, second.text
+    assert second.json()["employee_code"] == 8323
+    duplicate = client.post("/api/employees", headers=headers, json=payload)
+    assert duplicate.status_code == 409
+    db.expire_all()
+    assert employee.employee_code == 8321 and employee.status == "Archivado"
+    assert other.employee_code == 99000
+    assert db.scalar(select(Employee).where(Employee.id == first.json()["id"])).employee_code == 8322
+    assert db.scalar(select(Employee).where(Employee.id == second.json()["id"])).employee_code == 8323
