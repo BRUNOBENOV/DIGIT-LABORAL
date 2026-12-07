@@ -260,6 +260,84 @@ def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, error
     return line, complements
 
 
+def _imported_reop_line(item, inputs, saved, errors, authority):
+    """Recover original REOP monetary columns, not professional-engine labels."""
+    from .official_salary_import import REOP_HEADERS
+    columns = [0] * 32
+    if not re.fullmatch(r"[a-f0-9]{64}", str(inputs.get("reop_import_sha256") or "")):
+        errors.append("falta la identificación de la planilla REOP de origen")
+    if not isinstance(inputs.get("reop_import_source_row"), int) or inputs["reop_import_source_row"] < 2:
+        errors.append("falta la fila de origen REOP")
+    income_indices = {REOP_HEADERS[i]: i for i in range(9, 24)}
+    seen = set()
+    for key, mapping in (("earnings", income_indices),
+                         ("deductions", {REOP_HEADERS[i]: i for i in (24, 25)})):
+        concepts = saved.get(key)
+        if not isinstance(concepts, list):
+            errors.append(f"faltan conceptos originales REOP de {key}")
+            continue
+        next_discount = 26
+        for concept in concepts:
+            if not isinstance(concept, dict):
+                errors.append("concepto importado REOP inválido")
+                continue
+            label = str(concept.get("label") or "").strip()
+            amount = _whole(concept.get("amount"), label or "concepto REOP", errors)
+            if not label:
+                errors.append("concepto REOP sin descripción")
+                continue
+            idx = mapping.get(label)
+            if idx is not None:
+                if idx in seen:
+                    errors.append(f"concepto REOP repetido o ambiguo: {label}")
+                    continue
+                seen.add(idx)
+                columns[idx] = amount
+            elif key == "deductions" and next_discount <= 30:
+                columns[next_discount] = amount
+                columns[next_discount + 1] = label
+                next_discount += 2
+            else:
+                errors.append(f"concepto «{label}» sin columna REOP comprobada")
+    try:
+        extra = Decimal(str(inputs.get("extra_hours")))
+        if not extra.is_finite() or not 0 <= extra <= 744:
+            raise ValueError
+    except (ValueError, TypeError, ArithmeticError):
+        errors.append("faltan horas extraordinarias originales REOP o son inválidas")
+        extra = Decimal(0)
+    if (columns[11] or columns[13]) and extra <= 0:
+        errors.append("faltan cantidades reales de horas extraordinarias REOP")
+    pieces = _whole(inputs.get("pieces_or_tasks"), "piezas o tareas REOP", errors)
+    if pieces > 100_000_000:
+        errors.append("cantidad de piezas o tareas fuera de rango")
+    gross = _whole(saved.get("gross"), "bruto", errors)
+    discounts = _whole(saved.get("discounts"), "descuentos", errors)
+    net = _whole(saved.get("net"), "neto", errors)
+    if sum(columns[9:24]) != gross:
+        errors.append("los ingresos originales REOP no concuerdan con el bruto guardado")
+    if sum(columns[i] for i in (24, 25, 26, 28, 30)) != discounts or gross - discounts != net:
+        errors.append("los descuentos originales REOP o el neto no concuerdan con el recibo guardado")
+    # The REOP workbook stores the paid contribution, not its taxable base/rate.
+    # Never infer those from the gross, especially for an IPS/REI submission.
+    if authority == "REI":
+        errors.append("planilla REOP importada sin base ni tasa IPS verificadas; requiere datos IPS respaldados antes de exportar a REI")
+    line = SimpleNamespace(
+        base_salary=columns[9], commissions=columns[10],
+        overtime=columns[11]+columns[13], bonuses=0,
+        other_income=sum(columns[12:13])+sum(columns[14:24]),
+        absences_discount=0, advances=columns[24],
+        other_discount=sum(columns[i] for i in (26,28,30)), other_discount_note="",
+        ips_employee=columns[25], ips_base=None, ips_rate=None,
+        gross=gross, total_discounts=discounts, net=net,
+    )
+    return line, dict(overtime_day=columns[11], overtime_night=columns[13],
+        night_surcharge=columns[12], holidays=columns[19], family_allowance=columns[22],
+        extra_hours=extra, extra_hours_documented=True, reop_import_columns=columns,
+        reop_import_patronal=str(inputs.get("reop_employer_number") or ""),
+        reop_import_pieces=pieces)
+
+
 def _legacy_line(item: CalculationRecord, inputs: dict, saved: dict, errors: list[str]):
     line = SimpleNamespace(
         base_salary=_whole(inputs.get("gross"), "salario básico", errors),
@@ -399,7 +477,9 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
         item_errors: list[str] = []
         if not inputs or not saved:
             item_errors.append("faltan datos de entrada o resultado guardados")
-        if item.calculation_type == "suite_salary" or item.source == "Centro laboral":
+        if item.source == "Importación Excel REOP":
+            line, complements = _imported_reop_line(item, inputs, saved, item_errors, authority)
+        elif item.calculation_type == "suite_salary" or item.source == "Centro laboral":
             line, complements = _professional_line(item, inputs, saved, item_errors)
         else:
             line, complements = _legacy_line(item, inputs, saved, item_errors)
@@ -494,6 +574,9 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
             other_amount_income=complements.get("other_amount_income", 0),
             other_category_bonus=complements.get("other_category_bonus", ""),
             other_category_income=complements.get("other_category_income", ""),
+            reop_import_columns=complements.get("reop_import_columns"),
+            reop_import_patronal=complements.get("reop_import_patronal", ""),
+            reop_import_pieces=complements.get("reop_import_pieces", 0),
         )
         for error in item_errors:
             errors.append(f"{employee.full_name} (cálculo #{item.id}): {error}.")
