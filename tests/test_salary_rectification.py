@@ -302,6 +302,50 @@ def test_salary_api_approval_preserves_cross_period_rectification(web_case):
     assert (original.amount, original.input_json, original.result_json) == (old_amount, old_inputs, old_results)
 
 
+def test_salary_approval_returns_to_same_export_review_and_preserves_filters(web_case):
+    from urllib.parse import urlsplit, parse_qs
+    client, db, _, company, employee, *_ = web_case
+    assert _save_salary(client, company, employee).status_code == 303
+    item = _saved(db, employee)[0]
+    assert item.status == "Borrador"
+    original = (item.amount, item.input_json, item.result_json)
+    context = (f"/app/compliance/salary-import?company_id={company.id}&period=2026-10"
+               "&authority=REOP&source_type=approved&payment_code=3&only_missing=true&missing_patronal=123")
+    csrf = token(client, f"/app/liquidaciones/{item.id}")
+    route = f"/app/calculations/{item.id}/status"
+    approved = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
+                           headers={"Accept":"application/json"},follow_redirects=False)
+    assert approved.status_code == 200, approved.text[:300]
+    target = urlsplit(approved.json()["redirect"])
+    assert target.path == "/app/compliance/salary-import"
+    assert target.fragment == "aprobaciones-exportacion"
+    params = parse_qs(target.query)
+    assert params["company_id"] == [str(company.id)]
+    assert params["period"] == ["2026-10"]
+    assert params["authority"] == ["REOP"]
+    assert params["source_type"] == ["approved"]
+    assert params["payment_code"] == ["3"]
+    assert params["only_missing"] == ["true"]
+    assert params["missing_patronal"] == ["123"]
+    assert params["approved_id"] == [str(item.id)]
+    db.expire_all()
+    assert item.status == "Aprobado"
+    assert (item.amount, item.input_json, item.result_json) == original
+    fallback = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
+                           follow_redirects=False)
+    assert fallback.status_code == 303, fallback.text[:300]
+    assert fallback.headers["location"].endswith("#aprobaciones-exportacion")
+    for unsafe in ("https://example.com/app/compliance/salary-import", context.replace("2026-10","2026-09")):
+        response = client.post(route,data={"csrf_token":csrf,"status":"Aprobado","return_to":unsafe},
+                               follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"/app/reports/liquidaciones-salarios/{item.id}"
+    invalid = client.post(route,data={"csrf_token":csrf,"status":"INVALIDO","return_to":context},
+                          headers={"Accept":"application/json"},follow_redirects=False)
+    assert invalid.status_code == 400
+    assert "Estado inválido" in invalid.json()["detail"]
+
+
 def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeypatch):
     from datetime import date
     from types import SimpleNamespace as Row
