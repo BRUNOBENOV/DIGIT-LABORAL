@@ -19,6 +19,14 @@ test('un timeout de asistencia libera el formulario y permite carga manual', asy
       addEventListener(type, handler) { listeners[name + ':' + type] = handler; },
     });
   }
+  const payment = values.get('payment_method');
+  Object.assign(payment, {
+    tagName: 'SELECT', value: 'Efectivo',
+    options: ['Efectivo','Cheque','Banco','Giro'].map(value => ({value})),
+    hasAttribute() { return false; },
+    querySelectorAll() { return []; },
+    append(option) { this.options.push(option); },
+  });
   values.get('month').value = '2026-10';
   values.get('company_id').value = '10';
   values.get('employee_id').value = '20';
@@ -65,6 +73,8 @@ test('un timeout de asistencia libera el formulario y permite carga manual', asy
   assert.equal(typeof listeners['form:submit'], 'function');
   listeners['month:change']();
   assert.equal(values.get('attendance_override').disabled, true);
+  assert.equal(payment.disabled, true);
+  assert.equal(payment.value, 'Efectivo');
   let prevented = 0;
   listeners['form:submit']({preventDefault() { prevented += 1; }});
   assert.equal(prevented, 1, 'se bloquea únicamente mientras la consulta está pendiente');
@@ -72,6 +82,8 @@ test('un timeout de asistencia libera el formulario y permite carga manual', asy
   timeout();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(values.get('attendance_override').disabled, false);
+  assert.equal(payment.disabled, false);
+  assert.equal(payment.value, 'Efectivo');
   assert.equal(values.get('attendance_override').checked, true);
   assert.equal(values.get('days_worked').validity, '');
   assert.equal(values.get('period_start').value, '2026-10-01');
