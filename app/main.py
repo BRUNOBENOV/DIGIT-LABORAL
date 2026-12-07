@@ -870,13 +870,10 @@ def _validate_employee_payload(
     raw_code = payload.get("employee_code", existing.employee_code if existing else None)
     if raw_code in (None, "") and existing:
         raw_code = existing.employee_code
-    # Legacy fixtures/import paths may create an employee row without a legajo;
-    # when editing that existing row, assign the next code instead of blocking
-    # unrelated changes. New employee creation still requires a code in the API.
-    if raw_code in (None, "") and existing:
+    # New records and legacy records without a code use the same company sequence.
+    # Explicit codes remain supported for existing integrations.
+    if raw_code is None or (isinstance(raw_code, str) and not raw_code.strip()):
         raw_code = _next_employee_code(db, company_id)
-    if raw_code in (None, ""):
-        raise HTTPException(422, "El Código Legajo es obligatorio.")
     try:
         employee_code = int(str(raw_code).strip())
     except (TypeError, ValueError):
@@ -3047,6 +3044,10 @@ async def api_create_employee(
     company = company_allowed(db, user, company_id)
     if company.status == "Archivada":
         raise HTTPException(409, "No se pueden agregar funcionarios a una empresa archivada.")
+    # Serialize automatic allocations in the same company on PostgreSQL.
+    # The unique constraint still protects against other concurrent writers.
+    if payload.get("employee_code") is None or (isinstance(payload.get("employee_code"), str) and not payload["employee_code"].strip()):
+        db.scalar(select(Company.id).where(Company.id == company.id).with_for_update())
     values = _validate_employee_payload(db, payload)
     _check_employee_uniqueness(db, values)
     employee = Employee(
