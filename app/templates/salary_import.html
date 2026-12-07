@@ -23,6 +23,14 @@
 .import-salary-download-status[data-state="error"]{border-color:#e5c0a4;background:#fff8ef;color:#85380f}
 .import-salary-download-status[data-state="success"]{border-color:#c4e8d2;background:#f2faf5;color:#17603e}
 .import-salary-actions [hidden],.import-salary-form [data-download-batch][hidden]{display:none}
+.patronal-review{margin:10px 0 0;scroll-margin-top:80px}
+.patronal-review h3{font-size:.9rem;margin:0 0 8px;color:#17335e}
+.patronal-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #e0e8f2}
+.patronal-row strong{font-size:1rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.patronal-row small{display:block;font-size:.76rem;color:#52637d}
+.patronal-state{font-size:.75rem;font-weight:700;color:#17603e}.patronal-state.invalid{color:#85380f}
+.patronal-edit summary{cursor:pointer;color:#174b9b;font-size:.8rem;font-weight:700}
+.patronal-edit [hidden]{display:none}.patronal-edit[open]{flex-basis:100%}.patronal-edit form{margin-top:8px;max-width:480px}
 .import-salary-setup summary{cursor:pointer;font-size:.83rem;font-weight:750;color:#17335e}
 @media(max-width:800px){.import-salary-grid{grid-template-columns:1fr}.import-salary-hero{padding:18px}}
 
@@ -199,7 +207,7 @@
     <h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}{% if errors %} · {{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %} · Verificada en Digit{% else %} · Listo para descargar{% endif %}</h2>
     <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación no se incluirán{% endif %}</p>
     <p class="import-salary-info"><strong>Solo funcionarios con IPS Sí</strong>{% if payroll_ips_no_count is not none %} · {{ payroll_ips_no_count }} con IPS No excluidos de la nómina oficial{% endif %}{% if authority == "REI" %} · REI: únicamente activos{% endif %}.</p>
-    {% if reop_assistant_id %}{% include "reop_month_review.html" %}{% endif %}
+    {% if reop_assistant_id %}{% include "reop_month_review.html" %}{% elif patronal_review %}<p class="import-salary-info" id="patronal-reop">Patronal REOP: {{ patronal_review|map(attribute="raw")|join(" · ") or "Sin número registrado" }}. Solicitá a un contador o administrador revisar los datos.</p>{% endif %}
     {% if authority == 'REOP' and vacation_links %}
     <section class="import-salary-card" aria-label="Conciliación de vacaciones" style="margin:12px 0;background:#f7faff">
       <h3>Vacaciones vinculadas al período ({{ vacation_links|length }})</h3>

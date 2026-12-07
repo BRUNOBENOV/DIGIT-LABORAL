@@ -45,7 +45,7 @@
       extension:'Instalá o actualizá el asistente para ver aquí la patronal abierta.',
     };
     const message = actual ? (matches ? 'La patronal de REOP coincide con la planilla.'
-      : 'Las patronales difieren. Revisá el N.º patronal de MTESS en la ficha de la empresa o cambiá de cuenta en REOP.')
+      : 'Las patronales difieren. Revisá o corregí el N.º patronal aquí, o cambiá de cuenta en REOP.')
       : messages[context?.state] || messages.unknown;
     connection.dataset.state = matches ? 'ready' : actual || context?.state === 'ambiguous' ? 'warning' : 'idle';
     const number = connection.querySelector('[data-reop-account]');
@@ -53,6 +53,12 @@
     const notice = connection.querySelector('[data-reop-context]');
     if (notice.textContent !== message) notice.textContent = message;
     setupLink.hidden = context?.state !== 'extension';
+    // Copy only on explicit operator action; never update master data automatically.
+    const editors = [...connection.querySelectorAll('[data-use-reop-patronal]')];
+    editors.forEach(button => {
+      button.hidden = !actual || Boolean(matches) || editors.length !== 1;
+      button.dataset.detectedPatronal = button.hidden ? '' : actual;
+    });
   }
 
   async function refreshContext() {
@@ -66,6 +72,18 @@
     }
   }
 
+  connection?.querySelectorAll('[data-use-reop-patronal]').forEach(button => {
+    button.addEventListener('click', () => {
+      const value = button.dataset.detectedPatronal;
+      const input = button.closest('form')?.querySelector('input[name="patronal"]');
+      if (input && /^\d{1,20}$/.test(value || '')) {
+        input.value = value;
+        const confirmed = button.closest('form').querySelector('input[name="confirmed"]');
+        if (confirmed) confirmed.checked = false;
+        input.focus();
+      }
+    });
+  });
   setupLink?.addEventListener('click', () => { document.getElementById('asistente-reop').open = true; });
   if (connection) {
     void refreshContext();

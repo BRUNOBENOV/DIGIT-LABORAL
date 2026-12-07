@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from xml.etree import ElementTree
 
 from app import official_salary_import as service
+from tests.test_labor_suite import web_case
 
 
 def fixture_records(monkeypatch, *, override=None):
@@ -488,3 +489,44 @@ def test_reop_rounds_extra_hour_quantity_not_saved_money(monkeypatch):
             ns = {"m":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
             assert root.find(".//m:c[@r='I2']/m:v",ns).text == str(rounded)
             assert root.find(".//m:c[@r='L2']/m:v",ns).text == "211437"
+
+
+
+def test_inline_patronal_update_keeps_scope_and_other_master_fields(web_case):
+    from tests.test_labor_suite import token
+    from app.models import Branch, BranchComplianceProfile
+    client, db, _, company, employee, outsider = web_case
+    company.mtess_employer_number = "BAD"
+    company.ips_employer_number = "987"
+    branch = Branch(company_id=company.id, name="Sucursal de prueba")
+    db.add(branch)
+    db.flush()
+    profile = BranchComplianceProfile(branch_id=branch.id, mtess_employer_number="BAD-B",
+                                      ips_employer_number="999")
+    db.add(profile)
+    employee.branch_id = branch.id
+    employee.ips_contributor = True
+    db.commit()
+    from app.salary_import_view import reop_patronal_review
+    groups = reop_patronal_review(db, company, [employee], [], employee.id)
+    assert groups[0]["raw"] == "BAD-B" and groups[0]["source"] == "Sucursal"
+    assert not groups[0]["valid"]
+    path = "/app/compliance/salary-import/patronal"
+    data = dict(csrf_token=token(client), company_id=company.id, employee_id=employee.id,
+                period="2026-11", branch_id=branch.id, previous="BAD-B", patronal="000123",
+                source_type="approved", payment_code="1", confirmed="on")
+    assert client.post(path, data={**data, "patronal": "123A"}, follow_redirects=False).status_code == 422
+    assert client.post(path, data={**data, "previous": "old"}, follow_redirects=False).status_code == 409
+    response = client.post(path, data=data, follow_redirects=False)
+    assert response.status_code == 303
+    assert "period=2026-11" in response.headers["location"]
+    assert "employee_id=" in response.headers["location"]
+    db.expire_all()
+    assert profile.mtess_employer_number == "000123" and profile.ips_employer_number == "999"
+    assert company.mtess_employer_number == "BAD" and company.ips_employer_number == "987"
+    data.pop("branch_id")
+    response = client.post(path, data={**data, "previous": "BAD", "patronal": "000456"}, follow_redirects=False)
+    assert response.status_code == 303
+    db.expire_all()
+    assert company.mtess_employer_number == "000456" and profile.mtess_employer_number == "000123"
+    assert client.post(path, data={**data, "company_id": outsider.company_id}, follow_redirects=False).status_code in (403, 404)
