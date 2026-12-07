@@ -32,12 +32,49 @@
   data-company="{{ selected_company.id }}" data-period="{{ period }}" data-source="{{ source_type }}"
   data-worker="{{ employee_id or '' }}" data-category="{{ other_category }}" data-extension="{{ reop_assistant_id }}" data-csrf="{{ csrf_token }}">
   <h2 id="titulo-control-reop">Control de duplicados y conciliación REOP</h2>
-  {% if ledger_patronales %}
-  <div class="reop-connection" data-reop-connection>
-    <dl><div><dt>{{ 'Patronal en Digit' if ledger_patronales|length == 1 else 'Patronales en Digit' }}</dt><dd>{{ ledger_patronales|join(' · ') }}</dd></div>
+  {% if ledger_patronales or patronal_review %}
+  <div class="reop-connection" data-reop-connection id="patronal-reop">
+    <dl><div><dt>{{ 'Patronales en Digit' if patronal_review|length > 1 or ledger_patronales|length > 1 else 'Patronal en Digit' }}</dt><dd>{% if patronal_review|length == 1 %}{{ patronal_review[0].raw or 'Sin número registrado' }}{% elif patronal_review|length > 1 %}{{ patronal_review|length }} registros{% else %}{{ ledger_patronales|join(' · ') }}{% endif %}</dd></div>
       <div><dt>Patronal abierta en REOP</dt><dd data-reop-account>Por verificar</dd></div></dl>
     <p data-reop-context role="status" aria-live="polite">Habilitá Liquidación Salario con el ícono de la extensión.</p>
     <a href="#asistente-reop" data-reop-setup hidden>Instalar o actualizar el asistente</a>
+    {% if patronal_review %}<div class="patronal-review">
+      {% if request.query_params.get('patronal_saved') == '1' %}<p class="import-salary-ok" role="status">Patronal guardada. Archivo verificado nuevamente.</p>{% endif %}
+      {% for item in patronal_review %}
+      <div class="patronal-row">
+        <div><small>{{ item.source }} · {{ item.label }} · {{ item.count }} {{ 'trabajador' if item.count == 1 else 'trabajadores' }}</small>
+          {% if patronal_review|length > 1 %}<strong>{{ item.raw if item.raw else 'Sin número registrado' }}</strong>{% endif %}
+          {% if item.valid and item.normalized != item.raw %}<small>Se exportará: {{ item.normalized }}</small>{% endif %}
+        </div>
+        <span class="patronal-state{{ ' invalid' if not item.valid else '' }}">{{ 'Formato válido' if item.valid else 'Requiere corrección' }}</span>
+        {% if user.role in ['administrador','contador'] %}
+        <details class="patronal-edit"{% if not item.valid %} open{% endif %}>
+          <summary>{{ 'Editar patronal' if item.valid else 'Corregir patronal' }}</summary>
+          <form method="post" action="/app/compliance/salary-import/patronal" class="import-salary-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="company_id" value="{{ selected_company.id }}">
+            <input type="hidden" name="period" value="{{ period }}">
+            <input type="hidden" name="previous" value="{{ item.raw }}">
+            {% if item.branch_id %}<input type="hidden" name="branch_id" value="{{ item.branch_id }}">{% endif %}
+            {% if employee_id %}<input type="hidden" name="employee_id" value="{{ employee_id }}">{% endif %}
+            <input type="hidden" name="payment_code" value="{{ payment_code }}">
+            <input type="hidden" name="other_category" value="{{ other_category }}">
+            <input type="hidden" name="source_type" value="{{ source_type }}">
+            <label>Número patronal correcto
+              <input name="patronal" inputmode="numeric" autocomplete="off" maxlength="20" pattern="[0-9]{1,20}" value="{{ item.normalized if item.valid else '' }}" placeholder="Número que figura en REOP" required>
+            </label>
+            <button type="button" class="btn ghost" data-use-reop-patronal hidden>Usar número abierto en REOP</button>
+            <label class="import-salary-confirm"><input type="checkbox" name="confirmed" value="on" required> Confirmo que coincide con el registro MTESS/REOP de esta {{ item.source|lower }}.</label>
+            <p class="import-salary-info">Actualiza el dato maestro de {{ item.source|lower }} para futuras exportaciones. No cambia salarios ni lotes históricos. Si había un lote de faltantes, consultá nuevamente el listado REOP.</p>
+            <button type="submit" class="btn primary">Guardar y verificar</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <p class="import-salary-info">Compará el número con tu cuenta REOP. El formato válido no confirma que pertenezca a la empresa. La patronal propia de una sucursal tiene prioridad.</p>
+
+    </div>{% endif %}
   </div>
   {% endif %}
   {% for patronal in ledger_patronales %}

@@ -11861,7 +11861,7 @@ def salary_import_page(
             errors = exc.errors
     ledger = None
     snapshots = month.snapshots if month else {}
-    patronales = sorted({str(row[0]) for row in rows if row[0] and str(row[0]).isdigit()}) if authority == "REOP" else []
+    patronales = sorted({str(row[0]) for row in rows if row[0] and re.fullmatch(r"[0-9]{1,20}", str(row[0]))}) if authority == "REOP" else []
     if authority == "REOP" and preview:
         submitted = submitted_documents(db, company.id, period, storage) if snapshots else set()
         ledger = compare_ledger(rows, {k:v for k,v in snapshots.items() if k in patronales},
