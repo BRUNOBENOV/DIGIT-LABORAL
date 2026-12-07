@@ -77,3 +77,32 @@ def test_consultation_qr_in_both_copies_only_when_supplied():
                 assert ("Consulta REOP" in page.get_text()) is expected
                 assert any(link.get("uri")==URL for link in page.get_links()) is expected
                 assert "2.730.000" in page.get_text()
+
+
+def test_portal_evidence_needs_matching_receipt_not_just_a_link():
+    import base64
+    from app.reop_receipt_qr import recover_portal_evidence
+    ref="Abc1234567890DefGhiJ"
+    url=URL.split("&q=")[0]+"&q="+ref
+    pdf=fixture_pdf(url=url,reference=ref,inverted=True)
+    evidence={"url":url,"pdf":base64.b64encode(pdf).decode()}
+    assert recover_portal_evidence(evidence,model(),ref)==url
+    assert recover_portal_evidence(evidence,model(),"Zbc1234567890DefGhiJ") is None
+    assert recover_portal_evidence(evidence,dict(model(),employee_ci="1234567"),ref) is None
+    assert recover_portal_evidence({"url":url},model(),ref) is None
+    with fitz.open(stream=pdf,filetype="pdf") as doc:
+        text=doc[0].get_text()
+    assert recover_portal_evidence({"url":url,"text":text},model(),ref)==url
+    assert recover_portal_evidence({"url":url,"text":text.replace("2.730.000","2.700.000")},model(),ref) is None
+
+
+def test_qr_binding_is_invalidated_when_listing_candidate_changes():
+    from app.reop_ledger import checked_snapshot
+    raw={"source":"REOP","complete":True,"patronal":"12345","period":"2026-11",
+         "total":1,"inspected":1,"records":[{"document":"9876543","number":"12","income":3000000,
+         "status":"Confirmado","receipt":"","patronal":"12345","period":"2026-11","qrCandidate":URL}]}
+    first=checked_snapshot(raw,"12345","2026-11")
+    assert "qrCandidate" not in first["records"][0]
+    raw["records"][0]["qrCandidate"]=URL+"different"
+    second=checked_snapshot(raw,"12345","2026-11")
+    assert first["digest"]!=second["digest"]
