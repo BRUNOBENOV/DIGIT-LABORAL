@@ -530,3 +530,18 @@ def test_inline_patronal_update_keeps_scope_and_other_master_fields(web_case):
     db.expire_all()
     assert company.mtess_employer_number == "000456" and profile.mtess_employer_number == "000123"
     assert client.post(path, data={**data, "company_id": outsider.company_id}, follow_redirects=False).status_code in (403, 404)
+
+
+def test_export_layout_prioritizes_selection_and_errors_without_enabling_invalid_download(web_case):
+    from bs4 import BeautifulSoup
+    client, db, _, company, *_ = web_case
+    response = client.get(f"/app/compliance/salary-import?company_id={company.id}&period=2026-12&authority=REOP&source_type=payroll")
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.text, "html.parser")
+    page = soup.select_one(".import-salary-page")
+    assert page.select_one("form[data-salary-import-filters] button[type=submit]").get_text(strip=True) == "Verificar archivo"
+    assert not page.select_one(".salary-export-tools").has_attr("open")
+    assert page.select_one("#observaciones-exportacion")
+    assert not page.select_one("[data-download-form]")
+    assert not page.select_one("#presentacion-comprobante").has_attr("open")
+    assert response.text.index("Seleccionar empresa y período") < response.text.index('id="observaciones-exportacion"') < response.text.index('id="presentacion-comprobante"')

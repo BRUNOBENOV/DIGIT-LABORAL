@@ -55,34 +55,70 @@
  .import-salary-download-status[data-working="true"]::before,[data-ledger-status][data-state="loading"]::before{animation:reop-reading .8s linear infinite}
  @keyframes reop-reading{to{transform:rotate(360deg)}}
 }
+/* Scoped layout: compact primary workflow, secondary tools on demand. */
+.import-salary-page{max-width:1180px}
+.import-salary-page .import-salary-hero{background:none;color:#17335e;padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid #dce5f1;border-radius:0;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.import-salary-page .import-salary-hero h1{color:#132b50;font-size:1.45rem;margin:0 0 4px;letter-spacing:-.025em}
+.import-salary-page .import-salary-hero p{color:#60718a;font-size:.83rem}
+.salary-export-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.salary-export-links .btn{white-space:nowrap}
+.salary-export-tools{position:relative;margin:0 0 12px}
+.salary-export-tools>summary{cursor:pointer;color:#174b9b;font-size:.8rem;font-weight:700;width:fit-content}
+.salary-export-tools[open]>summary{margin-bottom:10px}
+.salary-export-tool-list{display:flex;flex-wrap:wrap;gap:8px}
+.import-salary-page .import-salary-card{padding:18px;margin-bottom:12px;border-color:#dce4ef;box-shadow:0 1px 2px #142c4c08}
+.salary-export-step{display:flex;align-items:center;gap:9px;margin-bottom:14px}
+.salary-export-step h2{margin:0;font-size:1rem}
+.salary-export-step-no{display:inline-grid;place-items:center;background:#edf3fb;color:#204a85;font-weight:800;font-size:.75rem;width:25px;height:25px;border-radius:7px;flex:none}
+.salary-export-filter-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:12px;border-top:1px solid #e6edf5}
+.salary-export-filter-foot .import-salary-actions,.salary-export-filter-foot .import-salary-info{margin:0}
+.salary-export-filter-foot .import-salary-actions{margin-left:auto}
+.salary-export-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.salary-export-summary .salary-export-step{margin:0}
+.salary-export-summary .import-salary-info{margin:4px 0 0}
+.salary-export-state{font-size:.77rem;font-weight:750;color:#17603e}
+.salary-export-state.is-warning{color:#85380f}
+.salary-export-muted{font-size:.75rem;font-weight:400;color:#52637d}
+.import-salary-page .salary-export-secondary>summary,.import-salary-page #asistencia-exportacion>summary{padding:2px 0}
+.import-salary-page [data-import-worker-count]{margin:5px 0 9px}
+.import-salary-page .import-worker-search input{max-width:100%}
+.salary-export-secondary{border-top:1px solid #e5ebf4;padding-top:10px;margin:12px 0}
+.salary-export-secondary>summary{font-size:.83rem;font-weight:750;color:#17335e;cursor:pointer}
+.salary-export-secondary[open]>summary{margin-bottom:10px}
+.import-salary-page .import-salary-errors{margin:10px 0 14px;border-left:3px solid #b87935;background:#fffaf4}
+.import-salary-page .import-salary-errors ul{margin:6px 0;padding-left:18px}
+.import-salary-page .import-salary-errors li{line-height:1.55}
+.import-salary-page .import-worker-table th,.import-salary-page .import-worker-table td{padding:10px 12px}
+.import-salary-page .import-worker-table td{vertical-align:middle}
+.import-salary-page .import-worker-table td:nth-child(2){min-width:150px;font-weight:600}
+.import-salary-page .import-worker-table td small{font-weight:400}
+.import-salary-page .import-worker-review h2{margin-bottom:10px}
+.import-salary-page [data-download-form]{border-top:1px solid #dce5f1;padding-top:14px;margin-top:14px}
+.import-salary-page .import-salary-info:empty{display:none}
+.import-salary-page #control-reop{border-top:1px solid #e5ebf4;padding-top:14px}
+.salary-export-help{margin:8px 0 0;color:#52637d}
+.salary-export-help>summary{font-size:.8rem;font-weight:700;cursor:pointer}
+.salary-export-help[open]>summary{margin-bottom:10px}
+@media(max-width:800px){.import-salary-page .import-salary-card{padding:14px}.salary-export-filter-foot .import-salary-actions{margin-left:0}.salary-export-links{width:100%}}
 </style>
 <div class="import-salary-page">
   <header class="import-salary-hero">
-    <div style="font-size:.68rem;font-weight:850;letter-spacing:.13em;color:#c9daff">DIGIT-LABORAL · CUMPLIMIENTO</div>
-    <h1>Exportación de salarios REOP / REI</h1>
-    <p>Nóminas cerradas o cálculos aprobados, sin recalcular.</p>
+    <div><h1>Exportación de salarios REOP / REI</h1><p>Nóminas cerradas o cálculos aprobados, sin recalcular.</p></div>
+    <div class="salary-export-links">
+      <a href="/app/compliance{% if selected_company %}?company_id={{ selected_company.id }}&amp;authority={{ authority }}{% endif %}" class="btn ghost">← Cumplimiento</a>
+      <a href="{{ official_portal }}" class="btn ghost" target="_blank" rel="noopener noreferrer">Abrir {{ authority }} oficial ↗</a>
+    </div>
   </header>
-  <div style="margin-bottom:15px;display:flex;gap:9px;flex-wrap:wrap">
-    <a href="/app/compliance{% if selected_company %}?company_id={{ selected_company.id }}&amp;authority={{ authority }}{% endif %}" class="btn ghost">← Volver a Cumplimiento</a>
-    <a href="{{ official_portal }}" class="btn ghost" target="_blank" rel="noopener noreferrer">Abrir {{ authority }} oficial ↗</a>
-    <a href="/app/liquidaciones/conciliar-planilla" class="btn ghost">Conciliar planilla contable antes de exportar</a>
-    <a href="/app/liquidaciones/salarios/importar-reop" class="btn ghost">Importar salarios desde REOP</a>
-    {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ period }}" class="btn ghost">Ver empresas del mes en REOP</a>{% endif %}
-  </div>
-  {% if reop_assistant_id %}
-  <details class="import-salary-card import-salary-setup" id="asistente-reop">
-    <summary>Asistente REOP para Chrome · v{{ reop_assistant_version }}</summary>
-    <p class="import-salary-info">Instalación por única vez en Chrome de escritorio. Descargá y descomprimí el ZIP, abrí <code>chrome://extensions</code>, activá «Modo de desarrollador» y elegí «Cargar descomprimida». Seleccioná la carpeta <code>digit-laboral-reop</code>.</p>
-    <a class="btn ghost" href="/app/compliance/reop-assistant.zip">Descargar asistente REOP v{{ reop_assistant_version }}</a>
-    <p class="import-salary-info">Si ya instalaste el asistente, reemplazá los archivos de su carpeta por los del ZIP y pulsá «Volver a cargar» en <code>chrome://extensions</code>.</p>
-    <p class="import-salary-info">En REOP, abrí «Comunicaciones → Liquidación Salario» y pulsá el ícono de la extensión. Volvé a Digit para preparar la planilla. Dejá ambas pestañas abiertas durante la prevalidación.</p>
-  </details>
-  {% endif %}
-  <details class="import-salary-options"><summary>Criterios de días y horas</summary>
-  <p class="import-salary-info"><strong>Criterios de días:</strong> REOP mensualizados = días remunerados del mes (incluidos descansos legales pagados); REOP jornaleros = jornadas efectivamente trabajadas. REI utiliza los días remunerados guardados y su propia base imponible IPS. Las horas ordinarias REOP siempre deben corresponder a asistencia real, no a un divisor de salario.</p>
+  <details class="salary-export-tools">
+    <summary>Herramientas adicionales</summary>
+    <div class="salary-export-tool-list">
+      <a href="/app/liquidaciones/conciliar-planilla" class="btn ghost">Conciliar planilla contable</a>
+      <a href="/app/liquidaciones/salarios/importar-reop" class="btn ghost">Importar salarios desde REOP</a>
+      {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ period }}" class="btn ghost">Ver empresas del mes en REOP</a>{% endif %}
+    </div>
   </details>
   <section class="import-salary-card">
-    <h2>Seleccionar empresa y período</h2>
+    <div class="salary-export-step"><span class="salary-export-step-no" aria-hidden="true">1</span><h2>Seleccionar empresa y período</h2></div>
     {% if selected_employee %}
       <p class="import-salary-info"><strong>Exportación individual:</strong> {{ selected_employee.full_name }} ·
       solo se validará este legajo.
@@ -158,10 +194,12 @@
         <p class="import-salary-info">Se utilizan salarios aprobados y nóminas cerradas. Los antecedentes MOV/LIQ se consultan en Trazabilidad. Las selecciones individuales validan únicamente el legajo elegido.</p>
         {% if authority == 'REI' %}<p class="import-salary-info">TXT de referencia IPS de 2016. Comprobá el formato aceptado por tu cuenta de REI.</p>{% endif %}
       </details>
+      <div class="salary-export-filter-foot">
       {% if source_summary %}<p class="import-salary-info">{{ source_summary.approved }} salarios aprobados · {{ 'Liquidaciones individuales' if effective_source == 'approved' else 'Nómina cerrada' }}{% if source_summary.pending %} · {{ source_summary.pending }} pendientes de revisión{% endif %}</p>{% endif %}
       <div class="import-salary-actions">
         <button class="btn primary" type="submit">Verificar archivo</button>
         <span class="import-salary-info" data-import-validation-status role="status" aria-live="polite"></span>
+      </div>
       </div>
     </form>
   </section>
@@ -176,8 +214,8 @@
   </div>
   {% endif %}
   {% if effective_source == 'approved' and source_summary and source_summary.pending and user.role in ['administrador', 'contador'] %}
-  <section class="import-salary-card" aria-label="Aprobación de cálculos pendientes">
-    <h2>Revisar y aprobar cálculos elegibles ({{ source_summary.pending }})</h2>
+  <details class="import-salary-card salary-export-secondary" aria-label="Aprobación de cálculos pendientes">
+    <summary>Revisar y aprobar cálculos elegibles ({{ source_summary.pending }})</summary>
     <p class="import-salary-info">
       Se verifican uno por uno los cálculos salariales operativos de esta empresa y período:
       importes guardados, IPS, conceptos, asistencia y horas. Solo se aprueban los que
@@ -201,13 +239,29 @@
         <button class="btn primary" type="submit" {% if authority == 'REOP' and not payment_code %}disabled{% endif %}>Validar y aprobar elegibles</button>
       </div>
     </form>
-  </section>
+  </details>
   {% endif %}
   <section class="import-salary-card">
-    <h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}{% if errors %} · {{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %} · Verificada en Digit{% else %} · Listo para descargar{% endif %}</h2>
-    <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación no se incluirán{% endif %}</p>
-    <p class="import-salary-info"><strong>Solo funcionarios con IPS Sí</strong>{% if payroll_ips_no_count is not none %} · {{ payroll_ips_no_count }} con IPS No excluidos de la nómina oficial{% endif %}{% if authority == "REI" %} · REI: únicamente activos{% endif %}.</p>
-    {% if reop_assistant_id %}{% include "reop_month_review.html" %}{% elif patronal_review %}<p class="import-salary-info" id="patronal-reop">Patronal REOP: {{ patronal_review|map(attribute="raw")|join(" · ") or "Sin número registrado" }}. Solicitá a un contador o administrador revisar los datos.</p>{% endif %}
+    <div class="salary-export-summary">
+      <div><div class="salary-export-step"><span class="salary-export-step-no" aria-hidden="true">2</span><h2>{{ item_count }} {{ 'trabajador' if item_count == 1 else 'trabajadores' }} para {{ authority }}{% if only_missing %} · Solo faltantes{% endif %}</h2></div>
+        <p class="import-salary-info">{{ selected_company.legal_name }} · {{ period }} · Solo funcionarios con IPS Sí{% if authority == "REI" %} · Activos{% endif %}{% if excluded_salary %} · {{ excluded_salary|length }} sin aprobación{% endif %}{% if payroll_ips_no_count %} · {{ payroll_ips_no_count }} con IPS No excluidos{% endif %}</p>
+      </div>
+      <span class="salary-export-state{{ ' is-warning' if errors else '' }}">{% if errors %}{{ error_groups|length }} {{ 'observación' if error_groups|length == 1 else 'observaciones' }}{% elif reop_assistant_patronal %}Verificada en Digit{% else %}Listo para descargar{% endif %}</span>
+    </div>
+    {% if errors %}
+    {% if payroll_attendance_url %}<div class="import-salary-card" id="asistencia-exportacion"><p>Completá los datos faltantes en la nómina de origen antes de volver a verificar. No se debe exportar una fila incompleta.</p><a class="btn primary" href="{{ payroll_attendance_url }}">Ir a la nómina de origen</a></div>{% endif %}
+    <div class="import-salary-errors" id="observaciones-exportacion">
+      <h3>{{ error_groups|length }} {{ 'observación que requiere' if error_groups|length == 1 else 'observaciones que requieren' }} corrección</h3>
+      <ul>{% for group in error_groups %}
+        <li>{{ group.message }}{% if group.workers %} · {{ group.workers|length }} {{ 'trabajador' if group.workers|length == 1 else 'trabajadores' }}{% endif %}
+          {% if group.url %}<a href="{{ group.url }}"{{ ' data-open-attendance' if group.url == '#asistencia-exportacion' }}>{{ group.action }}</a>{% endif %}
+          {% if group.workers %}<details><summary>Ver afectados</summary><ul>{% for name in group.workers %}<li>{{ name }}</li>{% endfor %}</ul></details>{% endif %}
+        </li>
+      {% endfor %}</ul>
+    </div>
+    <p class="import-salary-info">Corregí solo estos datos y pulsá «Verificar archivo».</p>
+    {% endif %}
+    {% if reop_assistant_id and (ledger_patronales or patronal_review or item_count or approved_choices) %}{% include "reop_month_review.html" %}{% elif patronal_review %}<p class="import-salary-info" id="patronal-reop">Patronal REOP: {{ patronal_review|map(attribute="raw")|join(" · ") or "Sin número registrado" }}. Solicitá a un contador o administrador revisar los datos.</p>{% endif %}
     {% if authority == 'REOP' and vacation_links %}
     <section class="import-salary-card" aria-label="Conciliación de vacaciones" style="margin:12px 0;background:#f7faff">
       <h3>Vacaciones vinculadas al período ({{ vacation_links|length }})</h3>
@@ -288,7 +342,7 @@
     </div>
     {% if excluded_salary %}
     <details {% if request.query_params.get('approved_id') %}open{% endif %} style="margin:12px 0;font-size:.8rem;color:#425776">
-      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · ver excluidos (no bloquean esta exportación parcial)</summary>
+      <summary style="cursor:pointer">{{ excluded_salary|length }} sin aprobación · ver excluidos <span class="salary-export-muted">(no bloquean esta exportación parcial)</span></summary>
       <ul>{% for excluded in excluded_salary[:30] %}
         <li>{% if excluded.employee_code is not none %}Legajo {{ excluded.employee_code }}{% else %}Funcionario ID {{ excluded.employee_id }}{% endif %} · {{ excluded.employee_name }} · cálculo #{{ excluded.calculation_id }}: <strong>{{ excluded.status }}</strong>
           · <a href="/app/reports/liquidaciones-salarios/{{ excluded.calculation_id }}">Ver cálculo</a>
@@ -366,19 +420,8 @@
       {% endfor %}
     </details>
     {% endif %}
-    {% if errors %}
-    {% if payroll_attendance_url %}<div class="import-salary-card" id="asistencia-exportacion"><p>Completá los datos faltantes en la nómina de origen antes de volver a verificar. No se debe exportar una fila incompleta.</p><a class="btn primary" href="{{ payroll_attendance_url }}">Ir a la nómina de origen</a></div>{% endif %}
-    <div class="import-salary-errors" id="observaciones-exportacion">
-      <h3>{{ error_groups|length }} {{ 'observación que requiere' if error_groups|length == 1 else 'observaciones que requieren' }} corrección</h3>
-      <ul>{% for group in error_groups %}
-        <li>{{ group.message }}{% if group.workers %} · {{ group.workers|length }} {{ 'trabajador' if group.workers|length == 1 else 'trabajadores' }}{% endif %}
-          {% if group.url %}<a href="{{ group.url }}"{{ ' data-open-attendance' if group.url == '#asistencia-exportacion' }}>{{ group.action }}</a>{% endif %}
-          {% if group.workers %}<details><summary>Ver afectados</summary><ul>{% for name in group.workers %}<li>{{ name }}</li>{% endfor %}</ul></details>{% endif %}
-        </li>
-      {% endfor %}</ul>
-    </div>
-    <p class="import-salary-info">Corregí solo estos datos y pulsá «Verificar archivo».</p>
-    {% else %}
+    {% if not errors %}
+    <div class="salary-export-step"><span class="salary-export-step-no" aria-hidden="true">3</span><h2>Descarga y presentación</h2></div>
     <div class="import-salary-ok">La validación técnica local finalizó sin observaciones. El archivo todavía requiere revisión humana y aceptación del organismo.</div>
     <form method="post" action="/app/compliance/salary-import/export" class="import-salary-form" data-download-form data-download-format="{{ 'xlsx' if authority == 'REOP' else 'txt' }}"{% if saved_batch and saved_batch.matches %} data-saved-batch="{{ saved_batch|tojson|forceescape }}"{% endif %}{% if reop_assistant_patronal %} data-reop-assistant-id="{{ reop_assistant_id }}"{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -427,8 +470,8 @@
     <script src="{{ url_for('static', path='download-form.js') }}?v={{ app_version }}-{{ reop_assistant_version }}" defer></script>
   </section>
   {% endif %}
-  <section class="import-salary-card">
-    <h2>Presentación y comprobante</h2>
+  <details class="import-salary-card salary-export-help" id="presentacion-comprobante">
+    <summary>Presentación y comprobante · instrucciones</summary>
     <p class="import-salary-info">
       {% if authority == 'REOP' %}Importá el Excel en REOP → Comunicaciones → Liquidación Salario. Revisá el resultado y pulsá «Confirmar Planilla» cuando esté correcto.
       {% else %}Verificá el TXT con tu cuenta e importalo en REI → Declaración de Salarios → Importar Salarios.{% endif %}
@@ -438,7 +481,20 @@
       <a class="btn ghost" href="{{ official_source }}" target="_blank" rel="noopener noreferrer">Ver instrucciones de {{ authority }} ↗</a>
       {% if selected_company %}<a class="btn ghost" href="/app/compliance?company_id={{ selected_company.id }}&amp;tab=batches&amp;authority={{ authority }}#lotes">Ver lotes de {{ authority }}</a>{% endif %}
     </div>
-  </section>
+  </details>
+  {% if reop_assistant_id %}
+  <details class="import-salary-card import-salary-setup" id="asistente-reop">
+    <summary>Asistente REOP para Chrome · v{{ reop_assistant_version }}</summary>
+    <p class="import-salary-info">Instalación por única vez en Chrome de escritorio. Descargá y descomprimí el ZIP, abrí <code>chrome://extensions</code>, activá «Modo de desarrollador» y elegí «Cargar descomprimida». Seleccioná la carpeta <code>digit-laboral-reop</code>.</p>
+    <a class="btn ghost" href="/app/compliance/reop-assistant.zip">Descargar asistente REOP v{{ reop_assistant_version }}</a>
+    <p class="import-salary-info">Si ya instalaste el asistente, reemplazá los archivos de su carpeta por los del ZIP y pulsá «Volver a cargar» en <code>chrome://extensions</code>.</p>
+    <p class="import-salary-info">En REOP, abrí «Comunicaciones → Liquidación Salario» y pulsá el ícono de la extensión. Volvé a Digit para preparar la planilla. Dejá ambas pestañas abiertas durante la prevalidación.</p>
+  </details>
+  {% endif %}
+  <details class="import-salary-options"><summary>Criterios de días y horas</summary>
+  <p class="import-salary-info"><strong>Criterios de días:</strong> REOP mensualizados = días remunerados del mes (incluidos descansos legales pagados); REOP jornaleros = jornadas efectivamente trabajadas. REI utiliza los días remunerados guardados y su propia base imponible IPS. Las horas ordinarias REOP siempre deben corresponder a asistencia real, no a un divisor de salario.</p>
+  </details>
+
 </div>
 <script src="{{ url_for('static', path='salary-attendance.js') }}?v={{ app_version }}" defer></script>
 <script src="{{ url_for('static', path='salary-import.js') }}?v={{ app_version }}" defer></script>
