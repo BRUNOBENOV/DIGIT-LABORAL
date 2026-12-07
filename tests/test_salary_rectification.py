@@ -302,6 +302,50 @@ def test_salary_api_approval_preserves_cross_period_rectification(web_case):
     assert (original.amount, original.input_json, original.result_json) == (old_amount, old_inputs, old_results)
 
 
+def test_salary_approval_returns_to_same_export_review_and_preserves_filters(web_case):
+    from urllib.parse import urlsplit, parse_qs
+    client, db, _, company, employee, *_ = web_case
+    assert _save_salary(client, company, employee).status_code == 303
+    item = _saved(db, employee)[0]
+    assert item.status == "Borrador"
+    original = (item.amount, item.input_json, item.result_json)
+    context = (f"/app/compliance/salary-import?company_id={company.id}&period=2026-10"
+               "&authority=REOP&source_type=approved&payment_code=3&only_missing=true&missing_patronal=123")
+    csrf = token(client, f"/app/liquidaciones/{item.id}")
+    route = f"/app/calculations/{item.id}/status"
+    approved = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
+                           headers={"Accept":"application/json"},follow_redirects=False)
+    assert approved.status_code == 200, approved.text[:300]
+    target = urlsplit(approved.json()["redirect"])
+    assert target.path == "/app/compliance/salary-import"
+    assert target.fragment == "aprobaciones-exportacion"
+    params = parse_qs(target.query)
+    assert params["company_id"] == [str(company.id)]
+    assert params["period"] == ["2026-10"]
+    assert params["authority"] == ["REOP"]
+    assert params["source_type"] == ["approved"]
+    assert params["payment_code"] == ["3"]
+    assert params["only_missing"] == ["true"]
+    assert params["missing_patronal"] == ["123"]
+    assert params["approved_id"] == [str(item.id)]
+    db.expire_all()
+    assert item.status == "Aprobado"
+    assert (item.amount, item.input_json, item.result_json) == original
+    fallback = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
+                           follow_redirects=False)
+    assert fallback.status_code == 303, fallback.text[:300]
+    assert fallback.headers["location"].endswith("#aprobaciones-exportacion")
+    for unsafe in ("https://example.com/app/compliance/salary-import", context.replace("2026-10","2026-09")):
+        response = client.post(route,data={"csrf_token":csrf,"status":"Aprobado","return_to":unsafe},
+                               follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"/app/reports/liquidaciones-salarios/{item.id}"
+    invalid = client.post(route,data={"csrf_token":csrf,"status":"INVALIDO","return_to":context},
+                          headers={"Accept":"application/json"},follow_redirects=False)
+    assert invalid.status_code == 400
+    assert "Estado inválido" in invalid.json()["detail"]
+
+
 def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeypatch):
     from datetime import date
     from types import SimpleNamespace as Row
@@ -339,3 +383,36 @@ def test_rectification_scope_rejects_cross_contract_and_submitted_target(monkeyp
     origin.result_json="{}"
     with pytest.raises(ValueError,match="vínculo original"):
         check("2026-09",1)
+
+
+def test_salary_form_defaults_to_zero_pieces_and_effective_reop_payment(web_case):
+    from bs4 import BeautifulSoup
+    client, db, _, company, employee, *_ = web_case
+    response = client.get(f"/app/liquidaciones?tipo=salary&company_id={company.id}&employee_id={employee.id}&month=2026-10")
+    assert response.status_code == 200
+    form = BeautifulSoup(response.text, "html.parser").select_one("#labor-form")
+    pieces = form.select_one('[name="pieces_or_tasks"]')
+    method = form.select_one('select[name="payment_method"]')
+    assert pieces["value"] == "0"
+    assert [o["value"] for o in method.select("option")] == ["Efectivo", "Cheque", "Banco", "Giro"]
+    assert method.select_one("option[selected]")["value"] == "Efectivo"
+    assert _save_salary(client, company, employee, pieces_or_tasks="", payment_method="").status_code == 303
+    first = _saved(db, employee)[0]
+    inputs = json.loads(first.input_json)
+    assert inputs["pieces_or_tasks"] == "0"
+    assert inputs["payment_method"] == "Efectivo"
+    assert _save_salary(client, company, employee, pieces_or_tasks="7", payment_method="Cheque").status_code == 303
+    second = _saved(db, employee)[-1]
+    inputs = json.loads(second.input_json)
+    assert inputs["pieces_or_tasks"] == "7"
+    assert inputs["payment_method"] == "Cheque"
+    assert json.loads(second.result_json)["identity"]["payment_method"] == "Cheque"
+    assert json.loads(first.input_json)["payment_method"] == "Efectivo"
+
+
+def test_salary_defaults_do_not_replace_inherited_values():
+    from app.calculator_routes import salary_form_defaults
+    from app.official_salary_import import reop_payment_code
+    data = {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
+    assert salary_form_defaults(data) == {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
+    assert [reop_payment_code(x) for x in ("Efectivo","Cheque","Banco","Giro")] == ["1","2","3","4"]
