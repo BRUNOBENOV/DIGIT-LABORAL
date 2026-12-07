@@ -40,6 +40,15 @@ router = APIRouter()
 HEADERS = {"Cache-Control": "no-store", "X-Digit-Laboral-Version": VERSION}
 
 
+def salary_form_defaults(data):
+    """Defaults for new/editable salary forms, never for historical receipts."""
+    if not str(data.get("pieces_or_tasks") or "").strip():
+        data["pieces_or_tasks"] = "0"
+    if not str(data.get("payment_method") or "").strip():
+        data["payment_method"] = "Efectivo"
+    return data
+
+
 def context(kind, values=None):
     if kind not in TITLES:
         raise HTTPException(404, "Calculadora no encontrada.")
@@ -51,6 +60,8 @@ def context(kind, values=None):
         defaults.update(kind=kind, settlement_preset_version="2", severance_regime="ordinary")
     if values is not None:
         defaults.update(values)
+    if kind == "salary":
+        salary_form_defaults(defaults)
     defaults = settlement_defaults(defaults)
     return dict(kind=kind, titles=TITLES, groups=GROUPS[kind], quick_steps=quick_steps(kind), values=defaults, result=None,
                 error="", error_field="", private=False, companies=[], employees=[], history=[])
@@ -74,6 +85,10 @@ async def form_values(request):
         data["monthly_proration_rounding"] = "ips_truncate"
         data["salary_legal_rule"] = "2026-11-30"
         data.pop("ips_salary_reference", None)
+        # A locked inherited payment field may be omitted by the browser.
+        # Preserve that omission until inheritance is resolved server-side.
+        if not data.get("attendance_source_id"):
+            salary_form_defaults(data)
     return settlement_defaults(data)
 
 
@@ -350,6 +365,8 @@ def calculate_scoped(data, db, scoped):
                     "Revisá las jornadas pagadas del jornalero y su asistencia.", "days_paid"
                 )
     verify_attendance_inheritance(db, scoped.get("employee"), data)
+    if data.get("kind") == "salary":
+        salary_form_defaults(data)
     partial_evidence = None
     if data.get("kind")=="salary" and scoped.get("employee"):
         from .employment_period_service import validate_professional_period
@@ -618,6 +635,8 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
             if calculation_id and attendance["calculation_id"] != calculation_id:
                 raise HTTPException(409, "Ese cálculo no es la aprobación vigente. Cargá el funcionario y el mes para usar la versión actual.")
             apply_attendance_proposal(values, attendance)
+            if attendance["available"] and not attendance["values"].get("payment_method"):
+                values["payment_method_defaulted"] = "1"
             if is_daily and str(values.get("days_worked") or "").strip():
                 values["days_paid"] = str(values["days_worked"])
         if tipo == "settlement":
