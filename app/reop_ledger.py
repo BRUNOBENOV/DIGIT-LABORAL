@@ -53,7 +53,13 @@ def checked_snapshot(value, patronal, period):
                 or not isinstance(receipt, str) or len(receipt) > 100):
             raise ValueError("La lectura contiene una liquidación incompleta, repetida o de otro período.")
         seen.add(number)
-        result.append(dict(document=doc, number=number, income=income, status=status.strip(), receipt=receipt))
+        record=dict(document=doc, number=number, income=income, status=status.strip(), receipt=receipt)
+        # Bind saved evidence to the listing's observed receipt link. Do not
+        # persist the raw print URL (which may carry session-specific details).
+        candidate=item.get("qrCandidate")
+        if isinstance(candidate,str) and 0<len(candidate)<=600:
+            record["qr_hint"]=hashlib.sha256(candidate.encode()).hexdigest()
+        result.append(record)
     result.sort(key=lambda r: r["number"])
     fingerprint = hashlib.sha256(json.dumps([patronal, period, result], sort_keys=True).encode()).hexdigest()
     return {"records": result, "digest": fingerprint, "checked_at": datetime.now(UTC).isoformat(), "total": total}
