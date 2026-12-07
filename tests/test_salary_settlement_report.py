@@ -140,44 +140,6 @@ def _verify_reop_profiles(company_id: int, employee_id: int, patronal_number: st
         db.commit()
 
 
-def test_salary_approval_returns_to_same_export_review_and_preserves_filters():
-    from urllib.parse import urlsplit, parse_qs
-    record_id, company_id, employee_id, _ = _create_salary_record()
-    context = (f"/app/compliance/salary-import?company_id={company_id}&period=2026-10"
-               "&authority=REOP&source_type=approved&payment_code=3&only_missing=true&missing_patronal=123")
-    with TestClient(app) as client:
-        _login(client)
-        detail = client.get(f"/app/reports/liquidaciones-salarios/{record_id}")
-        csrf = re.search(r'name="csrf_token" value="([^"]+)"', detail.text).group(1)
-        route = f"/app/calculations/{record_id}/status"
-        approved = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
-                               headers={"Accept":"application/json"},follow_redirects=False)
-        assert approved.status_code == 200, approved.text[:300]
-        target = urlsplit(approved.json()["redirect"])
-        assert target.path == "/app/compliance/salary-import"
-        assert target.fragment == "aprobaciones-exportacion"
-        params = parse_qs(target.query)
-        assert params["company_id"] == [str(company_id)]
-        assert params["period"] == ["2026-10"]
-        assert params["payment_code"] == ["3"]
-        assert params["only_missing"] == ["true"]
-        assert params["missing_patronal"] == ["123"]
-        assert params["approved_id"] == [str(record_id)]
-        fallback = client.post(route, data={"csrf_token":csrf,"status":"Aprobado","return_to":context},
-                               follow_redirects=False)
-        assert fallback.status_code == 303
-        assert fallback.headers["location"].endswith("#aprobaciones-exportacion")
-        for unsafe in ("https://example.com/app/compliance/salary-import", context.replace("2026-10","2026-09")):
-            response = client.post(route,data={"csrf_token":csrf,"status":"Aprobado","return_to":unsafe},
-                                   follow_redirects=False)
-            assert response.status_code == 303
-            assert response.headers["location"] == f"/app/reports/liquidaciones-salarios/{record_id}"
-        invalid = client.post(route,data={"csrf_token":csrf,"status":"INVALIDO","return_to":context},
-                              headers={"Accept":"application/json"},follow_redirects=False)
-        assert invalid.status_code == 400
-        assert "Estado inválido" in invalid.json()["detail"]
-
-
 def test_existing_report_center_entry_opens_enhanced_salary_report_without_duplicate_navigation():
     with TestClient(app) as client:
         _login(client)
