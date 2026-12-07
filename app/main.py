@@ -8150,6 +8150,8 @@ def salary_settlement_company_zip(
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
         for item, employee in records:
             model = build_salary_report_model(db, item, company, employee)
+            from .reop_receipt_qr import attach_reop_qr
+            attach_reop_qr(db, company, item, model, storage)
             payload = build_salary_report_pdf(model)
             if not payload.startswith(b"%PDF"):
                 raise HTTPException(500, "No se pudo generar un recibo válido. No se descargó un ZIP parcial.")
@@ -8491,6 +8493,8 @@ def salary_settlement_report_pdf(
 
     item, company, employee = _salary_report_record(db, user, calculation_id)
     model = build_salary_report_model(db, item, company, employee)
+    from .reop_receipt_qr import attach_reop_qr
+    attach_reop_qr(db, company, item, model, storage)
     # Se usa el MISMO PDF para vista previa y descarga. La vista previa es
     # una consulta interna, no una reimpresión: no debe registrar una descarga.
     payload = build_salary_report_pdf(model)

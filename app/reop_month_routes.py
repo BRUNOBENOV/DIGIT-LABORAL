@@ -91,6 +91,10 @@ async def observe_list(company_id: int, period: str, request: Request, user: Ope
     prior = month.snapshots.get(patronal, {})
     if prior.get("digest", "") != body.get("previous", "") and prior.get("digest") != snapshot["digest"]:
         raise HTTPException(409, "Hay una lectura más reciente. Recargá y volvé a consultar REOP.")
+    if body.get("refresh_qr") is True:
+        snapshot["receipt_qrs"]={}
+    elif prior.get("digest")==snapshot["digest"] and prior.get("receipt_qrs"):
+        snapshot["receipt_qrs"]=prior["receipt_qrs"]
     month.snapshots = {**month.snapshots, patronal: snapshot}
     core.write_audit(db, user, "conciliar_listado_reop", "empresa", str(company_id),
                      f"{period} · patronal {patronal} · {len(snapshot['records'])} comunicaciones")
@@ -100,6 +104,35 @@ async def observe_list(company_id: int, period: str, request: Request, user: Ope
                             submitted=submitted_documents(db, company_id, period, core.storage))
     return {"digest": snapshot["digest"], "checked_rows": len(selected), "missing": review["counts"]["missing"],
             "confirmed": review["counts"]["confirmed"]}
+
+
+@router.post(PATH + "/{company_id}/{period}/ledger/qr")
+async def observe_receipt_qrs(company_id: int, period: str, request: Request, user: Operator, db: Database):
+    """Attach read-only portal evidence to the exact approved individual receipt."""
+    from .reop_receipt_qr import bind_portal_receipts
+    company=core.company_allowed(db,user,company_id)
+    valid_period(period)
+    raw=await request.body()
+    if len(raw)>4_100_000:
+        raise HTTPException(413,"Comprobantes REOP demasiado grandes.")
+    body=await core._json_object(request)
+    patronal=body.get("patronal")
+    evidence=body.get("evidence")
+    if (not isinstance(patronal,str) or not PATRONAL.fullmatch(patronal)
+            or not isinstance(evidence,list) or not 1<=len(evidence)<=4
+            or any(not isinstance(e,dict) for e in evidence)):
+        raise HTTPException(422,"Evidencia REOP inválida.")
+    month=lock_month(db,company_id,period)
+    snapshot=(month.snapshots or {}).get(patronal)
+    if not snapshot or snapshot.get("digest")!=body.get("digest"):
+        raise HTTPException(409,"El listado REOP cambió. Volvé a consultar.")
+    bindings,accepted=bind_portal_receipts(db,company,period,patronal,snapshot,evidence)
+    month.snapshots={**month.snapshots,patronal:{**snapshot,"receipt_qrs":bindings}}
+    if accepted:
+        core.write_audit(db,user,"vincular_qr_reop","empresa",str(company_id),
+                         f"{period} · patronal {patronal} · {accepted} comprobantes vinculados")
+    db.commit()
+    return {"accepted":accepted,"attempted":len(evidence)}
 
 
 @router.get("/app/compliance/reop-month")

@@ -72,6 +72,36 @@
     window.addEventListener('focus', refreshContext);
   }
 
+  async function recoverReceiptQrs(snapshot, digest, context) {
+    const {company, period, patronal, csrf} = context;
+    const candidates = snapshot.records.filter(row => row.qrCandidate &&
+      /^(confirmado|confirmada)$/i.test(row.status));
+    let accepted = 0, attempted = 0;
+    for (let index = 0; index < candidates.length; index += 4) {
+      const group = candidates.slice(index,index+4);
+      status.dataset.state = 'loading';
+      status.textContent = 'Recuperando comprobantes REOP (' + (index+1) + '–' + (index+group.length) + ' de ' + candidates.length + ')…';
+      const evidence = [];
+      // Serial reads avoid concurrent scripts or receipt requests in the portal.
+      for (const row of group) {
+        try {
+          const reply = await askExtension({type:'read-salary-qr',protocol:1,period,patronal,candidate:row.qrCandidate},22000);
+          if (reply.evidence) evidence.push({number:row.number,evidence:reply.evidence});
+        } catch (_) { /* Never generate a QR without readable evidence. */ }
+        attempted++;
+      }
+      if (!evidence.length) continue;
+      const response = await fetch('/app/compliance/salary-import/'+company+'/'+period+'/ledger/qr',{
+        method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,Accept:'application/json'},
+        body:JSON.stringify({patronal,digest,evidence}),
+      });
+      const result = await response.json().catch(()=>({}));
+      if (!response.ok) throw new Error(result.detail || 'No se pudieron guardar los comprobantes. Volvé a consultar.');
+      accepted += Number(result.accepted || 0);
+    }
+    return {accepted,attempted};
+  }
+
   async function refresh(patronal, {capabilities, quiet = false} = {}) {
     const button = buttons.find(item => item.dataset.patronal === patronal);
     if (!button) throw new Error('Revisá la patronal y volvé a verificar la planilla.');
@@ -90,16 +120,23 @@
       const response = await fetch('/app/compliance/salary-import/' + company + '/' + period + '/ledger', {
         method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json', 'X-CSRF-Token':csrf, Accept:'application/json'},
         body:JSON.stringify({snapshot, patronal, previous:button.dataset.digest, source_type:source,
-          employee_id:worker ? Number(worker) : null, other_category:category}),
+          employee_id:worker ? Number(worker) : null, other_category:category,
+          refresh_qr:Boolean(capabilities.salaryQr && !quiet)}),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.digest) throw new Error(result.detail || 'No se pudo guardar la lectura del listado en Digit Laboral.');
       button.dataset.digest = result.digest;
+      if (capabilities.salaryQr && !quiet) {
+        const qr = await recoverReceiptQrs(snapshot,result.digest,{company,period,patronal,csrf});
+        result.qrAccepted = qr.accepted;
+        result.qrAttempted = qr.attempted;
+      }
       ++contextRequest;
       showContext({state:'ready', patronal});
       if (!quiet) {
         status.dataset.state = 'success';
-        status.textContent = 'Consulta guardada. Filas pendientes de carga: ' + result.missing + ' de ' + result.checked_rows + '.';
+        status.textContent = 'Consulta guardada. Filas pendientes de carga: ' + result.missing + ' de ' + result.checked_rows + '.' +
+          (result.qrAttempted !== undefined ? ' QR recuperados: ' + result.qrAccepted + ' de ' + result.qrAttempted + ' comprobantes localizados.' : '');
       }
       return result;
     } catch (error) {

@@ -135,6 +135,19 @@ def _draw_itemized_receipt_body(page, model, rows, *, final_page, copy_label, pa
     for x0,x1,label in ((20,225,"FIRMA DEL EMPLEADOR"),(240,445,"FIRMA DEL EMPLEADO")):
         cell(x0,y,x1,y+signature_h)
         cell(x0,y+signature_h+9,x1,y+signature_h+31,label,True,True)
+    # The space to the right of the signatures is reserved for the optional
+    # consultation link to the archived REOP receipt (not an official issuance).
+    from .reop_receipt_qr import valid_reop_qr_url
+    url = model.get("reop_consultation_url")
+    if not model.get("is_annulled") and valid_reop_qr_url(url):
+        import qrcode
+        qr = qrcode.make(url, box_size=8, border=4)
+        buffer = BytesIO()
+        qr.save(buffer, format="PNG")
+        bounds = fitz.Rect(463, y, 565, y+70)
+        page.insert_image(bounds, stream=buffer.getvalue(), keep_proportion=True)
+        _put(page, "Consulta REOP", (452,y+70,574,y+82), size=8,center=True)
+        page.insert_link({"kind": fitz.LINK_URI, "from": bounds, "uri": url})
     y += signature_h+40
     _put(page,"Original: Empleador. Duplicado: Trabajador.",(20,y,574,y+13),size=8.5,bold=True)
     y += 14

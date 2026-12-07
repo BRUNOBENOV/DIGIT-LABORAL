@@ -15,3 +15,4 @@ openpyxl==3.1.5
 qrcode==8.2
 boto3==1.43.18
 PyMuPDF==1.26.7
+zxing-cpp==2.3.0

@@ -101,6 +101,123 @@
     return text.join(" ");
   }
 
+  const qrPath = "/qr_consultor/qr_global/index.php";
+  function qrUrl(reference) {
+    if (!/^[A-Za-z0-9]{20}$/.test(reference || "")) return "";
+    const link = new URL(qrPath, origin);
+    link.searchParams.set("m","19");
+    link.searchParams.set("q",reference);
+    return link.href;
+  }
+  function consultationLink(value) {
+    try {
+      const link = new URL(value, origin);
+      if (link.origin === origin && link.pathname === qrPath && !link.hash &&
+          [...link.searchParams.keys()].sort().join(",") === "m,q" &&
+          link.searchParams.get("m") === "19" &&
+          /^[A-Za-z0-9]{20}$/.test(link.searchParams.get("q") || "")) return link.href;
+    } catch (_) {}
+    return "";
+  }
+  function receiptLink(value) {
+    const consultation = consultationLink(value);
+    if (consultation) return consultation;
+    try {
+      const link = new URL(value, origin);
+      // Only observed, read-only receipt/print/PDF links on the official origin.
+      if (link.origin === origin && !link.hash && !link.username && !link.password &&
+          (/^\/liquidacion_salario(?:_[a-z0-9]+)*_(?:print|pdf|recibo|comprobante)\.php$/i.test(link.pathname)
+           || /^\/[a-z0-9/_-]+\.pdf$/i.test(link.pathname)) &&
+          ![...link.searchParams.keys()].some(k=>/^(?:action|a|delete|confirm|update|save|insert|submit|token|password)$/i.test(k))) return link.href;
+    } catch (_) {}
+    return "";
+  }
+  function candidates(doc, rows, base) {
+    const byNumber = new Map(rows.map(row=>[row.number,row]));
+    const links = new Map();
+    for (const a of doc.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href");
+      if (!href || !/^(?:https:\/\/|\/|[a-z0-9_]+\.php)/i.test(href)) continue;
+      let resolved;
+      try { resolved = receiptLink(new URL(href,base).href); } catch (_) { continue; }
+      if (!resolved) continue;
+      let parent = a.parentElement;
+      while (parent && parent !== doc.body) {
+        const numbers = [...fold(parent.textContent).matchAll(/n(?:[°ºo]|ro)\.?\s*(?:de\s+)?liquidacion salario\s*:\s*(\d+)\b/g)];
+        if (numbers.length > 1) break;
+        if (numbers.length === 1) {
+          const row = byNumber.get(numbers[0][1]);
+          if (row && row.document && fold(parent.textContent).includes(row.document.toLowerCase())) {
+            const found = links.get(row.number) || new Set();
+            found.add(resolved); links.set(row.number,found);
+            break;
+          }
+        }
+        parent = parent.parentElement;
+      }
+    }
+    for (const row of rows) {
+      if (!/^(confirmado|confirmada)$/i.test(row.status || "")) continue;
+      const found = links.get(row.number) || new Set();
+      const qrLinks = [...found].filter(consultationLink);
+      const candidate = qrUrl(row.receipt);
+      // A constancia is only a candidate. The consultation response must prove
+      // the receipt number and the full worker/payment identity before binding.
+      if (qrLinks.length === 1 && (!candidate || candidate === qrLinks[0])) row.qrCandidate = qrLinks[0];
+      else if (!qrLinks.length && found.size === 1) row.qrCandidate = [...found][0];
+      else if (!found.size && candidate) row.qrCandidate = candidate;
+    }
+    return rows;
+  }
+  async function readReceipt(patronal, candidate) {
+    checkAccount(accountNumbers(document.body?.innerText),patronal);
+    if (location.origin !== origin || location.pathname !== path) throw new Error("Abrí Liquidación Salario en REOP.");
+    const url = receiptLink(candidate);
+    if (!url || url !== candidate) throw new Error("Enlace de comprobante no reconocido.");
+    const response = await fetch(url,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+    if (!response.ok || response.url !== url) throw new Error("REOP no devolvió el comprobante.");
+    const maxBytes = 750000;
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Comprobante sin contenido.");
+    let size = 0;
+    const chunks = [];
+    try {
+      for (;;) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > maxBytes) throw new Error("Comprobante demasiado grande.");
+        chunks.push(value);
+      }
+    } finally { await reader.cancel().catch(()=>{}); }
+    const bytes = new Uint8Array(size);
+    let offset=0;
+    for (const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+    const decoder = new TextDecoder();
+    if (decoder.decode(bytes.slice(0,4)) === "%PDF") {
+      let binary="";
+      for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      return {pdf:btoa(binary),url:consultationLink(url)};
+    }
+    const html=decoder.decode(bytes);
+    const doc=new DOMParser().parseFromString(html,"text/html");
+    if (!doc.body || doc.querySelector('input[type="password"]')) throw new Error("Sesión REOP no disponible.");
+    const links=[...new Set([...doc.querySelectorAll("a[href]")].map(a=>consultationLink(a.getAttribute("href"))).filter(Boolean))];
+    const official=consultationLink(url) || (links.length===1 ? links[0] : "");
+    if (!official || links.some(link=>link!==official)) throw new Error("REOP no mostró una referencia de consulta única.");
+    const lines=[],walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()) {
+      const parent=walker.currentNode.parentElement;
+      if (parent && !parent.closest("script,style,template,noscript,[hidden]")) {
+        const line=walker.currentNode.nodeValue.trim();
+        if(line) lines.push(line);
+      }
+    }
+    const text=lines.join("\n");
+    if (!text || text.length>16000) throw new Error("Contenido de comprobante no reconocido.");
+    return {text,url:official};
+  }
+
   async function read(patronal, period) {
     if (location.origin !== origin || location.pathname !== path || !/^\d{1,20}$/.test(patronal)
         || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period)) {
@@ -127,6 +244,7 @@
         /mostrar todo|quitar filtro|limpiar busqueda/.test(fold(el.textContent)));
       if (reset || doc.querySelector('input[id^="ctlSearchFor"]')?.value.trim()) throw new Error("Quitá los filtros del listado en REOP.");
       const data = parsePage(listingText(doc),patronal,period);
+      candidates(doc,data.rows,url);
       const next = [...doc.querySelectorAll("a[href]")].map(a => {
         try { return new URL(a.getAttribute("href"),url); } catch (_) { return null; }
       }).find(l => l?.origin === origin && l.pathname === path && [...l.searchParams.keys()].every(k=>k==="goto")
@@ -137,5 +255,5 @@
       return {...data, hasNext:data.last < data.total};
     },patronal,period);
   }
-  globalThis.DigitSalaryList = {read, parsePage, collect, accountNumbers, currentAccount};
+  globalThis.DigitSalaryList = {read, readReceipt, receiptLink, consultationLink, qrUrl, parsePage, collect, accountNumbers, currentAccount};
 })();

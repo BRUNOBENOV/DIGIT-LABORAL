@@ -45,6 +45,7 @@
   <div class="import-salary-actions">
     <button type="button" class="btn ghost" data-read-ledger data-patronal="{{ patronal }}" data-digest="{{ snapshot.digest if snapshot else '' }}">Consultar REOP · Patronal {{ patronal }}</button>
     {% if snapshot %}<small>Última lectura <time datetime="{{ snapshot.checked_at }}">{{ snapshot.checked_at[:16]|replace('T',' ') }} UTC</time></small>{% endif %}
+    {% if snapshot and 'receipt_qrs' in snapshot %}<small>QR vinculados: {{ snapshot.get('receipt_qrs')|length }}</small>{% endif %}
   </div>
   {% endfor %}
   <p data-ledger-status class="import-salary-info" role="status" aria-live="polite"></p>
