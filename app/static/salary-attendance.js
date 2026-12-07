@@ -8,6 +8,7 @@
   const status = panel.querySelector('[data-attendance-status]');
   const manual = field('attendance_override'), month = field('month');
   let inherited = Object.fromEntries(names.map(name => [name, field(name)?.value || '']));
+  if (field('payment_method')?.hasAttribute('data-payment-defaulted')) inherited.payment_method = '';
   let sequence = 0, controller, pending = false;
   function assign(name, value) {
     const input = field(name);
