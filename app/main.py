@@ -5909,10 +5909,11 @@ def calculations_page(
     )
     employees = seed_choices(db, employees_query.order_by(Employee.full_name), Employee, request=request, selected_ids=[employee_id])
     trace_filters = history_filter_params(request.query_params)
+    # The calculation index only renders module cards, not the history table.
     unified_calculations = calculation_history_page(
         db, company_ids, tipo=tipo, company_id=company_id,
         employee_id=employee_id, page=history_page, page_size=40, **trace_filters,
-    )
+    ) if tipo else {"page": 1, "pages": 1, "rows": [], "total": 0}
     history_filters = {key: value for key, value in {
         "tipo": tipo, "company_id": company_id, "employee_id": employee_id,
         "reference_date": reference_date if tipo == "notice" else None,
