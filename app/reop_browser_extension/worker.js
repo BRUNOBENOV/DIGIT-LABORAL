@@ -307,9 +307,25 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
     if (!frame?.result?.snapshot) throw new Error(frame?.result?.error || "No se pudo leer el listado de REOP.");
     return frame.result;
   }
+  if (message.type === "read-salary-qr" && message.protocol === PROTOCOL) {
+    const {patronal, period, candidate} = message;
+    if (!/^\d{1,20}$/.test(patronal) || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period) ||
+        typeof candidate !== "string" || candidate.length > 600) throw new Error("Referencia REOP inválida.");
+    const tab = await readPortalTab((await chrome.storage.session.get(PORTAL_TAB))[PORTAL_TAB]);
+    if (!tab || !isSalaryPage(tab.url)) throw new Error("Abrí Liquidación Salario en REOP y habilitá el asistente.");
+    const target = {tabId:tab.id};
+    await chrome.scripting.executeScript({target, files:["salary-list.js"]});
+    const [frame] = await chrome.scripting.executeScript({target,args:[patronal,candidate],
+      func:async (employer,link) => {
+        try { return {evidence:await globalThis.DigitSalaryList.readReceipt(employer,link)}; }
+        catch(error) { return {error:error.message}; }
+      }});
+    if (!frame?.result?.evidence) throw new Error(frame?.result?.error || "No se pudo recuperar el comprobante.");
+    return frame.result;
+  }
   const existing = await readPending();
   if (message.type === "ping") {
-    return {protocol: PROTOCOL, busy: Boolean(existing), separateWindows: true, tracking: true, directPrevalidation: true, startFromDigit: true, resume: true, salaryList: true, salaryContext: true};
+    return {protocol: PROTOCOL, busy: Boolean(existing), separateWindows: true, tracking: true, directPrevalidation: true, startFromDigit: true, resume: true, salaryList: true, salaryContext: true, salaryQr: true};
   }
   if (message.type === "resume") {
     if (!/^[A-Za-z0-9_-]{32,100}$/.test(message.resumeKey || "")) {
@@ -380,7 +396,7 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
     }
   }
   return {batchId: pending.batchId, autoStarted: false};
-}, message => ["salary-context", "read-salary-list"].includes(message?.type)));
+}, message => ["salary-context", "read-salary-list", "read-salary-qr"].includes(message?.type)));
 
 function openPortal(tab) {
   if (isIpsSheetPage(tab?.url)) return captureIpsWithActiveTab(tab);
