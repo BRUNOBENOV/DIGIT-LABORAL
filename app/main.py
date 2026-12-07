@@ -6417,11 +6417,11 @@ def delete_calculation_from_workspace(
 @app.post("/app/calculations/{calculation_id}/status")
 def calculation_status(
     calculation_id: int,
-    request: Request,
     status_value: Annotated[str, Form(alias="status")],
-    return_to: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
+    return_to: Annotated[str, Form()] = "",
+    request: Request = None,
 ):
     item = db.scalar(select(CalculationRecord).where(CalculationRecord.id==calculation_id).with_for_update())
     if not item or item.company_id not in company_ids_for_user(db, user):
@@ -6523,7 +6523,7 @@ def calculation_status(
             query = {key: vals[0] for key, vals in values.items() if key in allowed and len(vals) == 1}
             query["approved_id"] = str(item.id)
             target = requested.path + "?" + urlencode(query) + "#aprobaciones-exportacion"
-            if "application/json" in request.headers.get("accept", ""):
+            if request is not None and "application/json" in request.headers.get("accept", ""):
                 return JSONResponse({"approved": True, "redirect": target})
     return RedirectResponse(target, status_code=303)
 
