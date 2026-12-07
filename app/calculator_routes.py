@@ -635,6 +635,8 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
             if calculation_id and attendance["calculation_id"] != calculation_id:
                 raise HTTPException(409, "Ese cálculo no es la aprobación vigente. Cargá el funcionario y el mes para usar la versión actual.")
             apply_attendance_proposal(values, attendance)
+            if attendance["available"] and not attendance["values"].get("payment_method"):
+                values["payment_method_defaulted"] = "1"
             if is_daily and str(values.get("days_worked") or "").strip():
                 values["days_paid"] = str(values["days_worked"])
         if tipo == "settlement":
