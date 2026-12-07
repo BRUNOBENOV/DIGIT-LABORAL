@@ -92,7 +92,7 @@ async def form_values(request):
     return settlement_defaults(data)
 
 
-def private_context(db, user, data, *, include_ui=True):
+def private_context(db, user, data, *, include_ui=True, include_history=True):
     company_ids = core.company_ids_for_user(db, user)
     companies = (seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, selected_ids=[data.get("company_id")])
                  if include_ui else [])
@@ -115,7 +115,7 @@ def private_context(db, user, data, *, include_ui=True):
         query = query.where(CalculationRecord.company_id == company.id)
     if employee:
         query = query.where(CalculationRecord.employee_id == employee.id)
-    history = list(db.scalars(query.order_by(CalculationRecord.id.desc()).limit(30))) if include_ui else []
+    history = list(db.scalars(query.order_by(CalculationRecord.id.desc()).limit(30))) if include_ui and include_history else []
     if company:
         data.update(employer=company.legal_name, ruc=company.ruc)
     salary_history = employee_salary_history(db, employee.id) if employee else []
@@ -179,7 +179,15 @@ def add_salary_period_warnings(result, db, scoped, data):
 
 def page(request, kind, data=None, result=None, error=None, db=None, user=None, copied_from=None):
     values = dict(data) if data is not None else None
-    private = private_context(db, user, values if values is not None else {}) if user else {}
+    # Fast navigation is opt-in from the salary menu. Explicit history links,
+    # calculations, errors and rectification pages retain the full audit view.
+    fast_salary = bool(user and kind == "salary" and request.method == "GET"
+                       and request.query_params.get("fast") == "1"
+                       and not copied_from and not result and not error
+                       and not any(k.startswith("history_") or k in {"deleted","deleted_all","calculation_id"}
+                                   for k in request.query_params))
+    private = private_context(db, user, values if values is not None else {},
+                              include_history=not fast_salary) if user else {}
     ctx = context(kind, values)
     if kind == "settlement" and private:
         ctx["groups"], ctx["quick_steps"] = deepcopy(ctx["groups"]), deepcopy(ctx["quick_steps"])
@@ -229,7 +237,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
     labor_prev_query, labor_next_query, labor_toggle_query = "", "", ""
     show_superseded_salary = False
     show_deleted_calculations = False
-    if private and db is not None and user is not None:
+    if private and db is not None and user is not None and not fast_salary:
         try:
             requested_page = int(request.query_params.get("history_page", "1"))
         except (ValueError, TypeError):
@@ -284,7 +292,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                labor_deleted_toggle_query=locals().get("labor_deleted_toggle_query", ""),
                show_deleted_calculations=show_deleted_calculations,
                show_superseded_salary=show_superseded_salary)
-    ctx.update(private, salary_history_data=salary_history_data, result=result,
+    ctx.update(private, fast_salary=fast_salary, salary_history_data=salary_history_data, result=result,
                average_suggestion_label=suggestion_label,
                live_summary=calculation_summary(result) if result else None, error=str(error or ""),
                error_field=getattr(error, "field", ""), copied_from=copied_from)

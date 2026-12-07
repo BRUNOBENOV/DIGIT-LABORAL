@@ -214,6 +214,8 @@
     async hydrate(value, emit = true) {
       this.detailAbort?.abort(); this.detailAbort = new AbortController(); const sequence = ++this.selectionSequence;
       this.selecting = true;
+      if (this.select.form?.hasAttribute("data-salary-context"))
+        this.select.dispatchEvent(new CustomEvent("digit:selection-pending", {bubbles:true, detail:{pending:true}}));
       const url = this.parameters(); url.searchParams.delete("q"); url.searchParams.set("selected_id", value);
       // Retain an existing record when editing history; suggestions still honor the operational scope.
       if (!emit) { url.searchParams.set("scope", "all"); url.searchParams.delete("company_id"); url.searchParams.delete("active_only"); }
@@ -243,7 +245,11 @@
           this.status.textContent = error.message; this.input.setCustomValidity(error.message);
         }
         throw error;
-      } finally { if (sequence === this.selectionSequence) { this.selecting = false; this.busy.hidden = true; } }
+      } finally { if (sequence === this.selectionSequence) {
+        this.selecting = false; this.busy.hidden = true;
+        if (this.select.form?.hasAttribute("data-salary-context"))
+          this.select.dispatchEvent(new CustomEvent("digit:selection-pending", {bubbles:true, detail:{pending:false}}));
+      } }
     }
 
     choose(item) {
@@ -251,6 +257,26 @@
         const option = Array.from(this.select.options).find(option => option.value === String(item.id) && !option.disabled);
         if (!option) return;
         this.setValue(option.value);
+        this.close();
+        this.select.dispatchEvent(new Event("input", {bubbles:true}));
+        this.select.dispatchEvent(new Event("change", {bubbles:true}));
+        return;
+      }
+      if (this.select.form?.hasAttribute("data-salary-context")) {
+        // These options come from the authenticated selector response. The
+        // salary GET checks the chosen company/employee again; no duplicate
+        // detail request is necessary merely to display the selected label.
+        const value = String(item.id);
+        if (!/^\d+$/.test(value) || Number(value) <= 0) return;
+        if (this.kind === "employee" && this.company?.value &&
+            String(item.company_id || item.dataset?.company || "") !== this.company.value) return;
+        let option = Array.from(this.select.options).find(entry => entry.value === value);
+        if (!option) { option = new Option(item.label, value); this.select.append(option); }
+        option.textContent = item.label;
+        option.disabled = false; option.hidden = false;
+        Object.entries(item.dataset || {}).forEach(([key,val]) => { option.dataset[key] = String(val ?? ""); });
+        if (item.company_id) option.dataset.company = String(item.company_id);
+        this.setValue(value);
         this.close();
         this.select.dispatchEvent(new Event("input", {bubbles:true}));
         this.select.dispatchEvent(new Event("change", {bubbles:true}));
