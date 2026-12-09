@@ -470,6 +470,13 @@ def confirm_period_vacation(employee_id: int, vacation_id: int,
     return RedirectResponse(f"/app/employees/{employee_id}/period-review#vacation-attribution", status_code=303)
 
 
+def _rehire_patronales(db, employee):
+    from .compliance_service import _branch_context, _patronal_for_branch
+    _, profiles = _branch_context(db, employee.company_id)
+    return {authority: _patronal_for_branch(employee.company, authority, employee.branch_id, profiles)
+            for authority in ("REOP", "REI") if authority == "REOP" or employee.ips_contributor}
+
+
 @router.get("/app/employees/{employee_id}/rehire")
 def rehire_form(employee_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador", "contador")),
@@ -479,7 +486,7 @@ def rehire_form(employee_id: int, request: Request,
     if employee.status != "Desvinculado" or employee.company.status == "Archivada":
         raise HTTPException(409, "Solo se puede revisar el reingreso de un legajo desvinculado en una empresa activa.")
     return core.render(request, "employee_rehire.html", db, user, employee=employee,
-        proposal=None, error="", new_admission="", initial_salary="", prepared_periods=_prepared_rehire_rows(db, employee))
+        proposal=None, error="", new_admission="", initial_salary="", prepared_periods=_prepared_rehire_rows(db, employee), patronales=_rehire_patronales(db, employee))
 
 
 @router.post("/app/employees/{employee_id}/rehire/register")
@@ -542,7 +549,7 @@ def register_rehire(employee_id: int, request: Request,
     employee = _allowed_employee(db, user, employee_id)
     response = core.render(request, "employee_rehire.html", db, user, employee=employee,
         proposal=None, error=error, new_admission=new_admission.isoformat(), initial_salary=initial_salary,
-        prepared_periods=_prepared_rehire_rows(db, employee), direct_position=position,
+        prepared_periods=_prepared_rehire_rows(db, employee), patronales=_rehire_patronales(db, employee), direct_position=position,
         direct_seniority=seniority_from.isoformat(), direct_reason=reason)
     response.status_code = 409
     return response
