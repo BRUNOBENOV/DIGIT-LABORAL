@@ -45,6 +45,10 @@ def salary_report_unified(
     archive_conditions = [
         Employee.company_id.in_(ids),
         EmployeeEvent.event_type == MOV_TYPE,
+        # Once converted, the ordinary salary record is the single visible entry.
+        or_(HistoricalMovReconciliation.status.is_(None),
+            HistoricalMovReconciliation.status != "Integrado como liquidación",
+            HistoricalMovReconciliation.calculation_record_id.is_(None)),
     ]
     if company_id is not None:
         live_conditions.append(CalculationRecord.company_id == company_id)

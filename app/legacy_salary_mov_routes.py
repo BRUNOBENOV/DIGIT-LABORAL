@@ -109,18 +109,24 @@ def register_routes(
         return render(
             request, "legacy_mov_import.html", db, user,
             preview=plan, token=token, source_filename=payload["parsed"]["filename"],
-            source_sha256=payload["parsed"]["sha256"],
+            source_sha256=payload["parsed"]["sha256"], source_year=datetime.now(UTC).year,
         )
 
     @app.post("/app/import/legacy-movements/{token}/confirm")
     def mov_import_confirm(
         token: str,
         verified: str = Form(""),
+        operational_year: str = Form(""),
         user: User = Depends(require_roles("administrador", "contador")),
         db: Session = Depends(get_db),
     ):
         if verified != "si":
             raise HTTPException(400, "Confirmá la verificación de coincidencias.")
+        year = None
+        if operational_year:
+            if not re.fullmatch(r"\d{4}", operational_year) or not 1900 <= int(operational_year) <= datetime.now(UTC).year:
+                raise HTTPException(422, "Ejercicio de integración inválido.")
+            year = int(operational_year)
         payload = own_preview(user, token)
         if db.bind is not None and db.bind.dialect.name == "postgresql":
             db.execute(
@@ -154,6 +160,16 @@ def register_routes(
             db.flush()
             count += len(events)
             events.clear()
+        operational = {}
+        if year is not None:
+            from .mov_operational_import import promote_uploaded_mov
+            from zoneinfo import ZoneInfo
+            operational = promote_uploaded_mov(db, user, payload["parsed"], plan,
+                set(company_ids_for_user(db, user)), year, datetime.now(ZoneInfo("America/Asuncion")).date())
+            write_audit(db, user, "integrar_mov", "importacion_historica_mov", token,
+                        f"Ejercicio {year}; integrados {operational.get('integrated', 0)}, "
+                        f"existentes {operational.get('existing', 0)}, revisión {operational.get('review', 0)}, "
+                        f"mes incompleto {operational.get('incomplete', 0)}. Sin pagos ni presentaciones.")
         summary = plan["summary"]
         write_audit(
             db, user, "importar", "importacion_historica_mov", token,
@@ -166,7 +182,12 @@ def register_routes(
         preview_path(token).unlink(missing_ok=True)
         return RedirectResponse(
             "/app/reports/liquidaciones-salarios?" + urlencode({
-                "source": "historical",
+                "source": "all" if year is not None else "historical",
+                "operational": operational.get("integrated", 0),
+                "operational_review": operational.get("review", 0),
+                "operational_existing": operational.get("existing", 0),
+                "operational_incomplete": operational.get("incomplete", 0),
+                "operational_year": year or "",
                 "imported": count,
                 "existing": summary["already_imported"],
                 "rejected": summary["rejected"],

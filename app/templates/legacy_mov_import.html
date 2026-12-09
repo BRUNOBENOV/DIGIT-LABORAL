@@ -47,7 +47,7 @@
         <button type="submit" class="btn primary">Analizar y vincular registros</button>
       </div>
     </form>
-    <div class="mov-note"><b>Importación segura:</b> los códigos históricos deben coincidir con una única empresa y un único legajo del estudio. Los casos no vinculados, duplicados o en conflicto se excluyen. Las filas se registran como antecedentes, no como liquidaciones emitidas, pagos verificados ni presentaciones ante IPS, REOP o REI.</div>
+    <div class="mov-note"><b>Importación segura:</b> los códigos históricos deben coincidir con una única empresa y un único legajo del estudio. Los casos no vinculados, duplicados o en conflicto se excluyen. Los movimientos inequívocos pueden incorporarse como liquidaciones aprobadas del ejercicio seleccionado. Los restantes conservan su respaldo para revisión, sin simular pagos ni presentaciones ante IPS, REOP o REI.</div>
   </section>
   {% if preview %}
   <section class="mov-card">
@@ -79,9 +79,13 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label style="display:flex;align-items:flex-start;gap:9px;margin-bottom:14px;font-size:.85rem">
         <input type="checkbox" required name="verified" value="si" style="width:18px;height:18px">
-        Revisé las coincidencias y autorizo incorporar solo los antecedentes elegibles, sin sobrescribir salarios, recibos, nóminas ni registros ya existentes.
+        Revisé las coincidencias y autorizo integrar las liquidaciones elegibles, sin sobrescribir salarios, recibos, nóminas ni registros ya existentes.
       </label>
-      <button class="btn primary" type="submit" {% if preview.summary.ready == 0 %}disabled{% endif %}>Importar {{ preview.summary.ready }} movimientos históricos</button>
+      <label class="mov-help" style="display:block;margin-bottom:12px">Ejercicio a integrar como liquidaciones aprobadas
+        <input type="number" name="operational_year" min="1900" max="2100" required value="{{ source_year }}" style="width:100px;margin-left:8px">
+      </label>
+      <p class="mov-help">Se revisan también las filas que ya estaban importadas, sin duplicarlas. Los meses en curso o con importes ambiguos quedan pendientes.</p>
+      <button class="btn primary" type="submit" {% if preview.summary.ready == 0 and preview.summary.already_imported == 0 %}disabled{% endif %}>Actualizar liquidaciones salariales</button>
     </form>
   </section>
   {% endif %}
