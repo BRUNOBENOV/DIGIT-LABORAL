@@ -109,7 +109,7 @@ def register_routes(
         return render(
             request, "legacy_mov_import.html", db, user,
             preview=plan, token=token, source_filename=payload["parsed"]["filename"],
-            source_sha256=payload["parsed"]["sha256"],
+            source_sha256=payload["parsed"]["sha256"], source_year=datetime.now(UTC).year,
         )
 
     @app.post("/app/import/legacy-movements/{token}/confirm")
@@ -163,7 +163,6 @@ def register_routes(
         operational = {}
         if year is not None:
             from .mov_operational_import import promote_uploaded_mov
-            from datetime import date
             from zoneinfo import ZoneInfo
             operational = promote_uploaded_mov(db, user, payload["parsed"], plan,
                 set(company_ids_for_user(db, user)), year, datetime.now(ZoneInfo("America/Asuncion")).date())
