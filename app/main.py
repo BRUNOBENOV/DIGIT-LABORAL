@@ -10303,8 +10303,6 @@ def aguinaldo_page(
         aguinaldo_query = aguinaldo_query.where(Employee.company_id == selected_company_id)
     if selected_employee_id:
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.employee_id == selected_employee_id)
-    if selected_company_id and not selected_employee_id and year is None:
-        year = current_paraguay_date().year
     if year is not None and 1900 <= year <= 2100:
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == year)
     employees = seed_choices(db, employee_query.order_by(Employee.full_name), Employee, request=request)
