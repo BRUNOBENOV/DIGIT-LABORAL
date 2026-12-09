@@ -154,3 +154,55 @@ def test_aguinaldo_page_links_an_individual_salary_receipt_without_closed_payrol
         assert approved.status_code == 200
         assert "Recibo aprobado" in approved.text
         assert "253.667" in approved.text
+
+
+def test_company_aguinaldo_batch_scope_and_duplicate_guard(monkeypatch):
+    import uuid
+    from datetime import date
+    from app.models import Company, Aguinaldo
+
+    monkeypatch.setattr("app.main.current_paraguay_date", lambda: date(2026, 12, 9))
+    suffix = uuid.uuid4().hex[:10]
+    with TestClient(app) as client:
+        _login(client)
+        with SessionLocal() as db:
+            user = db.scalar(select(User).where(User.email == "admin@digitlaboral.com.py"))
+            company = Company(studio_id=user.studio_id, legal_name="Aguinaldo colectivo " + suffix,
+                              ruc="99990000-0")
+            other = Company(studio_id=user.studio_id, legal_name="Otra empresa " + suffix,
+                            ruc="99990001-8")
+            db.add_all([company, other])
+            db.flush()
+            workers = [Employee(company_id=c.id, employee_code=i+1, full_name=f"Colectivo {i} {suffix}",
+                                document_number=f"{suffix}{i}", admission_date=date(2026, 1, 1),
+                                base_salary=3_000_000, ips_contributor=(i != 1))
+                       for i,c in enumerate([company, company, other])]
+            db.add_all(workers)
+            db.flush()
+            company_id = company.id
+            ids = [worker.id for worker in workers]
+            db.commit()
+        page = client.get("/app/aguinaldo", params={"company_id": company_id, "year": 2026})
+        assert page.status_code == 200
+        assert "Aguinaldo por empresa" in page.text
+        assert f'name="base_{ids[0]}"' in page.text and f'name="base_{ids[1]}"' in page.text
+        assert f'name="base_{ids[2]}"' not in page.text
+        token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
+        data = {"csrf_token": token, "company_id": str(company_id), "year": "2026",
+                "employee_ids": [str(ids[0]), str(ids[1])], "review_confirmed": "yes",
+                f"base_{ids[0]}": "36000000", f"base_{ids[1]}": "24000000",
+                f"note_{ids[0]}": "Planillas anuales revisadas", f"note_{ids[1]}": "Planillas anuales revisadas"}
+        cross = dict(data, employee_ids=[str(ids[0]), str(ids[2])])
+        assert client.post("/app/aguinaldo/empresa", data=cross, follow_redirects=False).status_code == 404
+        missing = dict(data)
+        missing.pop(f"note_{ids[1]}")
+        assert client.post("/app/aguinaldo/empresa", data=missing, follow_redirects=False).status_code == 422
+        response = client.post("/app/aguinaldo/empresa", data=data, follow_redirects=False)
+        assert response.status_code == 303, response.text[:500]
+        assert "batch_saved=2" in response.headers["location"]
+        assert client.post("/app/aguinaldo/empresa", data=data, follow_redirects=False).status_code == 409
+        with SessionLocal() as db:
+            records = list(db.scalars(select(Aguinaldo).where(Aguinaldo.employee_id.in_(ids))))
+            assert len(records) == 2
+            assert {item.calculated_amount for item in records} == {3_000_000, 2_000_000}
+            assert {item.status for item in records} == {"Borrador"}
