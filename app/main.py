@@ -10226,6 +10226,60 @@ def create_vacation(
     return RedirectResponse(f"/app/vacations/{item.id}", status_code=303)
 
 
+def _aguinaldo_company_roster(company_id: int, year: int):
+    from .models import EmploymentPeriod
+    start, end = date(year, 1, 1), date(year, 12, 31)
+    periods = select(EmploymentPeriod.employee_id).where(
+        EmploymentPeriod.admission_date <= end,
+        (EmploymentPeriod.termination_date.is_(None) | (EmploymentPeriod.termination_date >= start)),
+    )
+    saved = select(Aguinaldo.employee_id).where(Aguinaldo.year == year)
+    return select(Employee).where(
+        Employee.company_id == company_id,
+        ((Employee.admission_date <= end) &
+         (Employee.termination_date.is_(None) | (Employee.termination_date >= start))) |
+        Employee.id.in_(periods) | Employee.id.in_(saved),
+    )
+
+
+def _aguinaldo_company_rows(db: Session, company: Company, year: int, today: date, workers):
+    from .models import EmploymentPeriod
+    ids = [worker.id for worker in workers]
+    saved = {item.employee_id: item for item in db.scalars(
+        select(Aguinaldo).where(Aguinaldo.employee_id.in_(ids), Aguinaldo.year == year)
+    )}
+    # A previous termination in this exercise may already have generated a
+    # proportional payment. Never assume the full annual base is still owed.
+    closed_ids = set(db.scalars(select(EmploymentPeriod.employee_id).where(
+        EmploymentPeriod.employee_id.in_(ids),
+        EmploymentPeriod.termination_date >= date(year, 1, 1),
+        EmploymentPeriod.termination_date <= date(year, 12, 31),
+    )))
+    rows = []
+    for worker in workers:
+        item = saved.get(worker.id)
+        reason = ""
+        coverage = None
+        suggested = None
+        if item:
+            reason = "Ya registrado"
+        elif worker.id in closed_ids or worker.termination_date or worker.status != "Activo":
+            reason = "Revisar egreso / reingreso individualmente"
+        elif worker.admission_date > today or year > today.year:
+            reason = "Sin ejercicio devengado"
+        else:
+            coverage = _employee_annual_coverage(db, company, worker, year, today)
+            if coverage["closed_count"] + coverage["receipt_approved_count"]:
+                suggested = coverage["suggested_total"]
+            if suggested is not None and not 0 <= suggested <= 2147483647:
+                suggested = None
+            reason = "Revisar base" if suggested is not None else "Sin base respaldada"
+        rows.append({"worker": worker, "saved": item, "coverage": coverage,
+                     "suggested": suggested, "reason": reason,
+                     "editable": not item and coverage is not None})
+    return rows
+
+
 @app.get("/app/aguinaldo", response_class=HTMLResponse)
 def aguinaldo_page(
     request: Request,
@@ -10234,6 +10288,7 @@ def aguinaldo_page(
     year: OptionalQueryId = None,
     page: int = 1,
     page_size: int = 50,
+    company_page: int = 1,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
@@ -10292,6 +10347,26 @@ def aguinaldo_page(
             "Los borradores se muestran pero no se agregan al aguinaldo orientativo. "
             "No se extrapolan salarios ni se completan meses faltantes."
         )
+    company_rows = []
+    company_count = 0
+    company_pages = 1
+    company_page = max(1, company_page)
+    company_total = 0
+    company_saved_count = 0
+    if selected_company_id and not selected_employee_id:
+        company = db.get(Company, selected_company_id)
+        roster = _aguinaldo_company_roster(company.id, suggested_year)
+        company_count = db.scalar(select(func.count()).select_from(roster.subquery())) or 0
+        company_pages = max(1, (company_count + 24) // 25)
+        company_page = min(company_page, company_pages)
+        workers = list(db.scalars(roster.order_by(Employee.full_name, Employee.id)
+            .offset((company_page - 1) * 25).limit(25)))
+        company_rows = _aguinaldo_company_rows(db, company, suggested_year, today, workers)
+        company_saved_count, company_total = db.execute(
+            select(func.count(Aguinaldo.id), func.coalesce(func.sum(Aguinaldo.calculated_amount), 0))
+            .join(Employee).where(Employee.company_id == company.id, Aguinaldo.year == suggested_year,
+                                  Aguinaldo.status != "Anulado")
+        ).one()
     companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
     filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
     return render(request, "aguinaldo.html", db, user, employees=employees, filter_employees=filter_employees,
@@ -10300,7 +10375,71 @@ def aguinaldo_page(
                   suggested_total=suggested_total, suggested_amount=suggested_amount,
                   salary_reference=salary_reference, period_from=period_from,
                   period_until=period_until, reference_days=reference_days, coverage=coverage,
-                  suggested_year=suggested_year, today_year=today.year, suggestion_note=suggestion_note)
+                  suggested_year=suggested_year, today_year=today.year, suggestion_note=suggestion_note,
+                  company_rows=company_rows, company_count=company_count, company_page=company_page,
+                  company_pages=company_pages, company_total=company_total, company_saved_count=company_saved_count)
+
+
+@app.post("/app/aguinaldo/empresa")
+async def create_company_aguinaldos(
+    request: Request,
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(get_db),
+):
+    form = await request.form()
+    try:
+        company_id = int(str(form.get("company_id", "")))
+        year = int(str(form.get("year", "")))
+        company_page = max(1, int(str(form.get("company_page", "1"))))
+        ids = [int(str(value)) for value in form.getlist("employee_ids")]
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Selección de empresa, ejercicio o funcionarios inválida.") from None
+    today = current_paraguay_date()
+    if not 1900 <= year <= today.year or not 1 <= len(ids) <= 25 or len(set(ids)) != len(ids):
+        raise HTTPException(422, "Seleccioná entre 1 y 25 funcionarios distintos de un ejercicio válido.")
+    company = company_allowed(db, user, company_id)
+    workers = list(db.scalars(_aguinaldo_company_roster(company.id, year)
+        .where(Employee.id.in_(ids)).with_for_update()))
+    if len(workers) != len(ids):
+        raise HTTPException(404, "Uno de los funcionarios no pertenece al ejercicio o a la empresa.")
+    rows = _aguinaldo_company_rows(db, company, year, today, workers)
+    if form.get("review_confirmed") != "yes":
+        raise HTTPException(422, "Confirmá la revisión de conceptos computables y pagos previos.")
+    for row in rows:
+        worker = row["worker"]
+        if not row["editable"]:
+            raise HTTPException(409, "Un funcionario seleccionado ya tiene registro o requiere revisión individual.")
+        raw = str(form.get(f"base_{worker.id}", "")).strip()
+        notes = str(form.get(f"note_{worker.id}", "")).strip()
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or not 0 <= int(raw) <= 2147483647:
+            raise HTTPException(422, "Ingresá una base anual válida para cada funcionario seleccionado.")
+        total = int(raw)
+        coverage = row["coverage"]
+        if (total != row["suggested"] or not coverage["is_complete"] or year == today.year) and not notes:
+            raise HTTPException(422, "Justificá los ajustes, meses faltantes o la revisión del ejercicio en curso.")
+        if len(notes) > 2000:
+            raise HTTPException(422, "Las observaciones superan 2.000 caracteres.")
+        item = Aguinaldo(employee_id=worker.id, year=year, total_remunerations=total,
+                         calculated_amount=round_gs(Decimal(total) / Decimal(12)),
+                         status="Borrador", notes=("Cálculo por empresa. Base revisada. " + notes).strip())
+        db.add(item)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "Ya existe un aguinaldo. No se guardó ningún registro del lote.") from None
+        ensure_compliance_event(
+            db, company_id=company.id, employee_id=worker.id, branch_id=worker.branch_id,
+            authority="REOP", event_type="Aguinaldo", event_date=date(year, 12, 31), due_date=None,
+            payload={"aguinaldo_id": item.id, "year": year, "amount": item.calculated_amount},
+            created_by=user.email, source_key=f"aguinaldo:{item.id}:reop",
+        )
+        write_audit(db, user, "crear", "aguinaldo", str(item.id), "Cálculo por empresa: " + worker.full_name)
+    db.commit()
+    return RedirectResponse(
+        f"/app/aguinaldo?company_id={company.id}&year={year}&company_page={company_page}&batch_saved={len(ids)}",
+        status_code=303,
+    )
 
 
 @app.post("/app/aguinaldo")
