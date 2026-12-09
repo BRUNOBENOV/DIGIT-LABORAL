@@ -10,6 +10,7 @@
   {% set saved = prepared_periods[0] if prepared_periods else none %}
   <p>{{ 'Continuá con la propuesta guardada.' if saved else 'Completá los datos y registrá el nuevo vínculo.' }} Se conserva el legajo y su historial.</p>
   <p><strong>Último egreso:</strong> {{ employee.termination_date|fecha }} · <strong>IPS:</strong> {{ 'Sí' if employee.ips_contributor else 'No' }} · <strong>Contrato:</strong> {{ employee.contract_type or 'Sin informar' }} · <strong>Pago:</strong> {{ employee.payment_frequency or 'Sin informar' }}</p>
+  {% if patronales is defined %}<p>{% for authority, number in patronales.items() %}<strong>Patronal {{ authority }}:</strong> {{ number or 'Sin informar' }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   <form method="post" action="/app/employees/{{ employee.id }}/rehire/register" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="period_id" value="{{ saved.id if saved else 0 }}">
@@ -38,7 +39,7 @@
 </section>
 {% if prepared_periods %}
 <details class="panel" {% if prepared_periods|length > 1 %}open{% endif %}>
-  <summary>Gestión de propuesta guardada</summary>
+  <summary>Reingresos preparados · gestionar propuesta</summary>
   {% for row in prepared_periods %}
     <p>Ingreso propuesto {{ row.admission|fecha }} · {{ row.position }} · Gs. {{ row.salary|gs }}</p>
     <form method="post" action="/app/employees/{{ employee.id }}/rehire/{{ row.id }}/cancel">
