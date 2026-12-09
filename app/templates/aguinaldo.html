@@ -193,6 +193,7 @@
         </table>
       </div>
       {% if user.role != 'empresa' and company_rows %}
+      <label class="agu-caption">Fuente común del lote (opcional)<input type="text" name="batch_note" maxlength="2000" placeholder="Ej.: planillas anuales y diciembre revisados" data-batch-common-note></label>
       <div class="agu-batch-actions">
         <label><input type="checkbox" name="review_confirmed" value="yes" required> Confirmo conceptos computables, remuneraciones faltantes y pagos previos.</label>
         <strong id="agu-batch-total" aria-live="polite">0 seleccionados · Gs. 0</strong>
@@ -278,6 +279,7 @@
     const all = batch.querySelector('#agu-select-all');
     const total = batch.querySelector('#agu-batch-total');
     const save = batch.querySelector('#agu-batch-save');
+    const common = batch.querySelector('[data-batch-common-note]');
     const fmtBatch = new Intl.NumberFormat('es-PY', {maximumFractionDigits: 0});
     function refreshBatch() {
       let sum = 0, count = 0, invalid = false, eligible = 0;
@@ -292,7 +294,7 @@
         const amount = valid ? Math.round(Number(base.value) / 12) : 0;
         output.textContent = valid ? fmtBatch.format(amount) : '—';
         base.required = check.checked;
-        note.required = check.checked && (base.dataset.noteNeeded === 'yes' || base.value !== base.dataset.original);
+        note.required = check.checked && !(common && common.value.trim()) && (base.dataset.noteNeeded === 'yes' || base.value !== base.dataset.original);
         if (check.checked) {
           count++; sum += amount;
           if (!valid || (note.required && !note.value.trim())) invalid = true;
