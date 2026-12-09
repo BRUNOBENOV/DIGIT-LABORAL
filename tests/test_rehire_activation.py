@@ -150,3 +150,55 @@ def test_verified_activation_route_rechecks_and_audits(web_case):
         ComplianceEvent.source_key.like(f"employee:{worker.id}:period:{proposed.id}:entry:%")))))==2
     assert db.scalar(select(AuditLog).where(AuditLog.action=="activar_reingreso")) is not None
     assert client.post(url,data=form,follow_redirects=False).status_code==409
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_single_screen_rehire_reuses_proposal_and_preserves_blockers(web_case, prepared):
+    from app.models import AuditLog
+    from tests.test_labor_suite import token
+    client,*_=web_case
+    db,company,worker,_,settlement=closed_worker(web_case)
+    company.mtess_employer_number="654321"
+    company.ips_employer_number="123456"
+    worker.branch_id=None
+    worker.ips_contributor=True
+    db.commit()
+    existing=proposal(db,company,worker) if prepared else None
+    db.commit()
+    period_id=existing.id if existing else 0
+    path=f"/app/employees/{worker.id}/rehire"
+    response=client.get(path)
+    assert response.status_code==200
+    assert "Registrar reingreso" in response.text
+    form=dict(csrf_token=token(client,path),period_id=period_id,
+        new_admission="2026-02-01",initial_salary=4000000,position="Encargado",
+        expected_admission="2018-01-01",expected_termination="2025-12-31",
+        seniority_from="2026-02-01",reason="Contrato nuevo y antecedentes revisados",
+        acknowledgment="activate")
+    settlement.status="Pendiente de Cálculo"
+    db.commit()
+    blocked=client.post(path+"/register",data=form,follow_redirects=False)
+    assert blocked.status_code==409,blocked.text[:500]
+    assert "liquidación anterior debe estar aprobada" in blocked.text
+    db.expire_all()
+    assert worker.status=="Desvinculado"
+    assert len(periods_for_employee(db,worker.id))==(2 if prepared else 0)
+    if prepared:
+        assert existing.status=="Preparado" and existing.seniority_from is None
+    settlement.status="Aprobada"
+    db.commit()
+    response=client.post(path+"/register",data=form,follow_redirects=False)
+    assert response.status_code==303,response.text[:800]
+    assert response.headers["location"]==f"/app/employees/{worker.id}?rehire_activated=1"
+    db.expire_all()
+    old,new=periods_for_employee(db,worker.id)
+    assert old.status=="Cerrado" and new.status=="Vigente"
+    assert new.seniority_from==date(2026,2,1)
+    assert worker.status=="Activo" and worker.base_salary==4000000
+    assert settlement.approved_amount==900000
+    if prepared:
+        assert new.id==period_id
+    assert len(list(db.scalars(select(ComplianceEvent).where(
+        ComplianceEvent.source_key.like(f"employee:{worker.id}:period:{new.id}:entry:%")))))==2
+    assert db.scalar(select(AuditLog).where(AuditLog.action=="activar_reingreso")) is not None
+    assert client.post(path+"/register",data=form,follow_redirects=False).status_code==409
