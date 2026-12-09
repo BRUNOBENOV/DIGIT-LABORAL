@@ -416,3 +416,42 @@ def test_salary_defaults_do_not_replace_inherited_values():
     data = {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
     assert salary_form_defaults(data) == {"pieces_or_tasks":"12","payment_method":"Transferencia bancaria"}
     assert [reop_payment_code(x) for x in ("Efectivo","Cheque","Banco","Giro")] == ["1","2","3","4"]
+
+
+def test_salary_approve_and_continue_preserves_company_month_and_clears_worker(web_case):
+    from urllib.parse import urlsplit, parse_qs
+    from bs4 import BeautifulSoup
+    client, db, _, company, employee, *_ = web_case
+    assert _save_salary(client, company, employee).status_code == 303
+    item = _saved(db, employee)[0]
+    original = (item.input_json, item.result_json, item.amount)
+    draft = client.get(f"/app/liquidaciones/{item.id}")
+    assert draft.status_code == 200
+    assert "Aprobar y continuar" in draft.text
+    csrf = token(client, f"/app/liquidaciones/{item.id}")
+    response = client.post(f"/app/calculations/{item.id}/status",
+        data={"csrf_token":csrf,"status":"Aprobado","return_to":"salary-next"},follow_redirects=False)
+    assert response.status_code == 303, response.text[:300]
+    target = urlsplit(response.headers["location"])
+    assert target.path == "/app/liquidaciones"
+    assert parse_qs(target.query) == {"tipo":["salary"],"company_id":[str(company.id)],
+                                     "month":["2026-10"],"fast":["1"]}
+    db.expire_all()
+    assert item.status == "Aprobado"
+    assert (item.input_json, item.result_json, item.amount) == original
+    page = client.get(response.headers["location"])
+    assert page.status_code == 200
+    soup = BeautifulSoup(page.text,"html.parser")
+    assert soup.select_one("#ctx-company option[selected]")["value"] == str(company.id)
+    assert not soup.select_one("#ctx-employee option[selected][value]:not([value=''])")
+    assert soup.select_one('#labor-form [name="month"]')["value"] == "2026-10"
+    receipt = client.get(f"/app/reports/liquidaciones-salarios/{item.id}")
+    assert receipt.status_code == 200
+    links = BeautifulSoup(receipt.text,"html.parser").select(".salary-slip-actions a")
+    next_link = next(a for a in links if "Cargar otro trabajador" in a.get_text())
+    assert next_link["href"] == response.headers["location"]
+    # The traditional approval keeps its report redirect.
+    normal = client.post(f"/app/calculations/{item.id}/status",
+        data={"csrf_token":csrf,"status":"Aprobado"},follow_redirects=False)
+    assert normal.status_code == 303
+    assert normal.headers["location"] == f"/app/reports/liquidaciones-salarios/{item.id}"

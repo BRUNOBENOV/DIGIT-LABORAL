@@ -6416,6 +6416,18 @@ def delete_calculation_from_workspace(
     return RedirectResponse(url, status_code=303)
 
 
+def next_salary_url(item: CalculationRecord) -> str:
+    """Start a fresh salary for the same company and period, without copying a worker."""
+    if item.calculation_type not in {"salary", "suite_salary"} or not item.employee_id:
+        return ""
+    if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", item.reference_period or ""):
+        return ""
+    return "/app/liquidaciones?" + urlencode({
+        "tipo": "salary", "company_id": item.company_id,
+        "month": item.reference_period, "fast": "1",
+    })
+
+
 @app.post("/app/calculations/{calculation_id}/status")
 def calculation_status(
     calculation_id: int,
@@ -6506,6 +6518,11 @@ def calculation_status(
         target = f"/app/reports/liquidaciones-salarios/{item.id}"
     elif item.calculation_type == "suite_salary" and item.source == "Centro laboral":
         target = f"/app/liquidaciones/{item.id}"
+    # This explicit action is only evaluated after successful approval and commit.
+    if return_to == "salary-next" and status_value == "Aprobado":
+        continuation = next_salary_url(item)
+        if continuation:
+            return RedirectResponse(continuation, status_code=303)
     # Keep the normal approval path, including audit and rectification checks.
     # Only an explicitly scoped, same-company/period export return is accepted.
     if return_to and len(return_to) <= 3000 and status_value == "Aprobado" and item.calculation_type in {"salary", "suite_salary"}:
@@ -8244,6 +8261,7 @@ def salary_settlement_report_detail(
     return render(
         request, "salary_settlement_detail.html", db, user,
         item=item, model=model, history=history, audit_events=audit_events,
+        salary_next_url=next_salary_url(item),
         reop_batches=reop_batches,
         reop_receipt_available=reop_receipt_available,
         reop_default_payload=reop_default_payload,

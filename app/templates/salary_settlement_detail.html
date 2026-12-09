@@ -194,6 +194,7 @@
   <p class="salary-slip-alert" role="status"><strong>Importación REOP pendiente de aprobación interna:</strong> los importes se conservaron tal como figuran en el Excel. Verificá haberes, descuentos, identidad y período. Un administrador o contador puede aprobar esta liquidación desde el botón superior después de revisarla. Esta aprobación interna no equivale a presentación oficial en REOP.</p>
   {% endif %}
   <div class="salary-slip-actions">
+    {% if salary_next_url and item.status in ['Aprobado','Validado'] and user.role in ['administrador','contador','auxiliar'] %}<a class="btn primary" href="{{ salary_next_url }}">Cargar otro trabajador →</a>{% endif %}
     {% if reop_can_manage %}<a class="btn outline" href="/app/reports/liquidaciones-salarios/{{ item.id }}/external-rectifications">Rectificaciones externas</a>{% endif %}
     <a class="btn ghost" href="/app/reports/liquidaciones-salarios">← Historial de liquidaciones</a>
     <a class="btn ghost" href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf">{{ 'Descargar copia histórica (PDF)' if model.is_annulled else 'Descargar PDF · Original y Duplicado' }}</a>
@@ -212,13 +213,20 @@
       </details>
     {% endif %}
     {% if model.can_reprint %}
-    <form method="post" action="/app/reports/liquidaciones-salarios/{{ item.id }}/reimprimir"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">Imprimir con registro</button></form>
+    <form method="post" action="/app/reports/liquidaciones-salarios/{{ item.id }}/reimprimir"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn {{ 'ghost' if salary_next_url and item.status in ['Aprobado','Validado'] and user.role in ['administrador','contador','auxiliar'] else 'primary' }}" type="submit">Imprimir con registro</button></form>
     {% endif %}
     {% if item.calculation_type == 'suite_salary' and user.role in ['administrador','contador'] and item.status in ['Borrador','Revisar'] %}
     <form method="post" action="/app/calculations/{{ item.id }}/status" class="salary-slip-approval-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn primary" name="status" value="Aprobado" type="submit">Aprobar liquidación revisada</button>
     </form>
+    {% if salary_next_url %}
+    <form method="post" action="/app/calculations/{{ item.id }}/status">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="status" value="Aprobado">
+      <button class="btn primary" type="submit" name="return_to" value="salary-next">Aprobar y continuar →</button>
+    </form>
+    {% endif %}
     {% endif %}
   </div>
   <section class="salary-slip-metrics" aria-label="Importes guardados">

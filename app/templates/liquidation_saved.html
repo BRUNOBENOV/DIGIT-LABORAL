@@ -4,6 +4,7 @@
 <div class="dl dl-saved">
 <p class="dl-saved-status" role="status"><b>Liquidación #{{ item.id }} guardada</b><span>Este documento conserva los datos y los importes del momento de su emisión.</span></p>
 <div class="dl-output-actions">
+{% if salary_next_url and item.status in ['Aprobado','Validado'] and user.role in ['administrador','contador','auxiliar'] %}<a class="dl-button" href="{{ salary_next_url }}">Cargar otro trabajador →</a>{% endif %}
 <a class="dl-button dl-outline" href="/app/liquidaciones?tipo={{ result.kind }}&amp;company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Volver al historial</a>
 {% if item.calculation_type=='suite_settlement' %}<a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>{% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}{% endif %}
 <a class="dl-button" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">Descargar PDF</a>
@@ -41,6 +42,13 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="dl-button" name="status" value="Aprobado">Aprobar salario revisado</button>
   </form>
+  {% if salary_next_url %}
+  <form method="post" action="/app/calculations/{{ item.id }}/status" class="dl-output-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="status" value="Aprobado">
+    <button class="dl-button" name="return_to" value="salary-next">Aprobar y continuar →</button>
+  </form>
+  {% endif %}
   {% endif %}
 </section>
 {% endif %}
