@@ -261,6 +261,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                 "tipo": kind,
                 "company_id": private.get("company_id") or None,
                 "employee_id": private.get("employee_id") or None,
+                "month": ctx["values"].get("month") if kind == "salary" else None,
                 "history_all": "1" if show_superseded_salary else None,
                 "deleted_all": "1" if show_deleted_calculations else None,
             }.items() if val is not None
