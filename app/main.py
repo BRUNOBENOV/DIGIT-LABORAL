@@ -10303,6 +10303,8 @@ def aguinaldo_page(
         aguinaldo_query = aguinaldo_query.where(Employee.company_id == selected_company_id)
     if selected_employee_id:
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.employee_id == selected_employee_id)
+    if selected_company_id and not selected_employee_id and year is None:
+        year = current_paraguay_date().year
     if year is not None and 1900 <= year <= 2100:
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == year)
     employees = seed_choices(db, employee_query.order_by(Employee.full_name), Employee, request=request)
@@ -10410,7 +10412,7 @@ async def create_company_aguinaldos(
         if not row["editable"]:
             raise HTTPException(409, "Un funcionario seleccionado ya tiene registro o requiere revisión individual.")
         raw = str(form.get(f"base_{worker.id}", "")).strip()
-        notes = str(form.get(f"note_{worker.id}", "")).strip()
+        notes = str(form.get(f"note_{worker.id}", "")).strip() or str(form.get("batch_note", "")).strip()
         if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or not 0 <= int(raw) <= 2147483647:
             raise HTTPException(422, "Ingresá una base anual válida para cada funcionario seleccionado.")
         total = int(raw)
@@ -10466,7 +10468,7 @@ def create_aguinaldo(
         db.flush()
     except IntegrityError:
         db.rollback()
-        return RedirectResponse("/app/aguinaldo?duplicate=1", status_code=303)
+        return RedirectResponse(f"/app/aguinaldo?company_id={employee.company_id}&employee_id={employee.id}&year={year}&duplicate=1", status_code=303)
     ensure_compliance_event(
         db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Aguinaldo",
         event_date=date(year, 12, 31), due_date=None,
@@ -10475,7 +10477,7 @@ def create_aguinaldo(
     )
     write_audit(db, user, "crear", "aguinaldo", str(item.id), employee.full_name)
     db.commit()
-    return RedirectResponse("/app/aguinaldo", status_code=303)
+    return RedirectResponse(f"/app/aguinaldo?company_id={employee.company_id}&employee_id={employee.id}&year={year}", status_code=303)
 
 
 
