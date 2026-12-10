@@ -113,7 +113,9 @@
         }
         const partial = field('partial_link_reviewed'), evidence = field('partial_link_evidence');
         if (partial) partial.checked = false;
-        if (evidence) evidence.value = '';
+        if (evidence) evidence.value = suggestion.partial_link_evidence || '';
+        const partialPanel = form.querySelector('[data-partial-review]');
+        if (partialPanel) { partialPanel.hidden = !suggestion.partial; partialPanel.open = Boolean(suggestion.partial); }
         const hint = form.querySelector('[data-month-suggestion]');
         if (hint) {
           hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Confirmá asistencia real y ajustes.');
