@@ -96,8 +96,20 @@ def test_legacy_unknown_profile_autofill_and_known_jornalero_excluded(web_case, 
                        ips_base=1000000 if p.ips_contributor else 0,net=910000 if p.ips_contributor else 1000000)
            for p in (worker,other)]
     db.add_all(lines);db.commit()
-    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,12,3))
     path=f"/app/payrolls/{payroll.id}"
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,11,15))
+    preview=client.get(path)
+    assert preview.status_code==200,preview.text
+    preview_form=BeautifulSoup(preview.text,"html.parser").select_one(f'form[action="{path}/lines/{lines[0].id}"]')
+    for name,value in {"period_start":"2026-11-01","period_end":"2026-11-30","days_paid":"30","days_worked":"25","hours_worked":"200","payment_method":"Efectivo"}.items():
+        field=preview_form.select_one(f'[data-forecast-field="{name}"]')
+        assert field["value"]==value
+        assert not field.has_attr("name")
+        assert not preview_form.select_one(f'[name="{name}"]')
+    assert not preview_form.select_one('[name="calendar_line_confirmed"]')
+    assert not BeautifulSoup(preview.text,"html.parser").select_one('form[data-payroll-calendar-confirm]')
+    assert db.query(PayrollComplianceDetail).count()==0
+    monkeypatch.setattr(main,"current_paraguay_date",lambda:date(2026,12,3))
     response=client.get(path)
     assert response.status_code==200,response.text
     soup=BeautifulSoup(response.text,"html.parser")
