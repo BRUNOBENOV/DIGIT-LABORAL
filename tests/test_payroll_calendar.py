@@ -10,8 +10,11 @@ def test_calendar_decrees_and_weekly_distribution():
     assert calendar_proposal("2026-12", 8, 44)["hours"] == 176
     assert calendar_proposal("2026-02")["paid"] == 30
     assert calendar_proposal("2026-09")["holidays"][0][0] == "2026-09-28"
+    assert calendar_proposal("2027-01")["hours"] == 200
+    assert calendar_proposal("2027-03")["hours"] == 192
+    assert calendar_proposal("2027-01")["calendar_notice"]
     with pytest.raises(ValueError):
-        calendar_proposal("2027-01")
+        calendar_proposal("2025-01")
     with pytest.raises(ValueError):
         calendar_proposal("2026-12", 9, 54)
 
@@ -437,3 +440,23 @@ def test_payroll_salary_events_exclude_ips_no_without_excluding_internal_wages(w
         response=client.post("/app/compliance/events",data={"csrf_token":csrf,"company_id":str(company.id),
             "employee_id":str(other.id),"authority":authority,"event_type":event_type},follow_redirects=False)
         assert response.status_code==422,response.text
+
+
+def test_multiyear_law_and_explicit_decrees():
+    from datetime import date
+    from app.national_holidays import national_holidays, easter_sunday
+    assert easter_sunday(2027) == date(2027, 3, 28)
+    base = national_holidays(2027)
+    assert len(base) == 13
+    assert date(2027, 3, 25) in base and date(2027, 3, 26) in base
+    assert date(2027, 6, 20) in base
+    assert calendar_proposal("2027-06")["hours"] == 200  # Sunday holiday not deducted twice
+    assert easter_sunday(2028) == date(2028, 4, 16)
+    assert date(2028, 4, 13) in national_holidays(2028)
+    moved = national_holidays(2027, {"transfers": [(date(2027, 6, 20), date(2027, 6, 21), "Decreto de prueba")], "extras": [(date(2027, 12, 7), "Feriado de prueba", "Decreto de prueba")]})
+    assert date(2027, 6, 20) not in moved and date(2027, 6, 21) in moved
+    assert date(2027, 12, 7) in moved and date(2027, 12, 7) not in base
+    with pytest.raises(ValueError):
+        national_holidays(2027, {"transfers": [(date(2027, 12, 25), date(2027, 12, 27), "Decreto de prueba")]})
+    with pytest.raises(ValueError):
+        national_holidays(2027, {"extras": [(date(2027, 1, day), "Prueba", "Decreto de prueba") for day in (2, 3, 4, 5)]})
