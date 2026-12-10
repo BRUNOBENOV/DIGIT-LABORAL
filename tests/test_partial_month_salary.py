@@ -204,4 +204,18 @@ def test_november_second_month_defaults(web_case):
     assert (v["period_start"],v["period_end"],v["days_paid"])==("2026-11-02","2026-11-30","29")
     assert (v["expected_days"],v["expected_hours"])==(25,200)
     assert v["partial"] and v["seniority_pending"]
+    assert "02/11/2026 al 30/11/2026" in v["partial_link_evidence"]
+    assert "29 días remunerados" in v["partial_link_evidence"]
+    assert "Asistencia real y ajustes sujetos a revisión" in v["partial_link_evidence"]
+    assert "partial_link_evidence" not in salary_month_defaults(db,worker,"2026-12")
+    from bs4 import BeautifulSoup
+    client,*_=web_case
+    page=client.get("/app/liquidaciones",params={"tipo":"salary","company_id":company.id,"employee_id":worker.id,"month":"2026-11"})
+    assert page.status_code==200
+    soup=BeautifulSoup(page.text,"html.parser")
+    assert soup.select_one('[name="partial_link_evidence"]').text==v["partial_link_evidence"]
+    assert not soup.select_one('[name="partial_link_reviewed"]').has_attr("checked")
+    api=client.get("/api/liquidaciones/asistencia-salarial",params={"company_id":company.id,"employee_id":worker.id,"period":"2026-11"})
+    assert api.status_code==200
+    assert api.json()["month_suggestion"]["partial_link_evidence"]==v["partial_link_evidence"]
     assert settlement.approved_amount==900000
