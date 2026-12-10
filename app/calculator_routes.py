@@ -618,6 +618,7 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 proposed=salary_month_defaults(db,employee,values["month"])
                 values.update({key: proposed[key] for key in ("salary","period_start","period_end","days_paid")})
                 values["month_suggestion"]=proposed
+                values["partial_link_evidence"]=proposed.get("partial_link_evidence","")
             except (ValueError,TypeError):
                 values.update(salary="0",days_paid="")
         if tipo=="salary" and mixed_month and calculation_id:
