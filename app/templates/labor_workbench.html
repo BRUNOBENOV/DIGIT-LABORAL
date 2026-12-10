@@ -44,9 +44,11 @@
 <form id="labor-form" method="post" action="{{ '/app/liquidaciones/calcular' if private else '/herramientas/calcular' }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if private and kind == 'salary' %}
-      <details class="panel" {% if values.partial_link_reviewed %}open{% endif %}>
+      {% set ms = values.get("month_suggestion") or {} %}
+      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Confirmá asistencia real y ajustes.{% endif %}</p>
+      <details class="panel" {% if values.partial_link_reviewed or ms.partial %}open{% endif %}>
         <summary>Respaldo de salario en vínculo parcial</summary>
-        <p>Solo para el mes parcial de un vínculo laboral registrado. Verificá fechas, días remunerados y jornadas reales; no se presumen días automáticamente.</p>
+        <p>Solo para el mes parcial de un vínculo laboral registrado. Las fechas y días remunerados se sugieren según el vínculo. Confirmá las jornadas reales y el respaldo antes de guardar.</p>
         <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo el tramo y los días con respaldo documental.</label>
         <label>Respaldo<textarea name="partial_link_evidence" maxlength="500">{{ values.partial_link_evidence or '' }}</textarea></label>
       </details>
@@ -409,7 +411,7 @@
     salaryField.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  periodField.addEventListener("change", refreshSalarySuggestion);
+  {% if kind != "salary" %}periodField.addEventListener("change", refreshSalarySuggestion);{% endif %}
 })();
 </script>
 {% endif %}
