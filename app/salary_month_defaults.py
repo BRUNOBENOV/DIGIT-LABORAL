@@ -41,6 +41,13 @@ def salary_month_defaults(db, employee, month):
                   employment_period_id=selected.id if selected else None,
                   seniority_pending=bool(selected and selected.seniority_from is None),
                   expected_days=None, expected_hours=None)
+    if partial:
+        source = f"Vínculo laboral #{selected.id}" if selected else "Fechas registradas en el legajo"
+        values["partial_link_evidence"] = (
+            f"{source}: tramo del {start:%d/%m/%Y} al {end:%d/%m/%Y}. "
+            + (f"Propuesta de {paid} días remunerados (divisor 30). " if monthly else "")
+            + "Asistencia real y ajustes sujetos a revisión del operador."
+        )
     shift = profile.shift if profile else ""
     if monthly and daytime_shift(shift) and not (profile and has_night_schedule(profile.work_schedule)):
         try:
