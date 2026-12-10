@@ -608,31 +608,18 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 values["daily_rate"] = ""
         mixed_month=False
         if tipo == "salary":
-            from .employment_period_service import periods_for_employee, payroll_scope, period_salary_on
-            from .partial_month_salary import partial_interval
+            from .employment_period_service import periods_for_employee
             from .same_month_rehire import mixed_month_context
-            links=periods_for_employee(db,employee.id)
-            if links:
-                try:
-                    first=date.fromisoformat(str(values["month"])+"-01")
-                    last=first.replace(day=monthrange(first.year,first.month)[1])
-                    mixed_month=mixed_month_context(links,first,last)
-                    if mixed_month:
-                        selected=next(p for p in links if p.status in {"Vigente","Cerrado"} and p.admission_date==employee.admission_date and p.termination_date==employee.termination_date)
-                        base=period_salary_on(db,selected,max(first,selected.admission_date))
-                        if base is not None:
-                            values["salary"]=str(base)
-                    elif sum(p.status in {"Vigente","Cerrado"} for p in links)>1:
-                        selected=payroll_scope(db,employee,first,last,periods=links)
-                    else:
-                        selected=None
-                    if selected is not None:
-                        interval=partial_interval(selected,first,last)
-                        if interval:
-                            values.update(period_start=interval[0].isoformat(),period_end=interval[1].isoformat(),
-                                days_paid="",days_worked="")
-                except (ValueError,TypeError,StopIteration):
-                    pass
+            from .salary_month_defaults import salary_month_defaults
+            first=date.fromisoformat(str(values["month"])+"-01")
+            last=first.replace(day=monthrange(first.year,first.month)[1])
+            mixed_month=mixed_month_context(periods_for_employee(db,employee.id),first,last)
+            try:
+                proposed=salary_month_defaults(db,employee,values["month"])
+                values.update({key: proposed[key] for key in ("salary","period_start","period_end","days_paid")})
+                values["month_suggestion"]=proposed
+            except (ValueError,TypeError):
+                values.update(salary="0",days_paid="")
         if tipo=="salary" and mixed_month and calculation_id:
             raise HTTPException(409,"Mes mixto: abrí el recibo identificado por vínculo; no se reutiliza asistencia mensual.")
         if tipo == "salary" and not mixed_month and user.role in {"administrador", "contador", "auxiliar"}:
@@ -671,6 +658,11 @@ def salary_attendance_proposal(company_id: int, employee_id: int, period: str,
         raise HTTPException(404, "Funcionario no encontrado en la empresa seleccionada.")
     try:
         proposal = attendance_proposal(db, company.id, employee.id, period)
+        from .salary_month_defaults import salary_month_defaults
+        try:
+            proposal["month_suggestion"] = salary_month_defaults(db, employee, period)
+        except (ValueError,TypeError) as exc:
+            proposal["month_suggestion"] = {"error": str(exc), "salary": "0", "days_paid": ""}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return JSONResponse(proposal, headers=HEADERS)
