@@ -256,7 +256,7 @@ def validate_professional_period(db: Session, employee: Employee, data):
             validate_period_identity(selected,data)
             return selected
         if len(effective) > 1:
-            selected = payroll_scope(db, employee, start, end, periods=periods)
+            selected = payroll_scope(db, employee, start, end, periods=periods, ordinary_salary=True)
             from .partial_month_salary import verify_partial_salary
             verify_partial_salary(selected,start,end,data)
             if period_salary_on(db, selected, max(start,selected.admission_date)) is None:
@@ -315,7 +315,7 @@ def cancel_prepared_rehire(db: Session, *, employee_id: int, allowed_company_ids
     db.flush()
 
 
-def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, periods=None):
+def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, periods=None, ordinary_salary=False):
     """New payroll adapter: one effective link for the month, matching dossier.
 
     Unlike general legacy engines, the payroll salary is taken exclusively
@@ -338,7 +338,7 @@ def payroll_scope(db: Session, employee: Employee, start: date, end: date, *, pe
         return require_legacy_period_scope(db, employee, start, end, periods=periods)
     if selected.status != "Vigente" or employee.status != "Activo" or sum(p.status == "Vigente" for p in effective) != 1:
         raise ValueError("La nómina requiere conciliación de un único vínculo vigente.")
-    if selected.seniority_from is None:
+    if selected.seniority_from is None and not ordinary_salary:
         raise ValueError("La antigüedad del vínculo vigente requiere revisión.")
     if selected.employee_exit_id:
         record = db.get(EmployeeExit, selected.employee_exit_id)

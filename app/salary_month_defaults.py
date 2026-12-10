@@ -1,0 +1,60 @@
+"""Read-only salary form defaults for the selected effective employment interval."""
+from calendar import monthrange
+from datetime import date, timedelta
+from sqlalchemy import select
+from .models import EmployeeComplianceProfile
+from .employment_period_service import periods_for_employee, payroll_scope, period_salary_on
+from .same_month_rehire import mixed_month_context
+from .salary_history import salary_for_period
+from .payroll_calendar import monthly_profile_candidate, daytime_shift, has_night_schedule, standard_schedule_proposal
+
+
+def salary_month_defaults(db, employee, month):
+    first = date.fromisoformat(month + "-01")
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    links = periods_for_employee(db, employee.id)
+    effective = [p for p in links if p.status in {"Vigente", "Cerrado"}]
+    selected = None
+    if len(effective) > 1:
+        if mixed_month_context(links, first, last):
+            selected = next((p for p in effective if p.admission_date == employee.admission_date and p.termination_date == employee.termination_date), None)
+            if not selected:
+                raise ValueError("Mes mixto sin vínculo actual identificado.")
+        else:
+            selected = payroll_scope(db, employee, first, last, periods=links, ordinary_salary=True)
+    start = max(first, selected.admission_date if selected else employee.admission_date)
+    end = min(last, (selected.termination_date if selected else employee.termination_date) or last)
+    if start > end:
+        raise ValueError("El funcionario no tiene vínculo efectivo en este mes.")
+    if selected:
+        salary = period_salary_on(db, selected, start)
+    else:
+        salary, _ = salary_for_period(db, employee, first, last)
+    profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id == employee.id))
+    monthly = monthly_profile_candidate(employee, profile) and "parcial" not in str(employee.contract_type or "").casefold()
+    partial = start != first or end != last
+    # Same commercial-month bound as verify_partial_salary. It is a suggestion,
+    # not evidence of remuneration or attendance; the user reviews the value.
+    paid = min(30, (end-start).days+1+max(0,30-last.day)) if partial else 30
+    values = dict(salary=str(salary or 0), period_start=start.isoformat(), period_end=end.isoformat(),
+                  days_paid=str(paid) if monthly else "", partial=partial,
+                  employment_period_id=selected.id if selected else None,
+                  seniority_pending=bool(selected and selected.seniority_from is None),
+                  expected_days=None, expected_hours=None)
+    shift = profile.shift if profile else ""
+    if monthly and daytime_shift(shift) and not (profile and has_night_schedule(profile.work_schedule)):
+        try:
+            proposal, _ = standard_schedule_proposal(month, profile, shift, "legajo")
+            holidays = {d for d, _ in proposal["holidays"]}
+            days = hours = 0
+            cursor = start
+            while cursor <= end:
+                duration = proposal["daily"] if cursor.weekday() < 5 else proposal["saturday"] if cursor.weekday() == 5 else 0
+                if duration and cursor.isoformat() not in holidays:
+                    days += 1
+                    hours += duration
+                cursor += timedelta(days=1)
+            values.update(expected_days=days, expected_hours=hours)
+        except (ValueError, TypeError):
+            pass
+    return values

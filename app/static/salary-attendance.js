@@ -100,9 +100,30 @@
       field('attendance_source_sha256').value = proposal.fingerprint || '';
       inherited = Object.fromEntries(names.map(name => [name, String(proposal.values?.[name] ?? '')]));
       for (const name of names) assign(name, inherited[name]);
-      if (!proposal.available) suggestFullMonthDates();
+      const suggestion = proposal.month_suggestion;
+      if (suggestion) {
+        for (const name of ['salary','days_paid']) {
+          if (field(name)) field(name).value = suggestion[name] ?? '';
+        }
+        for (const name of ['period_start','period_end']) {
+          if (!inherited[name]) assign(name, suggestion[name] ?? '');
+        }
+        for (const [name,key] of [['days_worked','expected_days'],['hours_worked','expected_hours']]) {
+          if (field(name)) field(name).placeholder = suggestion[key] == null ? '' : String(suggestion[key]) + ' previstas';
+        }
+        const partial = field('partial_link_reviewed'), evidence = field('partial_link_evidence');
+        if (partial) partial.checked = false;
+        if (evidence) evidence.value = '';
+        const hint = form.querySelector('[data-month-suggestion]');
+        if (hint) {
+          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Confirmá asistencia real y ajustes.');
+          hint.hidden = false;
+        }
+        const salaryHint = document.getElementById('salary-history-hint');
+        if (salaryHint) { salaryHint.hidden = Number(suggestion.salary) > 0; if (!salaryHint.hidden) salaryHint.textContent = suggestion.error || 'Sin salario fechado para el mes; verificá la base.'; }
+      } else if (!proposal.available) suggestFullMonthDates();
       status.textContent = proposal.available ? 'Asistencia del cálculo aprobado #' + proposal.calculation_id + ' · ' + proposal.period + '. Completá solo los datos faltantes.'
-        : 'Sin cálculo aprobado para el mes seleccionado. Se propone el primer y último día del mes; revisá las fechas reales y la asistencia.';
+        : 'Sin cálculo aprobado para el mes seleccionado. Revisá las fechas del vínculo y completá la asistencia real.';
     } catch (error) {
       if (request !== sequence) return;
       manual.checked = true;

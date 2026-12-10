@@ -41,3 +41,26 @@ def test_professional_current_link_salary_and_settlement_adapter(web_case):
     with pytest.raises(ValueError):
         validate_professional_period(db,worker,data|{"employee_exit_id":str(old.employee_exit_id)})
     assert first.approved_amount==900000
+
+
+def test_current_salary_month_prefill_with_unresolved_seniority(web_case):
+    from app.salary_month_defaults import salary_month_defaults
+    from app.models import EmploymentPeriodSalary
+    db, company, worker, other, first = closed_worker(web_case)
+    proposal(db,company,worker)
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.status="Vigente"
+    new.seniority_from=None
+    worker.status="Activo"
+    worker.admission_date=new.admission_date
+    worker.termination_date=None
+    db.commit()
+    expected = db.query(EmploymentPeriodSalary).filter_by(employment_period_id=new.id).one().amount
+    values=salary_month_defaults(db,worker,new.admission_date.strftime("%Y-%m"))
+    assert values["salary"]==str(expected)
+    assert values["period_start"]==new.admission_date.isoformat()
+    assert values["seniority_pending"]
+    assert validate_professional_period(db,worker,{"kind":"salary","month":"2026-03"}).id==new.id
+    with pytest.raises(ValueError):
+        validate_professional_period(db,worker,{"kind":"salary","month":"2025-12"})
