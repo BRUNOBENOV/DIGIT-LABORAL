@@ -7,6 +7,7 @@ import re
 
 from sqlalchemy import select
 from .models import EmployeeComplianceProfile
+from .national_holidays import national_holidays
 
 HOLIDAYS_2026 = {
     date(2026, 1, 1): "Año Nuevo",
@@ -30,8 +31,7 @@ HOLIDAYS_2026 = {
 def calendar_proposal(period, daily=8, weekly=48):
     start = date.fromisoformat(period + "-01")
     end = date(start.year, start.month, monthrange(start.year, start.month)[1])
-    if start.year != 2026:
-        raise ValueError("Calendario anual aún no verificado.")
+    holidays_for_year = HOLIDAYS_2026 if start.year == 2026 else national_holidays(start.year)
     if not (1 <= daily <= 8 and 5 * daily <= weekly <= 6 * daily <= 48):
         raise ValueError("Distribución semanal no estándar; revisar horario.")
     days = hours = sundays = 0
@@ -40,8 +40,8 @@ def calendar_proposal(period, daily=8, weekly=48):
         day = start + timedelta(days=offset)
         if day.weekday() == 6:
             sundays += 1
-        if day in HOLIDAYS_2026:
-            holidays.append((day.isoformat(), HOLIDAYS_2026[day]))
+        if day in holidays_for_year:
+            holidays.append((day.isoformat(), holidays_for_year[day]))
             continue
         duration = daily if day.weekday() < 5 else weekly - 5 * daily if day.weekday() == 5 else 0
         if duration > 0:
@@ -49,7 +49,8 @@ def calendar_proposal(period, daily=8, weekly=48):
             hours += duration
     return dict(start=start.isoformat(), end=end.isoformat(), days=days, paid=30,
                 hours=hours, sundays=sundays, holidays=holidays, daily=daily, weekly=weekly,
-                saturday=weekly - 5 * daily)
+                saturday=weekly - 5 * daily,
+                calendar_notice=("Calendario base de Ley 7544/2025; sujeto a decretos de traslado o feriados adicionales." if start.year >= 2027 else ""))
 
 
 def monthly_salary_type(value):
