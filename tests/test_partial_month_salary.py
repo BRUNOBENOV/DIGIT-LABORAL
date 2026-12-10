@@ -176,3 +176,32 @@ def test_partial_evidence_accepts_numeric_zero_but_rejects_missing_or_boolean_da
         for value in (None,"",False,True,"NaN"):
             with pytest.raises(ValueError):
                 verify_partial_salary(period,first,last,data|{field:value})
+
+
+def test_november_second_month_defaults(web_case):
+    from app.salary_month_defaults import salary_month_defaults
+    from app.models import EmployeeComplianceProfile
+    db, company, worker, _, settlement = closed_worker(web_case)
+    proposal(db,company,worker,new_admission=date(2026,11,2))
+    db.commit()
+    old,new=periods_for_employee(db,worker.id)
+    new.status="Vigente"
+    worker.status="Activo"
+    worker.admission_date=new.admission_date
+    worker.termination_date=None
+    worker.payment_frequency="Mensual"
+    profile=db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile=EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift="Diurno"
+    profile.salary_type="Mensual"
+    profile.daily_hours=8
+    profile.weekly_hours=48
+    profile.work_schedule=""
+    db.commit()
+    v=salary_month_defaults(db,worker,"2026-11")
+    assert (v["period_start"],v["period_end"],v["days_paid"])==("2026-11-02","2026-11-30","29")
+    assert (v["expected_days"],v["expected_hours"])==(25,200)
+    assert v["partial"] and v["seniority_pending"]
+    assert settlement.approved_amount==900000
