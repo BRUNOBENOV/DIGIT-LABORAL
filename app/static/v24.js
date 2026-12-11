@@ -77,45 +77,6 @@
     sync();
   });
 
-  // Vacation reference from art. 218. It is a suggestion/control: the server
-  // validates the final value and records deviations for professional review.
-  const vacationForm = document.querySelector('#vacationFormV24');
-  if (vacationForm) {
-    const employee = vacationForm.querySelector('[name="employee_id"]');
-    const year = vacationForm.querySelector('[name="period_year"]');
-    const entitled = vacationForm.querySelector('[name="entitled_days"]');
-    const reference = document.querySelector('#vacationLegalReference');
-    let manual = false;
-    const yearsAt = (admission, asOf) => {
-      let years = asOf.getUTCFullYear() - admission.getUTCFullYear();
-      const anniversaryPassed = (asOf.getUTCMonth() > admission.getUTCMonth()) ||
-        (asOf.getUTCMonth() === admission.getUTCMonth() && asOf.getUTCDate() >= admission.getUTCDate());
-      if (!anniversaryPassed) years -= 1;
-      return Math.max(0, years);
-    };
-    const update = () => {
-      const option = employee?.selectedOptions?.[0];
-      const admissionText = option?.dataset.admission || '';
-      const periodYear = Number.parseInt(year?.value || '', 10);
-      if (!admissionText || !periodYear) return;
-      const admission = new Date(`${admissionText}T00:00:00Z`);
-      const asOf = new Date(Date.UTC(periodYear, 11, 31));
-      const years = yearsAt(admission, asOf);
-      const days = years < 1 ? 0 : (years <= 5 ? 12 : (years <= 10 ? 18 : 30));
-      if (entitled && !manual) entitled.value = String(days);
-      if (reference) {
-        reference.textContent = years < 1
-          ? 'Referencia art. 218: todavía no completa un año al cierre del periodo. Revisá el derecho proporcional o el régimen aplicable.'
-          : `Referencia art. 218: ${days} días por ${years} año(s) de antigüedad al cierre del periodo. Podés modificarlo si existe una condición más favorable o un caso especial.`;
-        reference.classList.toggle('warning', years < 1);
-      }
-    };
-    entitled?.addEventListener('input', () => { manual = true; });
-    employee?.addEventListener('change', () => { manual = false; update(); });
-    year?.addEventListener('input', () => { manual = false; update(); });
-    update();
-  }
-
   // Clear query-string feedback after it has been rendered so refreshing does
   // not repeat stale success/error notices.
   const params = new URLSearchParams(location.search);

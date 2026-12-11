@@ -55,6 +55,7 @@ def proposal(db, employee, year, today, *, start=None, end=None, quantity=None,
     if control["historical_count"]:
         warnings.append("Existen antecedentes históricos; verificar saldo antes de una nueva concesión.")
     legal = period["legal_days"] if period else 0
+    acquired_years = year - employee.admission_date.year if period and period['acquired'] else None
     # The legal reference is not a certified balance of unreconciled history.
     available = max(0, max(legal, period["granted"])-period["used"]-period["scheduled"]) if period and not control.get("period_error") else 0
     if not legal:
@@ -96,6 +97,9 @@ def proposal(db, employee, year, today, *, start=None, end=None, quantity=None,
         if base is not None:
             amount = int((base*days*factor).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     return dict(year=year, legal_days=legal, available=available,
+                admission=employee.admission_date.isoformat(), acquired_years=acquired_years,
+                entitlement_pending=bool(control.get('period_error')),
+                historical_count=control['historical_count'],
                 period_from=(anniversary(period["acquired"],years=-1).isoformat() if period and period["acquired"] else None),
                 acquired=period["acquired"].isoformat() if period and period["acquired"] else None,
                 deadline=period["deadline"].isoformat() if period and period["deadline"] else None,

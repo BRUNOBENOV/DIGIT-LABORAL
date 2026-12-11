@@ -52,3 +52,24 @@ def test_vacation_proposal_and_linked_reop_draft(web_case):
     detail=client.get(response.headers["location"])
     assert detail.status_code==200
     assert "Abrir formulario REOP" in detail.text
+
+
+def test_vacation_entitlement_without_dates_uses_acquired_anniversary(web_case,monkeypatch):
+    client,db,_,company,worker,_=web_case
+    worker.admission_date=date(2021,2,1)
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,11))
+    params={"employee_id":worker.id,"period_year":2026}
+    response=client.get("/api/vacations/proposal",params=params)
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert result["admission"]=="2021-02-01"
+    assert result["acquired"]=="2026-02-01"
+    assert result["acquired_years"]==5
+    assert result["legal_days"]==12 and result["available"]==12
+    assert result["days"] is None and result["amount"] is None
+    future=client.get("/api/vacations/proposal",params=params|{"period_year":2027}).json()
+    assert future["legal_days"]==0 and future["available"]==0
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2027,2,1))
+    future=client.get("/api/vacations/proposal",params=params|{"period_year":2027}).json()
+    assert future["acquired_years"]==6 and future["legal_days"]==18
