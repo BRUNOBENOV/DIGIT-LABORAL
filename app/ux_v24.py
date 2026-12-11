@@ -238,9 +238,10 @@ async def create_vacation_v24(
     suggestion = vacation_entitlement_days(employee.admission_date, reference_date)
     entitled_raw = _clean(form.get("entitled_days"), 10)
     used_raw = _clean(form.get("used_days"), 10)
+    automatic_usage = _clean(form.get("used_days_auto"), 10) == "on"
     try:
         entitled_days = int(entitled_raw) if entitled_raw else int(suggestion.value)
-        used_days = int(used_raw) if used_raw else 0
+        used_days = int(used_raw) if used_raw and not automatic_usage else 0
     except ValueError:
         return _error("/app/vacations", "Ingresá cantidades enteras para los días concedidos y utilizados.", "vacationModal")
     if entitled_days > 365 or used_days > 365:
@@ -271,7 +272,7 @@ async def create_vacation_v24(
     if status_value != "Completada" and used_days:
         return _error("/app/vacations", "Solo las vacaciones completadas pueden registrar días ya utilizados.", "vacationModal")
     if status_value == "Completada":
-        if _clean(form.get("used_days_auto"), 10) == "on" or not used_raw:
+        if automatic_usage or not used_raw:
             from .vacation_planning import calendar_range
             try:
                 used_days = calendar_range(start_date, end_date)["days"]
