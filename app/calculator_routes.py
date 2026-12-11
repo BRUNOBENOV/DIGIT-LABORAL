@@ -188,6 +188,17 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                                    for k in request.query_params))
     private = private_context(db, user, values if values is not None else {},
                               include_history=not fast_salary) if user else {}
+    if kind == "salary" and private.get("employee") and values is not None:
+        # Reconstruct the actual interval on error/result pages without
+        # replacing the operator's entered amounts or attendance.
+        from .salary_month_defaults import salary_month_defaults
+        try:
+            suggestion = salary_month_defaults(db, private["employee"], str(values.get("month") or ""))
+            values["month_suggestion"] = suggestion
+            if suggestion["partial"] and not values.get("partial_link_evidence"):
+                values["partial_link_evidence"] = suggestion.get("partial_link_evidence", "")
+        except (ValueError, TypeError):
+            pass
     ctx = context(kind, values)
     if kind == "settlement" and private:
         ctx["groups"], ctx["quick_steps"] = deepcopy(ctx["groups"]), deepcopy(ctx["quick_steps"])
@@ -402,6 +413,8 @@ def calculate_scoped(data, db, scoped):
     if data.get("employment_period_id") and scoped.get("employee"):
         result["employment_period_id"] = int(data["employment_period_id"])
         result["facts"].append({"label":"Vínculo laboral","value":f"#{data['employment_period_id']}"})
+    if data.get("kind") == "salary" and data.get("forecast_prefilled") == "on":
+        result["notes"].append("Jornadas y horas precargadas desde el calendario, editables por el operador. El borrador no acredita asistencia ni pago; revisar antes de aprobar.")
     if partial_evidence:
         result["partial_link_provenance"]=partial_evidence
         result["facts"].append({"label":"Tramo laboral verificado","value":partial_evidence["start"]+" a "+partial_evidence["end"]})
@@ -734,13 +747,6 @@ async def professional_calculate(request: Request, user: User = Depends(core.req
     return page(request, data["kind"], data, result=result, db=db, user=user)
 
 
-def verify_prefilled_attendance(data):
-    """A proposed calendar is not a declaration until the operator reviews it."""
-    if data.get("kind") == "salary" and data.get("forecast_prefilled") == "on":
-        if data.get("forecast_reviewed") != "on" and data.get("partial_link_reviewed") != "on":
-            raise CalculationError("Confirmá que las jornadas y horas precargadas coinciden con la asistencia real.", "days_worked")
-
-
 async def download(result, fmt):
     if fmt not in {"pdf", "csv"}:
         raise HTTPException(404)
@@ -771,7 +777,6 @@ async def professional_export(request: Request, fmt: str, user: User = Depends(c
     data = await form_values(request)
     scoped = private_context(db, user, data, include_ui=False)
     try:
-        verify_prefilled_attendance(data)
         result = calculate_scoped(data, db, scoped)
         return await download(result, fmt)
     except CalculationError as exc:
@@ -846,7 +851,6 @@ async def save_calculation(request: Request,
     try:
         if not scoped["company"] or not scoped["employee"]:
             raise CalculationError("Seleccioná empresa y funcionario para guardar el cálculo.")
-        verify_prefilled_attendance(data)
         result = calculate_scoped(data, db, scoped)
         if result["net"] > 2147483647:
             raise CalculationError("Este monto supera el límite del historial actual; podés descargar el cálculo.")
