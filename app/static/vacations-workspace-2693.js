@@ -68,11 +68,26 @@
     const planning = form.querySelector("[data-vac-planning]");
     const reference = document.getElementById("vacationLegalReference");
     let sequence = 0, timer, calculated = null, previousAutoAmount = null;
-    let entitlementLoading = false, lastIdentity = "";
+    let entitlementLoading = false, lastIdentity = "", usageLoading = false;
+    const usageFlag = field("used_days_auto"), usageNote = form.querySelector("[data-vac-used-note]");
+    let manualUsage = false;
+    function resetUsage() {
+      manualUsage = false;
+      if (usageFlag) usageFlag.value = "on";
+      used.value = "0";
+      used.readOnly = status.value !== "Completada";
+      if (usageNote) usageNote.textContent = used.readOnly ? "Se registrará al completar el goce." : "Calculando según las fechas de goce…";
+    }
+    used?.addEventListener("input", () => {
+      if (status.value !== "Completada") return;
+      manualUsage = true;
+      if (usageFlag) usageFlag.value = "";
+      if (usageNote) usageNote.textContent = "Cantidad ajustada manualmente.";
+    });
     form.addEventListener("submit", event => {
-      if (entitlementLoading) {
+      if (entitlementLoading || (usageLoading && !manualUsage)) {
         event.preventDefault();
-        planning.textContent = "Esperá a que termine el cálculo del derecho anual.";
+        planning.textContent = "Esperá a que termine el cálculo automático.";
       }
     });
     const showPaid = () => {
@@ -86,6 +101,7 @@
     async function refreshPlanning(mode) {
       if (!planning || !field("employee_id")?.value || !field("period_year")?.value) {
         entitlementLoading = false;
+        usageLoading = false;
         return;
       }
       const version = ++sequence;
@@ -115,7 +131,19 @@
         }
         if (start.value && result.end && (!end.value || mode === "auto-end" || mode === "employee")) end.value=result.end;
         if (mode === "manual-end" && result.days !== null && result.days > 0) entitled.value=String(result.days);
-        if (status.value === "Completada" && result.days !== null && end.value && end.value <= new Date().toISOString().slice(0,10)) used.value=String(Math.min(Number(entitled.value),result.days));
+        usageLoading = false;
+        used.readOnly = status.value !== "Completada";
+        if (used.readOnly) {
+          used.value = "0";
+          if (usageNote) usageNote.textContent = result.days > 0 && status.value === "Aprobada"
+            ? result.days + " días programados; se computarán al completar el goce."
+            : "Se registrará al completar el goce.";
+        } else if (!manualUsage) {
+          used.value = result.completed_days == null ? "0" : String(result.completed_days);
+          if (usageNote) usageNote.textContent = result.completed_days == null
+            ? "Indicá un intervalo finalizado."
+            : "Calculado según el calendario; editable si hubo interrupciones o régimen especial.";
+        }
         calculated=result.amount;
         showPaid();
         const gs=n=>Number(n).toLocaleString("es-PY");
@@ -125,7 +153,7 @@
           (result.warnings.length?" · "+result.warnings.join(" "):"");
         update();
       } catch (error) {
-        if (version===sequence) { calculated=null; entitlementLoading=false; planning.textContent=error.message; }
+        if (version===sequence) { calculated=null; entitlementLoading=false; usageLoading=false; planning.textContent=error.message; if (usageNote && !manualUsage && status.value === "Completada") usageNote.textContent="No se pudo calcular; revisá las fechas o ajustá la cantidad."; }
       }
     }
     function schedule(mode) {
@@ -143,14 +171,17 @@
         if (planning) planning.textContent = entitlementLoading ? "Consultando legajo y movimientos…" : "Seleccioná el funcionario para calcular su derecho anual.";
         update();
       }
+      usageLoading = status.value === "Completada" && Boolean(field("employee_id")?.value && field("period_year")?.value && start.value);
       timer=setTimeout(()=>refreshPlanning(mode),120);
     }
-    field("employee_id")?.addEventListener("change",()=>schedule("employee"));
-    ["input","change"].forEach(event=>field("period_year")?.addEventListener(event,()=>schedule("employee")));
-    [start,entitled].forEach(input=>input?.addEventListener("change",()=>schedule("auto-end")));
-    end?.addEventListener("change",()=>schedule("manual-end"));
-    [status,field("wage_category"),field("minimum_manual"),field("daily_rate")].forEach(input=>input?.addEventListener("change",()=>schedule("review")));
+    field("employee_id")?.addEventListener("change",()=>{resetUsage();schedule("employee");});
+    ["input","change"].forEach(event=>field("period_year")?.addEventListener(event,()=>{resetUsage();schedule("employee");}));
+    [start,entitled].forEach(input=>input?.addEventListener("change",()=>{resetUsage();schedule("auto-end");}));
+    end?.addEventListener("change",()=>{resetUsage();schedule("manual-end");});
+    status?.addEventListener("change",()=>{resetUsage();schedule("review");update();});
+    [field("wage_category"),field("minimum_manual"),field("daily_rate")].forEach(input=>input?.addEventListener("change",()=>schedule("review")));
     field("payment_date")?.addEventListener("change",showPaid);
+    resetUsage();
     if (field("employee_id")?.value) schedule("employee");
     update();
   };
