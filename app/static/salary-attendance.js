@@ -116,9 +116,9 @@
         for (const [name,key] of [['days_worked','expected_days'],['hours_worked','expected_hours']]) {
           if (field(name)) field(name).placeholder = suggestion[key] == null ? '' : String(suggestion[key]) + ' previstas';
         }
-        if (!proposal.available && suggestion.period_finished && suggestion.expected_hours != null) {
+        if (!proposal.available && suggestion.expected_days != null && suggestion.expected_hours != null) {
           for (const [name,key] of [["days_worked","expected_days"],["hours_worked","expected_hours"]]) {
-            if (field(name)) field(name).value = String(suggestion[key]);
+            if (field(name) && !field(name).value) field(name).value = String(suggestion[key]);
           }
           if (field("forecast_prefilled")) field("forecast_prefilled").value = "on";
         }
@@ -129,14 +129,14 @@
         if (partialPanel) { partialPanel.hidden = !suggestion.partial; partialPanel.open = Boolean(suggestion.partial); }
         const hint = form.querySelector('[data-month-suggestion]');
         if (hint) {
-          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Revisá las novedades y ajustá si corresponde.');
+          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.');
           hint.hidden = false;
         }
         const salaryHint = document.getElementById('salary-history-hint');
         if (salaryHint) { salaryHint.hidden = Number(suggestion.salary) > 0; if (!salaryHint.hidden) salaryHint.textContent = suggestion.error || 'Sin salario fechado para el mes; verificá la base.'; }
       } else if (!proposal.available) suggestFullMonthDates();
       status.textContent = proposal.available ? 'Asistencia del cálculo aprobado #' + proposal.calculation_id + ' · ' + proposal.period + '. Completá solo los datos faltantes.'
-        : 'Sin cálculo aprobado para el mes seleccionado. Revisá las fechas del vínculo y completá la asistencia real.';
+        : 'Sin cálculo aprobado para el mes seleccionado. Revisá los datos precargados y ajustá la asistencia si corresponde.';
     } catch (error) {
       if (request !== sequence) return;
       manual.checked = true;
