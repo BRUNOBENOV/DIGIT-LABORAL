@@ -10,11 +10,8 @@
   let inherited = Object.fromEntries(names.map(name => [name, field(name)?.value || '']));
   if (field('payment_method')?.hasAttribute('data-payment-defaulted')) inherited.payment_method = '';
   let sequence = 0, controller, pending = false;
-  const forecastReview = form.querySelector("[data-forecast-review]");
   function resetForecast() {
     if (field("forecast_prefilled")) field("forecast_prefilled").value = "";
-    if (field("forecast_reviewed")) field("forecast_reviewed").checked = false;
-    if (forecastReview) forecastReview.hidden = true;
   }
   function assign(name, value) {
     const input = field(name);
@@ -124,7 +121,6 @@
             if (field(name)) field(name).value = String(suggestion[key]);
           }
           if (field("forecast_prefilled")) field("forecast_prefilled").value = "on";
-          if (forecastReview) forecastReview.hidden = Boolean(suggestion.partial);
         }
         const partial = field('partial_link_reviewed'), evidence = field('partial_link_evidence');
         if (partial) partial.checked = false;
@@ -133,7 +129,7 @@
         if (partialPanel) { partialPanel.hidden = !suggestion.partial; partialPanel.open = Boolean(suggestion.partial); }
         const hint = form.querySelector('[data-month-suggestion]');
         if (hint) {
-          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Confirmá asistencia real y ajustes.');
+          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + '. Revisá las novedades y ajustá si corresponde.');
           hint.hidden = false;
         }
         const salaryHint = document.getElementById('salary-history-hint');
