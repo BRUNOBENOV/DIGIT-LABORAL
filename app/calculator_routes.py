@@ -72,7 +72,7 @@ async def form_values(request):
     if len(body) > 64000:
         raise HTTPException(413, "Formulario demasiado grande.")
     form = await request.form(max_files=0, max_fields=100)
-    data = {k: str(v) for k, v in form.items() if k != "csrf_token"}
+    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset"}}
     if data.get("kind") not in TITLES:
         raise HTTPException(422, "Tipo de cálculo inválido.")
     for group in GROUPS[data["kind"]]:
