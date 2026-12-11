@@ -231,3 +231,14 @@ def test_november_second_month_defaults(web_case, monkeypatch):
     assert api.status_code==200
     assert api.json()["month_suggestion"]["partial_link_evidence"]==v["partial_link_evidence"]
     assert settlement.approved_amount==900000
+
+
+def test_prefilled_attendance_requires_review_before_save_or_export():
+    from app.calculator_routes import verify_prefilled_attendance
+    from app.labor_calculator import CalculationError
+    data={"kind":"salary","forecast_prefilled":"on","days_worked":"25","hours_worked":"200"}
+    with pytest.raises(CalculationError,match="coinciden con la asistencia real"):
+        verify_prefilled_attendance(data)
+    verify_prefilled_attendance(data|{"forecast_reviewed":"on"})
+    verify_prefilled_attendance(data|{"partial_link_reviewed":"on"})
+    verify_prefilled_attendance(data|{"forecast_prefilled":""})
