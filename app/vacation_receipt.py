@@ -9,11 +9,11 @@ from .logo_presentation import prepare_company_logo
 
 
 def company_logo(company):
-    b = company.branding
+    b = getattr(company,"branding",None)
     if not b:
         return None
-    return prepare_company_logo(b.logo_bytes,fit=b.logo_fit,scale=b.logo_scale,
-        alignment=b.logo_alignment,background=b.logo_background,purpose="letterhead")
+    return prepare_company_logo(getattr(b,"logo_bytes",None),fit=getattr(b,"logo_fit","contain"),scale=getattr(b,"logo_scale",100),
+        alignment=getattr(b,"logo_alignment","center"),background=getattr(b,"logo_background","white"),purpose="letterhead")
 
 
 def vacation_pdf(item, period_context, payload):
