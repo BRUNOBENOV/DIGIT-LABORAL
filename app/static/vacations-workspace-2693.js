@@ -64,6 +64,57 @@
         form.reportValidity();
       }
     });
+    const field = name => form.elements.namedItem(name);
+    const planning = form.querySelector("[data-vac-planning]");
+    let sequence = 0, timer, calculated = null, previousAutoAmount = null;
+    const showPaid = () => {
+      const paid = field("paid_amount"), date = field("payment_date");
+      if (paid && date?.value && calculated !== null &&
+          (!paid.value || paid.value === previousAutoAmount)) {
+        paid.value = String(calculated);
+        previousAutoAmount = paid.value;
+      }
+    };
+    async function refreshPlanning(mode) {
+      if (!planning || !field("employee_id")?.value || !field("period_year")?.value) return;
+      const version = ++sequence;
+      const params = new URLSearchParams({employee_id:field("employee_id").value,
+        period_year:field("period_year").value,category:field("wage_category")?.value || "general_day",
+        minimum_manual:field("minimum_manual")?.value || "0",daily_rate:field("daily_rate")?.value || "0"});
+      if (start.value) params.set("start_date",start.value);
+      if (end.value && mode !== "auto-end") params.set("end_date",end.value);
+      if (Number(entitled.value)>0 && mode !== "employee") params.set("quantity",entitled.value);
+      try {
+        const response = await fetch("/api/vacations/proposal?"+params,{credentials:"same-origin"});
+        const result = await response.json();
+        if (version !== sequence) return;
+        if (!response.ok) throw Error(result.detail || "No se pudo obtener la propuesta.");
+        if (mode === "employee" && result.available > 0) entitled.value = String(result.available);
+        if (start.value && result.end && (!end.value || mode === "auto-end" || mode === "employee")) end.value=result.end;
+        if (mode === "manual-end" && result.days !== null && result.days > 0) entitled.value=String(result.days);
+        if (status.value === "Completada" && result.days !== null && end.value && end.value <= new Date().toISOString().slice(0,10)) used.value=String(Math.min(Number(entitled.value),result.days));
+        calculated=result.amount;
+        showPaid();
+        const gs=n=>Number(n).toLocaleString("es-PY");
+        planning.textContent="Derecho: "+result.legal_days+" días · Saldo de referencia: "+result.available+
+          (result.days===null?"":" · Goce: "+result.days+" días hábiles")+
+          (result.amount===null?"":" · Remuneración bruta prevista: Gs. "+gs(result.amount)+(result.factor===2?" (doble)":""))+
+          (result.warnings.length?" · "+result.warnings.join(" "):"");
+        update();
+      } catch (error) {
+        if (version===sequence) { calculated=null; planning.textContent=error.message; }
+      }
+    }
+    function schedule(mode) {
+      sequence++; clearTimeout(timer);
+      timer=setTimeout(()=>refreshPlanning(mode),120);
+    }
+    ["employee_id","period_year"].forEach(name=>field(name)?.addEventListener("change",()=>schedule("employee")));
+    [start,entitled].forEach(input=>input?.addEventListener("change",()=>schedule("auto-end")));
+    end?.addEventListener("change",()=>schedule("manual-end"));
+    [status,field("wage_category"),field("minimum_manual"),field("daily_rate")].forEach(input=>input?.addEventListener("change",()=>schedule("review")));
+    field("payment_date")?.addEventListener("change",showPaid);
+    if (field("employee_id")?.value) schedule("employee");
     update();
   };
   if (document.readyState === "loading")
