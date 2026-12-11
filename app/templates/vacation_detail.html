@@ -14,6 +14,15 @@
     <a class="btn ghost" href="/app/employees/{{ employee.id }}">Expediente del funcionario</a>
     <a class="btn ghost" href="/app/calculations?tipo=vacation&amp;company_id={{ company.id }}&amp;employee_id={{ employee.id }}">Abrir calculadora</a>
   </nav>
+  {% if can_cancel and user.role in ["administrador","contador"] %}
+  <details class="panel" id="vacation-remove"><summary>Eliminar / anular movimiento</summary>
+    <p>Retira este registro del control vigente y anula su borrador REOP si existe. Conserva el movimiento cancelado en el historial.</p>
+    <form method="post" action="/app/vacations/{{ item.id }}/cancel">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn danger" type="submit">Anular registro</button>
+    </form>
+  </details>
+  {% endif %}
   <section class="panel vac-detail-panel" aria-label="Datos del movimiento">
     <h2>Identificación y estado</h2>
     <div class="vac-detail-grid">
@@ -77,8 +86,8 @@
       <dl><dt>Observación</dt><dd>{{ item.notes or "—" }}</dd></dl>
     </div>
     {% if not item.paid_amount or not item.payment_date or not reop_payload.get("applicant") or not reop_payload.get("notice_date") %}<p class="vac-detail-note">Completá los datos reales pendientes antes de presentar. La propuesta no acredita pago.</p>{% endif %}
-    <a class="btn primary" href="https://regobpat.mtess.gov.py/vacaciones_add.php" target="_blank" rel="noopener noreferrer">Abrir formulario REOP</a>
-    <p>Usá los datos de este registro en REOP. Todavía no se envían ni se rellenan automáticamente en el portal externo.</p>
+    {% if reop_event.status != "Anulado" and item.status not in ["Cancelada","Anulada","Rechazada"] %}<a class="btn primary" href="https://regobpat.mtess.gov.py/vacaciones_add.php" target="_blank" rel="noopener noreferrer">Abrir formulario REOP</a>
+    <p>Usá los datos de este registro en REOP. Todavía no se envían ni se rellenan automáticamente en el portal externo.</p>{% endif %}
     {% else %}<p>No existe una comunicación vinculada para este movimiento.</p>{% endif %}
   </section>
 </div>
