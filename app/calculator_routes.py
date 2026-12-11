@@ -635,6 +635,12 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 values["payment_method_defaulted"] = "1"
             if is_daily and str(values.get("days_worked") or "").strip():
                 values["days_paid"] = str(values["days_worked"])
+        if tipo == "salary" and not values.get("attendance_source_id"):
+            suggestion = values.get("month_suggestion") or {}
+            if suggestion.get("period_finished") and suggestion.get("expected_hours") is not None:
+                for field, key in (("days_worked", "expected_days"), ("hours_worked", "expected_hours")):
+                    values[field] = str(suggestion[key])
+                values["forecast_prefilled"] = "on"
         if tipo == "settlement":
             from .employment_period_service import periods_for_employee
             effective_links = [p for p in periods_for_employee(db, employee.id) if p.status in {"Vigente", "Cerrado"}]
@@ -728,6 +734,13 @@ async def professional_calculate(request: Request, user: User = Depends(core.req
     return page(request, data["kind"], data, result=result, db=db, user=user)
 
 
+def verify_prefilled_attendance(data):
+    """A proposed calendar is not a declaration until the operator reviews it."""
+    if data.get("kind") == "salary" and data.get("forecast_prefilled") == "on":
+        if data.get("forecast_reviewed") != "on" and data.get("partial_link_reviewed") != "on":
+            raise CalculationError("Confirmá que las jornadas y horas precargadas coinciden con la asistencia real.", "days_worked")
+
+
 async def download(result, fmt):
     if fmt not in {"pdf", "csv"}:
         raise HTTPException(404)
@@ -758,6 +771,7 @@ async def professional_export(request: Request, fmt: str, user: User = Depends(c
     data = await form_values(request)
     scoped = private_context(db, user, data, include_ui=False)
     try:
+        verify_prefilled_attendance(data)
         result = calculate_scoped(data, db, scoped)
         return await download(result, fmt)
     except CalculationError as exc:
@@ -832,6 +846,7 @@ async def save_calculation(request: Request,
     try:
         if not scoped["company"] or not scoped["employee"]:
             raise CalculationError("Seleccioná empresa y funcionario para guardar el cálculo.")
+        verify_prefilled_attendance(data)
         result = calculate_scoped(data, db, scoped)
         if result["net"] > 2147483647:
             raise CalculationError("Este monto supera el límite del historial actual; podés descargar el cálculo.")

@@ -10,16 +10,12 @@
   let inherited = Object.fromEntries(names.map(name => [name, field(name)?.value || '']));
   if (field('payment_method')?.hasAttribute('data-payment-defaulted')) inherited.payment_method = '';
   let sequence = 0, controller, pending = false;
-  const applyForecast = form.querySelector("[data-apply-forecast]");
-  applyForecast?.addEventListener("click", () => {
-    if (pending || applyForecast.hidden || !applyForecast.dataset.days || !applyForecast.dataset.hours) return;
-    for (const [name,key] of [["days_worked","days"],["hours_worked","hours"]]) {
-      const input = field(name);
-      if (input && !input.readOnly && !input.value) input.value = applyForecast.dataset[key];
-    }
-    applyForecast.hidden = true;
-    form.dispatchEvent(new Event("input", {bubbles:true}));
-  });
+  const forecastReview = form.querySelector("[data-forecast-review]");
+  function resetForecast() {
+    if (field("forecast_prefilled")) field("forecast_prefilled").value = "";
+    if (field("forecast_reviewed")) field("forecast_reviewed").checked = false;
+    if (forecastReview) forecastReview.hidden = true;
+  }
   function assign(name, value) {
     const input = field(name);
     if (!input) return;
@@ -91,7 +87,7 @@
     inherited = Object.fromEntries(names.map(name => [name, '']));
     for (const name of names) assign(name, '');
     for (const name of ["days_worked","hours_worked"]) if (field(name)) field(name).placeholder = "";
-    if (applyForecast) applyForecast.hidden = true;
+    resetForecast();
     syncBrowserPeriod();
     suggestFullMonthDates();
     if (!month.value || !field('company_id')?.value || !field('employee_id')?.value) {
@@ -123,10 +119,12 @@
         for (const [name,key] of [['days_worked','expected_days'],['hours_worked','expected_hours']]) {
           if (field(name)) field(name).placeholder = suggestion[key] == null ? '' : String(suggestion[key]) + ' previstas';
         }
-        if (applyForecast) {
-          applyForecast.dataset.days = suggestion.expected_days ?? "";
-          applyForecast.dataset.hours = suggestion.expected_hours ?? "";
-          applyForecast.hidden = !suggestion.period_finished || suggestion.expected_hours == null || Boolean(field("days_worked")?.value && field("hours_worked")?.value);
+        if (!proposal.available && suggestion.period_finished && suggestion.expected_hours != null) {
+          for (const [name,key] of [["days_worked","expected_days"],["hours_worked","expected_hours"]]) {
+            if (field(name)) field(name).value = String(suggestion[key]);
+          }
+          if (field("forecast_prefilled")) field("forecast_prefilled").value = "on";
+          if (forecastReview) forecastReview.hidden = Boolean(suggestion.partial);
         }
         const partial = field('partial_link_reviewed'), evidence = field('partial_link_evidence');
         if (partial) partial.checked = false;
