@@ -90,6 +90,12 @@
         planning.textContent = "Esperá a que termine el cálculo automático.";
       }
     });
+    const calculatedField = form.querySelector("[data-vac-calculated-amount]");
+    const calculatedNote = form.querySelector("[data-vac-calculated-note]");
+    function showCalculation(result) {
+      if (calculatedField) calculatedField.value = result?.amount == null ? "" : String(result.amount);
+      if (calculatedNote) calculatedNote.textContent = result?.amount == null ? "Importe de la liquidación, aunque todavía no se haya pagado." : result.factor === 2 ? "Incluye remuneración doble por otorgamiento tardío; revisá las excepciones documentadas." : "Remuneración ordinaria calculada; no acredita pago.";
+    }
     const showPaid = () => {
       const paid = field("paid_amount"), date = field("payment_date");
       if (paid && date?.value && calculated !== null &&
@@ -145,6 +151,7 @@
             : "Calculado según el calendario; editable si hubo interrupciones o régimen especial.";
         }
         calculated=result.amount;
+        showCalculation(result);
         showPaid();
         const gs=n=>Number(n).toLocaleString("es-PY");
         planning.textContent="Derecho: "+result.legal_days+" días · Saldo de referencia: "+result.available+
@@ -153,11 +160,16 @@
           (result.warnings.length?" · "+result.warnings.join(" "):"");
         update();
       } catch (error) {
-        if (version===sequence) { calculated=null; entitlementLoading=false; usageLoading=false; planning.textContent=error.message; if (usageNote && !manualUsage && status.value === "Completada") usageNote.textContent="No se pudo calcular; revisá las fechas o ajustá la cantidad."; }
+        if (version===sequence) { calculated=null; showCalculation(null); entitlementLoading=false; usageLoading=false; planning.textContent=error.message; if (usageNote && !manualUsage && status.value === "Completada") usageNote.textContent="No se pudo calcular; revisá las fechas o ajustá la cantidad."; }
       }
     }
     function schedule(mode) {
       sequence++; clearTimeout(timer);
+      calculated = null;
+      showCalculation(null);
+      const paid = field("paid_amount");
+      if (paid && previousAutoAmount !== null && paid.value === previousAutoAmount) paid.value = "";
+      previousAutoAmount = null;
       const identity = [field("employee_id")?.value,field("period_year")?.value].join(":");
       if (identity !== lastIdentity || entitlementLoading) mode = "employee";
       if (mode === "employee") {
@@ -180,7 +192,11 @@
     end?.addEventListener("change",()=>{resetUsage();schedule("manual-end");});
     status?.addEventListener("change",()=>{resetUsage();schedule("review");update();});
     [field("wage_category"),field("minimum_manual"),field("daily_rate")].forEach(input=>input?.addEventListener("change",()=>schedule("review")));
-    field("payment_date")?.addEventListener("change",showPaid);
+    field("payment_date")?.addEventListener("change",()=>{
+      const paid = field("paid_amount");
+      if (!field("payment_date").value && paid && paid.value === previousAutoAmount) { paid.value = ""; previousAutoAmount = null; }
+      showPaid();
+    });
     resetUsage();
     if (field("employee_id")?.value) schedule("employee");
     update();
