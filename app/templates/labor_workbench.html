@@ -46,11 +46,11 @@
       {% if private and kind == 'salary' %}
       {% set ms = values.get("month_suggestion") or {} %}
       <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Confirmá asistencia real y ajustes.{% endif %}</p>
-      <details class="panel" {% if values.partial_link_reviewed or ms.partial %}open{% endif %}>
-        <summary>Respaldo de salario en vínculo parcial</summary>
-        <p>Solo para el mes parcial de un vínculo laboral registrado. Las fechas y días remunerados se sugieren según el vínculo. Confirmá las jornadas reales y el respaldo antes de guardar.</p>
-        <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo el tramo y los días con respaldo documental.</label>
-        <label>Respaldo<textarea name="partial_link_evidence" maxlength="500">{{ values.partial_link_evidence or '' }}</textarea></label>
+      <details class="panel" data-partial-review {% if not ms.partial and not values.partial_link_reviewed and not values.partial_link_evidence and not error %}hidden{% endif %} {% if values.partial_link_reviewed or ms.partial or error %}open{% endif %}>
+        <summary>Tramo salarial parcial · respaldo automático</summary>
+        <p>Solo para el mes parcial de un vínculo laboral registrado. El respaldo del tramo se completa desde el legajo. Solo verificá los días remunerados y la asistencia real.</p>
+        <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo los días remunerados y las jornadas reales.</label>
+        <label>Respaldo precargado (editable)<textarea name="partial_link_evidence" maxlength="500">{{ values.partial_link_evidence or '' }}</textarea></label>
       </details>
       {% endif %}
 {% if kind == 'settlement' %}<input type="hidden" name="settlement_preset_version" value="{{ values.get('settlement_preset_version','2') }}"><input type="hidden" name="average_from_salary" value="{{ values.get('average_from_salary','') }}"><input type="hidden" name="judicial_document_sha256" value="{{ values.get('judicial_document_sha256','') }}">{% endif %}
