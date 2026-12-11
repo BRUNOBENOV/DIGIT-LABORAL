@@ -47,6 +47,7 @@ def test_vacation_proposal_and_linked_reop_draft(web_case):
     data=json.loads(event.payload_json)
     assert data["planned_days"]==12 and data["proposed_amount"]==1217600
     assert data["paid_amount"] is None and data["payment_date"]==""
+    assert data["proposed_factor"]==1 and data["proposed_daily_base"]=="101466.67"
     assert data["applicant"]=="Empleador" and data["notice_date"]=="2026-11-27"
     assert event.status=="Borrador"
     detail=client.get(response.headers["location"])
