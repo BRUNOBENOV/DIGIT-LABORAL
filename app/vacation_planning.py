@@ -11,6 +11,7 @@ from .models import EmployeeComplianceProfile, ComplianceEvent
 from .payroll_calendar import HOLIDAYS_2026, daytime_shift, has_night_schedule, monthly_profile_candidate
 from .national_holidays import national_holidays
 from .vacation_control import employee_control
+from .labor_calculator import anniversary
 from .salary_history import salary_at
 from .employment_period_service import periods_for_employee, period_salary_on
 from .labor_wage_rules import minimum_wage_for_period
@@ -95,7 +96,7 @@ def proposal(db, employee, year, today, *, start=None, end=None, quantity=None,
         if base is not None:
             amount = int((base*days*factor).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     return dict(year=year, legal_days=legal, available=available,
-                period_from=(period["acquired"].replace(year=period["acquired"].year-1).isoformat() if period and period["acquired"] and not (period["acquired"].month==2 and period["acquired"].day==29) else None),
+                period_from=(anniversary(period["acquired"],years=-1).isoformat() if period and period["acquired"] else None),
                 acquired=period["acquired"].isoformat() if period and period["acquired"] else None,
                 deadline=period["deadline"].isoformat() if period and period["deadline"] else None,
                 days=days,end=reference["end"], factor=factor, amount=amount,
