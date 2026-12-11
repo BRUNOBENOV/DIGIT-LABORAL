@@ -60,6 +60,8 @@ def payment_snapshot(db, item, payload, today):
 def salary_offsets(db, employee, month):
     if not employee:
         return []
+    if not month:
+        return []
     first = date.fromisoformat(month+"-01")
     from calendar import monthrange
     last = first.replace(day=monthrange(first.year,first.month)[1])
