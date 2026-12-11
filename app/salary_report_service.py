@@ -367,9 +367,9 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
                           for row in validated_result["earnings"]))
     return {
         "code": f"DL-NM-{payroll.id}-{line.id}",
-        "company_logo": _receipt_logo(payroll.company),
-        "mtess_employer_number": payroll.company.mtess_employer_number or "",
-        "ips_employer_number": payroll.company.ips_employer_number or "",
+        "company_logo": _receipt_logo(getattr(payroll,"company",None)),
+        "mtess_employer_number": getattr(getattr(payroll,"company",None),"mtess_employer_number","") or "",
+        "ips_employer_number": getattr(getattr(payroll,"company",None),"ips_employer_number","") or "",
         "period": payroll.period,
         "employer_name": identity["employer"],
         "employer_ruc": identity["ruc"],
