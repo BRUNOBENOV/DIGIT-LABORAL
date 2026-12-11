@@ -1858,7 +1858,8 @@ def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
     assert (model["gross"],model["discounts"],model["net"])==(3044000,273960,2770040)
     assert model["payment_date_display"]=="No registrada"
     assert model["hours_worked_display"]=="200"
-    assert model["days_worked_display"]=="25"
+    assert model["days_worked_display"]=="30"
+    assert model["actual_days_worked_display"]=="25"
     assert model["code"]==f"DL-NM-{payroll.id}-{line.id}"
     url=f"/app/payrolls/{payroll.id}/recibos.pdf"
     response=client.get(url+f"?line_id={line.id}")
