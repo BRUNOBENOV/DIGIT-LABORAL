@@ -72,7 +72,7 @@ async def form_values(request):
     if len(body) > 64000:
         raise HTTPException(413, "Formulario demasiado grande.")
     form = await request.form(max_files=0, max_fields=100)
-    data = {k: str(v) for k, v in form.items() if k != "csrf_token"}
+    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset"}}
     if data.get("kind") not in TITLES:
         raise HTTPException(422, "Tipo de cálculo inválido.")
     for group in GROUPS[data["kind"]]:
@@ -406,8 +406,23 @@ def calculate_scoped(data, db, scoped):
     judicial = verify_judicial_document(db, scoped.get("employee"), data)
     from .settlement_vacation_balance import verify_selection
     vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
+    vacation_offsets=[]
+    data.pop("vacation_paid_offset",None)
+    if data.get("kind")=="salary" and scoped.get("employee"):
+        from .vacation_payment_offset import salary_offsets
+        try:
+            vacation_offsets=salary_offsets(db,scoped["employee"],data["month"])
+        except (ValueError,TypeError) as exc:
+            raise CalculationError(str(exc),"advances") from None
+        if vacation_offsets:
+            if data.get("pay_basis","monthly")!="monthly":
+                raise CalculationError("La imputación vacacional requiere salario mensual.","advances")
+            data["vacation_paid_offset"]=str(sum(r["amount"] for r in vacation_offsets))
     recognized_start=date.fromisoformat(seniority_evidence["recognized_start"]) if seniority_evidence else None
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), proposal), annual), judicial)
+    if vacation_offsets:
+        result["vacation_payment_provenance"]=vacation_offsets
+        result["notes"].append("Imputación interna de vacaciones ya abonadas; no reduce base IPS. Conciliar comunicación separada de vacaciones y salario antes de exportar a REOP.")
     if seniority_evidence:
         result["seniority_provenance"]=seniority_evidence
     if data.get("employment_period_id") and scoped.get("employee"):

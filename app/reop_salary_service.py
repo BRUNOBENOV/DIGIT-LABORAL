@@ -286,6 +286,8 @@ def validate_reop_salary_payload(payload: dict[str, Any]) -> list[str]:
         if payload.get("period_start") or payload.get("period_end"):
             errors.append("El período debe contener fechas válidas en formato AAAA-MM-DD.")
 
+    if any(row.get("label")=="Remuneración vacacional ya abonada" for row in payload.get("deductions",[])):
+        errors.append("Conciliá por separado la comunicación REOP de vacaciones y salario; la imputación interna no equivale a un descuento oficial.")
     if not payload.get("earnings"):
         errors.append("El cálculo guardado no contiene conceptos de ingresos para comunicar.")
     if int(payload.get("gross") or 0) != sum(int(row.get("amount") or 0) for row in payload.get("earnings", [])):

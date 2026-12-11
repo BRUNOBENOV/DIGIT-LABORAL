@@ -77,6 +77,15 @@ def review_payroll(db, payroll, lines, details):
             messages.append("Sin datos complementarios de asistencia y pago registrados.")
         if counts[employee.id] or employee.id in vacation_ids:
             messages.append("Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre.")
+        if payroll.status!="Cerrada" and employee.id in vacation_ids:
+            from .vacation_payment_offset import salary_offsets
+            try:
+                if salary_offsets(db,employee,payroll.period):
+                    conflicts.add(line.id)
+                    messages.append("Pago vacacional a cuenta registrado: usar liquidación individual o conciliar la nómina antes del cierre para evitar duplicación.")
+            except (ValueError,TypeError) as exc:
+                conflicts.add(line.id)
+                messages.append(str(exc))
         item = selected.get(employee.id)
         periods = period_groups.get(employee.id, [])
         if payroll.status == "Cerrada":

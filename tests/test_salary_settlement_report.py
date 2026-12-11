@@ -93,6 +93,27 @@ def _create_salary_record(*, company_id: int | None = None, employee_id: int | N
         return item.id, company.id, employee.id, marker
 
 
+def _assert_receipt_branding_without_qr(pdf_bytes, record_id):
+    import fitz
+    from app.vacation_receipt import company_logo
+    with SessionLocal() as db:
+        record = db.get(CalculationRecord, record_id)
+        logo = company_logo(db.get(Company, record.company_id))
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    expected = 2 if logo else 1
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for pdf_page, page in zip(reader.pages, doc):
+            assert len(pdf_page.images) == expected
+            if logo:
+                # A separate corporate image must appear inside the header,
+                # rather than being mistaken for a QR in the signature area.
+                images = page.get_image_info()
+                assert any(8 <= im["bbox"][1] < 49 and im["bbox"][3] <= 50
+                           and im["bbox"][0] >= 19 and im["bbox"][2] <= 139
+                           for im in images)
+            assert not page.get_links()
+
+
 def _verify_reop_profiles(company_id: int, employee_id: int, patronal_number: str) -> None:
     with SessionLocal() as db:
         company = db.get(Company, company_id)
@@ -307,8 +328,7 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
         assert "DUPLICADO" in duplicate
         assert "MINISTERIO DE TRABAJO" in first
         assert "Horas extraordinarias" in first and "Horas extraordinarias" in duplicate
-        assert len(receipt.pages[0].images) == 1  # Logo MTESS, no QR.
-        assert len(receipt.pages[1].images) == 1  # Logo MTESS, no QR.
+        _assert_receipt_branding_without_qr(pdf.content, record_id)
 
         token = re.search(r'name="csrf_token" value="([^"]+)"', detail.text)
         assert token
@@ -351,7 +371,7 @@ def test_cancelled_salary_download_is_clearly_archival_not_blocked():
             assert "ANULADO" in extracted
             assert "DIGIT-LABORAL" in extracted
             assert f"DL-LS-{record_id:06d}" in extracted
-            assert len(page.images) == 1  # Solo logotipo.
+        _assert_receipt_branding_without_qr(pdf.content, record_id)
         token = re.search(r'name="csrf_token" value="([^"]+)"', response.text).group(1)
         assert client.post(route + "/reimprimir", data={"csrf_token": token}).status_code == 409
         assert client.post(route + "/datos-recibo", data={
@@ -724,6 +744,8 @@ def test_payroll_receipt_issue_uses_saved_close_or_creation_datetime():
     model=build_payroll_salary_report_model(payroll,N(id=1),None,result)
     assert model["issued_datetime_display"]=="2026-12-05 10:41"
     assert model["payment_date_display"]=="No registrada"
+    assert model["company_logo"]==""
+    assert model["mtess_employer_number"]==""
     payroll.closed_at=None
     assert build_payroll_salary_report_model(payroll,N(id=1),None,result)["issued_datetime_display"]=="2026-12-01 10:00"
 

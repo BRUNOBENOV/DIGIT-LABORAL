@@ -1,0 +1,73 @@
+from datetime import date
+from io import BytesIO
+import json
+
+import fitz
+from PIL import Image
+
+from app.labor_calculator import calculate
+from app.models import CompanyBranding, ComplianceEvent, EmployeeComplianceProfile, Vacation
+from app.vacation_payment_offset import allocate, salary_offsets
+from tests.test_labor_suite import salary, token, web_case
+
+
+def test_allocation_crosses_year_without_losing_guaranies():
+    amounts=allocate(1217600,date(2026,12,21),date(2027,1,5))
+    assert amounts=={"2026-12":913200,"2027-01":304400}
+    assert sum(allocate(1217601,date(2026,12,21),date(2027,1,5)).values())==1217601
+
+
+def test_payment_offset_does_not_change_gross_or_ips():
+    regular=calculate(salary(salary="3044000"))
+    result=calculate(salary(salary="3044000",vacation_paid_offset="913200"))
+    assert result["gross"]==regular["gross"]
+    assert result["net"]==regular["net"]-913200
+    assert result["employer_contribution"]==regular["employer_contribution"]
+    assert any(x["label"]=="Remuneración vacacional ya abonada" and x["amount"]==913200 for x in result["deductions"])
+
+
+def test_vacation_receipt_and_confirmed_payment_allocation(web_case,monkeypatch):
+    client,db,_,company,worker,other=web_case
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,11))
+    worker.admission_date=date(2025,7,1)
+    worker.payment_frequency="Mensual"
+    worker.base_salary=3044000
+    profile=db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile=EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift="Diurno"
+    profile.salary_type="Mensual"
+    profile.daily_hours=8
+    profile.weekly_hours=48
+    profile.work_schedule=""
+    image=BytesIO()
+    Image.new("RGB",(120,60),"#225588").save(image,format="PNG")
+    brand=company.branding
+    if not brand:
+        brand=CompanyBranding(company_id=company.id)
+        db.add(brand)
+    brand.logo_bytes=image.getvalue()
+    brand.logo_content_type="image/png"
+    db.commit()
+    response=client.post("/app/vacations",data={"csrf_token":token(client),"employee_id":str(worker.id),"period_year":"2026",
+        "entitled_days":"12","used_days":"0","start_date":"2026-12-21","end_date":"2027-01-05",
+        "status":"Aprobada","applicant":"Empleador","payment_method":"Efectivo"},follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all()
+    item=db.query(Vacation).filter_by(employee_id=worker.id).one()
+    assert salary_offsets(db,worker,"2026-12")==[]
+    pdf=client.get(f"/app/vacations/{item.id}/recibo.pdf")
+    assert pdf.status_code==200
+    with fitz.open(stream=pdf.content,filetype="pdf") as doc:
+        assert len(doc)>=2
+        assert any(page.get_images() for page in doc)
+        assert "No acredita pago" in "".join(page.get_text() for page in doc) or "No acredita pago" in "".join(page.get_text() for page in doc).capitalize()
+    paid=client.post(f"/app/vacations/{item.id}/payment",data={"csrf_token":token(client),"paid_amount":"1217600","payment_date":"2026-12-10","payment_allocation":"included"},follow_redirects=False)
+    assert paid.status_code==303,paid.text
+    db.expire_all()
+    assert salary_offsets(db,worker,"2026-12")[0]["amount"]==913200
+    assert salary_offsets(db,worker,"2027-01")[0]["amount"]==304400
+    event=db.query(ComplianceEvent).filter_by(employee_id=worker.id,event_type="Vacaciones").one()
+    assert event.status=="Borrador"
+    assert json.loads(event.payload_json)["salary_payment_allocation"]["paid_amount"]==1217600

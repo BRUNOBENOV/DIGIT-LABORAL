@@ -6170,9 +6170,22 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             verify_attendance_inheritance(db, db.get(Employee, item.employee_id), saved_inputs)
             from .salary_novelties import verify_advance_proposal
             advance_proposal = verify_advance_proposal(db, item.company_id, item.employee_id, saved_inputs, lock=True)
+            from .vacation_payment_offset import salary_offsets
+            worker=db.get(Employee,item.employee_id)
+            if worker:
+                db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
+                rows=salary_offsets(db,worker,saved_inputs.get("month",""))
+                if rows or saved_results.get("vacation_payment_provenance"):
+                    if rows!=saved_results.get("vacation_payment_provenance",[]) or sum(r["amount"] for r in rows)!=int(saved_inputs.get("vacation_paid_offset",0)):
+                        raise CalculationError("El pago vacacional cambió; volvé a calcular.","advances")
+                    from .salary_data import salary_query, APPROVED
+                    if any(other.id!=item.id and other.status in APPROVED for other in db.scalars(salary_query(item.company_id,item.reference_period,item.employee_id))):
+                        raise CalculationError("Ya existe un salario aprobado del mes; conciliá antes de imputar vacaciones.","advances")
+                    if db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==item.company_id,Payroll.period==item.reference_period,PayrollLine.employee_id==item.employee_id,Payroll.status=="Cerrada")):
+                        raise CalculationError("El período ya tiene una nómina cerrada; conciliá el pago.","advances")
             if advance_proposal is not None and saved_results.get("advance_provenance") != advance_proposal:
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
-        except CalculationError as exc:
+        except (CalculationError,ValueError,TypeError) as exc:
             raise HTTPException(409, str(exc)) from None
         if saved_inputs.get("novelties_applied") == "on" or saved_inputs.get("novelties_attendance_confirmed") == "on":
             from .salary_novelties import salary_novelties
@@ -10094,11 +10107,26 @@ def current_vacation_detail_page(
                   period_context=period_context)
 
 
+@app.get("/app/vacations/{record_id:int}/recibo.pdf")
+def vacation_receipt_pdf(record_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    item = db.get(Vacation, record_id)
+    if not item or item.employee.company_id not in company_ids_for_user(db,user):
+        raise HTTPException(404)
+    from .vacation_control import record_period_context
+    from .vacation_planning import event_for_vacation
+    from .vacation_receipt import vacation_pdf
+    event=event_for_vacation(db,item)
+    payload=json_dict(event.payload_json) if event else {}
+    return Response(vacation_pdf(item,record_period_context(db,item),payload),media_type="application/pdf",
+        headers={"Content-Disposition":f'attachment; filename="DL-VAC-{item.id}.pdf"',"Cache-Control":"no-store"})
+
+
 @app.post("/app/vacations/{record_id:int}/payment")
 def register_vacation_payment(
     record_id: int,
     paid_amount: Annotated[int, Form()],
     payment_date: Annotated[str, Form()] = "",
+    payment_allocation: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
@@ -10116,10 +10144,32 @@ def register_vacation_payment(
         raise HTTPException(422, "La fecha de pago es inválida.") from None
     if paid_amount and paid_date is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    if paid_date and paid_date > current_paraguay_date():
+        raise HTTPException(422,"La fecha real de pago no puede ser futura.")
+    db.scalar(select(Employee).where(Employee.id==item.employee_id).with_for_update())
+    from .vacation_planning import event_for_vacation
+    event=event_for_vacation(db,item)
+    payload=json_dict(event.payload_json) if event else {}
+    previous=payload.get("salary_payment_allocation")
+    if previous and (paid_amount!=item.paid_amount or paid_date!=item.payment_date or payment_allocation!="included"):
+        raise HTTPException(409,"La imputación salarial registrada requiere rectificación antes de modificar el pago.")
     item.paid_amount = paid_amount
     item.payment_date = paid_date
     from .vacation_salary_link import synchronize_vacation_draft
     synchronize_vacation_draft(db, item, item.employee.company_id)
+    if payment_allocation == "included":
+        if not event or event.status!="Borrador":
+            raise HTTPException(409,"La imputación requiere una comunicación en borrador.")
+        from .vacation_payment_offset import payment_snapshot
+        try:
+            payload=json_dict(event.payload_json)
+            snapshot=payment_snapshot(db,item,payload,current_paraguay_date())
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(422,str(exc)) from None
+        payload["salary_payment_allocation"]=snapshot
+        event.payload_json=json.dumps(payload,ensure_ascii=False)
+    elif payment_allocation not in {"", "separate"}:
+        raise HTTPException(422,"Modalidad de pago inválida.")
     write_audit(db, user, "conciliar_pago_vacaciones", "vacaciones", str(item.id),
                 f"Importe Gs. {paid_amount}, fecha {paid_date.isoformat() if paid_date else 'sin fecha'}")
     db.commit()
@@ -10197,6 +10247,7 @@ def create_vacation(
     notes: Annotated[str, Form()] = "",
     paid_amount: Annotated[str, Form()] = "",
     payment_date: Annotated[str, Form()] = "",
+    payment_allocation: Annotated[str, Form()] = "separate",
     applicant: Annotated[str, Form()] = "",
     request_date: Annotated[date | None, Form()] = None,
     notice_date: Annotated[date | None, Form()] = None,
@@ -10228,6 +10279,8 @@ def create_vacation(
         raise HTTPException(422, "La fecha de pago vacacional es inválida.") from None
     if paid_amount.strip() and paid_on is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    if payment_allocation not in {"separate","included",""} or (payment_allocation=="included" and not (start_date and end_date and paid_amount and paid_on)):
+        raise HTTPException(422,"La imputación al salario requiere fechas y pago real.")
     if applicant not in {"", "Empleador", "Trabajador"} or payment_method not in {"Efectivo","Transferencia","Cheque","Giro"}:
         raise HTTPException(422,"Revisá solicitante y forma de pago.")
     if bool(start_date) != bool(end_date):
@@ -10256,7 +10309,7 @@ def create_vacation(
                 start=start_date,end=end_date,category=wage_category,minimum_manual=minimum_manual,daily_rate=daily_rate)
         except (ValueError,TypeError):
             planning = {}
-        ensure_compliance_event(
+        event=ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Vacaciones",
             event_date=item.start_date, due_date=None,
             payload={"vacation_id": item.id, "period_year": item.period_year, "end_date": item.end_date.isoformat() if item.end_date else "",
@@ -10269,6 +10322,14 @@ def create_vacation(
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
         )
+        if payment_allocation=="included":
+            from .vacation_payment_offset import payment_snapshot
+            try:
+                payload=json_dict(event.payload_json)
+                payload["salary_payment_allocation"]=payment_snapshot(db,item,payload,current_paraguay_date())
+                event.payload_json=json.dumps(payload,ensure_ascii=False)
+            except (ValueError,TypeError) as exc:
+                raise HTTPException(422,str(exc)) from None
     write_audit(db, user, "crear", "vacaciones", str(item.id), employee.full_name)
     db.commit()
     return RedirectResponse(f"/app/vacations/{item.id}", status_code=303)

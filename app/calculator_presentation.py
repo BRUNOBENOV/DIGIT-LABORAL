@@ -37,7 +37,7 @@ def quick_steps(kind):
 
 def calculation_summary(result):
     """Only summarize amounts the authoritative engine has already calculated."""
-    values = dict(salary=0, aguinaldo=0, vacations=0, severance=0, notice=0, other=0, ips=0, other_discounts=0)
+    values = dict(salary=0, aguinaldo=0, vacations=0, severance=0, notice=0, other=0, ips=0, other_discounts=0, vacation_paid=0)
     for row in result["earnings"]:
         label = row["label"]
         key = ("salary" if label in {"Salario del período", "Jornales del período"} else
@@ -47,7 +47,7 @@ def calculation_summary(result):
                "severance" if label.startswith("Indemnización ") else "other")
         values[key] += row["amount"]
     for row in result["deductions"]:
-        values["ips" if row["label"] == "Aporte IPS del trabajador" else "other_discounts"] += row["amount"]
+        values["ips" if row["label"] == "Aporte IPS del trabajador" else "vacation_paid" if row["label"] == "Remuneración vacacional ya abonada" else "other_discounts"] += row["amount"]
     return dict(values=values, net=result["net"], gross=result["gross"], discounts=result["discounts"],
                 partial=result["partial"], label="Subtotal parcial" if result["partial"] else "Total a cobrar",
                 warnings=result["warnings"], status=result["status"])

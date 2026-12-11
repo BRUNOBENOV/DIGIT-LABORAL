@@ -21,6 +21,13 @@ from .form_utils import clean_text
 from .models import AuditLog, CalculationRecord, Company, CompanyBranding, Employee
 
 
+def _receipt_logo(company):
+    import base64
+    from .vacation_receipt import company_logo
+    logo=company_logo(company)
+    return base64.b64encode(logo).decode("ascii") if logo else ""
+
+
 SALARY_CALCULATION_TYPES = ("salary", "suite_salary")
 
 
@@ -280,6 +287,7 @@ def build_salary_report_model(
 
     return {
         "code": f"DL-LS-{item.id:06d}",
+        "company_logo": _receipt_logo(company),
         "record_id": item.id,
         "period": period,
         "period_display": period_display,
@@ -359,6 +367,9 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
                           for row in validated_result["earnings"]))
     return {
         "code": f"DL-NM-{payroll.id}-{line.id}",
+        "company_logo": _receipt_logo(getattr(payroll,"company",None)),
+        "mtess_employer_number": getattr(getattr(payroll,"company",None),"mtess_employer_number","") or "",
+        "ips_employer_number": getattr(getattr(payroll,"company",None),"ips_employer_number","") or "",
         "period": payroll.period,
         "employer_name": identity["employer"],
         "employer_ruc": identity["ruc"],
