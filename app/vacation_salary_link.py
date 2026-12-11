@@ -79,9 +79,13 @@ def synchronize_vacation_draft(db, vacation: Vacation, company_id: int) -> bool:
     payload.update({
         "vacation_id": vacation.id,
         "period_year": vacation.period_year,
+        "start_date": vacation.start_date.isoformat() if vacation.start_date else "",
+        "observations": vacation.notes,
         "end_date": vacation.end_date.isoformat() if vacation.end_date else "",
         "paid_amount": vacation.paid_amount,
         "payment_date": vacation.payment_date.isoformat() if vacation.payment_date else "",
     })
+    if vacation.start_date:
+        event.event_date = vacation.start_date
     event.payload_json = json.dumps(payload, ensure_ascii=False)
     return True
