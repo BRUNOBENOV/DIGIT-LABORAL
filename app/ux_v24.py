@@ -271,9 +271,18 @@ async def create_vacation_v24(
     if status_value != "Completada" and used_days:
         return _error("/app/vacations", "Solo las vacaciones completadas pueden registrar días ya utilizados.", "vacationModal")
     if status_value == "Completada":
+        if _clean(form.get("used_days_auto"), 10) == "on" or not used_raw:
+            from .vacation_planning import calendar_range
+            try:
+                used_days = calendar_range(start_date, end_date)["days"]
+            except ValueError as exc:
+                return _error("/app/vacations", str(exc), "vacationModal")
+            usage_error = validate_vacation_usage(entitled_days, used_days)
+            if usage_error:
+                return _error("/app/vacations", usage_error, "vacationModal")
         if used_days <= 0:
             return _error("/app/vacations", "Para completar el registro indicá los días efectivamente utilizados.", "vacationModal")
-        if end_date and end_date > date.today():
+        if end_date and end_date > current_paraguay_date():
             return _error("/app/vacations", "Una vacación completada no puede finalizar en una fecha futura.", "vacationModal")
     from .vacation_control import duplicate_go
     if duplicate_go(db, employee.id, start_date, end_date, status_value):
