@@ -158,6 +158,8 @@ def test_zero_night_placeholders_are_not_night_work():
     assert not has_night_schedule("Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: 00:00–00:00")
     assert not has_night_schedule("Noche: 0–0 · Complementario: 00:00–00:00")
     assert not has_night_schedule("Noche: —–—")
+    assert not has_night_schedule("Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: :–: · Complementario: :–:")
+    assert has_night_schedule("Noche: 22:00–:")
     assert has_night_schedule("Noche: 22:00–06:00")
     assert has_night_schedule("Mañana: 08:00–12:00 · Noche: 00:00–03:00")
 
