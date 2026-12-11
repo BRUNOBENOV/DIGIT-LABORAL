@@ -1115,6 +1115,11 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                 raise CalculationError(
                     "Los descuentos consumirían la asignación familiar, que debe abonarse íntegramente (arts. 268 y 269).",
                     "other_discount")
+        if kind == "salary":
+            offset = number(data,"vacation_paid_offset","remuneración vacacional ya abonada")
+            if offset and advances+other+offset > max(0,available):
+                raise CalculationError("El pago vacacional y los descuentos superan el saldo disponible.","advances")
+            add("Remuneración vacacional ya abonada",offset,"Pago a cuenta del salario mensual conciliado",deduction=True)
         add("Anticipos documentados", advances, reason, deduction=True)
         add("Otros descuentos autorizados", other, reason, deduction=True)
 
