@@ -178,7 +178,8 @@ def test_partial_evidence_accepts_numeric_zero_but_rejects_missing_or_boolean_da
                 verify_partial_salary(period,first,last,data|{field:value})
 
 
-def test_november_second_month_defaults(web_case):
+def test_november_second_month_defaults(web_case, monkeypatch):
+    monkeypatch.setattr("app.salary_month_defaults.current_date", lambda: date(2026,12,11))
     from app.salary_month_defaults import salary_month_defaults
     from app.models import EmployeeComplianceProfile
     db, company, worker, _, settlement = closed_worker(web_case)
@@ -215,16 +216,17 @@ def test_november_second_month_defaults(web_case):
     soup=BeautifulSoup(page.text,"html.parser")
     assert soup.select_one('[name="partial_link_evidence"]').text==v["partial_link_evidence"]
     assert not soup.select_one('[name="partial_link_reviewed"]').has_attr("checked")
-    assert soup.select_one('[name="days_worked"]')["placeholder"]=="25 previstas"
-    assert soup.select_one('[name="hours_worked"]')["placeholder"]=="200 previstas"
-    assert soup.select_one('[name="days_worked"]')["value"]==""
-    assert soup.select_one('[name="hours_worked"]')["value"]==""
-    assert soup.select_one('[data-apply-forecast]')["data-hours"]=="200"
+    assert soup.select_one('[name="days_worked"]')["value"]=="25"
+    assert soup.select_one('[name="hours_worked"]')["value"]=="200"
+    assert soup.select_one('[name="forecast_prefilled"]')["value"]=="on"
+    assert not soup.select_one('[name="forecast_reviewed"]').has_attr("checked")
     full=client.get("/app/liquidaciones",params={"tipo":"salary","company_id":company.id,"employee_id":worker.id,"month":"2026-12"})
     assert full.status_code==200
     full_soup=BeautifulSoup(full.text,"html.parser")
     assert full_soup.select_one('[data-partial-review]').has_attr("hidden")
     assert full_soup.select_one('[name="hours_worked"]')["placeholder"]=="192 previstas"
+    assert full_soup.select_one('[name="hours_worked"]')["value"]==""
+    assert full_soup.select_one('[name="forecast_prefilled"]')["value"]==""
     api=client.get("/api/liquidaciones/asistencia-salarial",params={"company_id":company.id,"employee_id":worker.id,"period":"2026-11"})
     assert api.status_code==200
     assert api.json()["month_suggestion"]["partial_link_evidence"]==v["partial_link_evidence"]
