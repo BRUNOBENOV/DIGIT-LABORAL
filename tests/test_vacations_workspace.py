@@ -202,3 +202,40 @@ def test_vacation_periods_unify_exact_duplicate_with_original_support(web_case):
     # Do not collapse if days differ.
     item.used_days=11;db.commit()
     assert vacation_history_page(db,{company.id},**scope)["total"]==2
+
+
+def test_cancel_unused_vacation_from_page_preserves_audit_and_reop(web_case):
+    from app.models import ComplianceEvent, AuditLog
+    client, db, _, company, worker, other = web_case
+    item=Vacation(employee_id=worker.id,period_year=2026,entitled_days=12,used_days=0,status="Pendiente")
+    db.add(item)
+    db.flush()
+    record_id=item.id
+    event=ComplianceEvent(company_id=company.id,employee_id=worker.id,authority="REOP",event_type="Vacaciones",
+        event_date=date(2026,12,21),status="Borrador",source_key=f"vacation:{item.id}:reop")
+    paid=Vacation(employee_id=worker.id,period_year=2025,entitled_days=12,used_days=0,status="Aprobada",
+        paid_amount=1000000,payment_date=date(2026,10,1),start_date=date(2026,12,21),end_date=date(2027,1,5))
+    foreign=Vacation(employee_id=other.id,period_year=2026,entitled_days=12,used_days=0,status="Pendiente")
+    db.add_all([event,paid,foreign])
+    db.commit()
+    params={"company_id":company.id,"employee_id":worker.id}
+    page=client.get("/app/vacations",params=params)
+    assert page.status_code==200
+    assert f'/app/vacations/{record_id}#vacation-remove' in page.text
+    route=f"/app/vacations/{record_id}/cancel"
+    detail=client.get(f"/app/vacations/{record_id}")
+    assert BeautifulSoup(detail.text,"html.parser").select_one(f'form[action="{route}"]')
+    csrf=token(client,"/app/vacations")
+    assert client.post(f"/app/vacations/{foreign.id}/cancel",data={"csrf_token":csrf}).status_code==404
+    assert client.post(f"/app/vacations/{paid.id}/cancel",data={"csrf_token":csrf}).status_code==409
+    result=client.post(route,data={"csrf_token":csrf},follow_redirects=False)
+    assert result.status_code==303,result.text
+    db.expire_all()
+    assert db.get(Vacation,record_id).status=="Cancelada"
+    assert db.get(ComplianceEvent,event.id).status=="Anulado"
+    assert db.scalar(select(AuditLog).where(AuditLog.entity=="vacaciones",AuditLog.entity_id==str(record_id),AuditLog.action=="cancelar"))
+    active=client.get("/app/vacations",params=params)
+    assert f'/app/vacations/{record_id}"' not in active.text
+    cancelled=client.get("/app/vacations",params=params|{"status":"Cancelada"})
+    assert f'/app/vacations/{record_id}"' in cancelled.text
+    assert client.post(route,data={"csrf_token":csrf}).status_code==409
