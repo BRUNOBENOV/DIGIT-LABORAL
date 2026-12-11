@@ -485,7 +485,7 @@ def vacation_history_page(
     if source not in {"all", "current", "imported"}:
         raise ValueError("Origen de vacaciones no válido.")
     if status not in {
-        "all", "Pendiente", "Aprobada", "Completada", "Anulada",
+        "all", "Vigentes", "Pendiente", "Aprobada", "Completada", "Anulada",
         "Rechazada", "Cancelada", "Sin conciliar",
     }:
         raise ValueError("Estado de vacaciones no válido.")
@@ -524,14 +524,16 @@ def vacation_history_page(
             person, func.lower(EmployeeEvent.detail).contains(term, autoescape=True)
         ))
 
-    matches = matching_vacation_evidence(db, live, archive) if source == "all" and status in {"all","Completada"} else {}
+    matches = matching_vacation_evidence(db, live, archive) if source == "all" and status in {"all","Vigentes","Completada"} else {}
     if matches:
         archive = archive.where(EmployeeEvent.id.not_in(matches.values()))
     if source == "current":
         archive = archive.where(False)
     elif source == "imported":
         live = live.where(False)
-    if status == "Sin conciliar":
+    if status == "Vigentes":
+        live = live.where(Vacation.status.not_in(("Cancelada","Anulada","Rechazada")))
+    elif status == "Sin conciliar":
         live = live.where(False)
     elif status != "all":
         live = live.where(Vacation.status == status)
