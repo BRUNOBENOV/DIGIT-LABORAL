@@ -46,6 +46,7 @@
       {% if private and kind == 'salary' %}
       {% set ms = values.get("month_suggestion") or {} %}
       <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Confirmá asistencia real y ajustes.{% endif %}</p>
+      <button type="button" class="btn secondary" data-apply-forecast data-days="{{ ms.expected_days if ms.get('expected_days') is not none else '' }}" data-hours="{{ ms.expected_hours if ms.get('expected_hours') is not none else '' }}" {% if not ms.get('period_finished') or ms.get('expected_hours') is none or (values.get('days_worked') not in [none,''] and values.get('hours_worked') not in [none,'']) %}hidden{% endif %}>Aplicar previsión si coincide con asistencia real</button>
       <details class="panel" data-partial-review {% if not ms.partial and not values.partial_link_reviewed and not values.partial_link_evidence and not error %}hidden{% endif %} {% if values.partial_link_reviewed or ms.partial or error %}open{% endif %}>
         <summary>Tramo salarial parcial · respaldo automático</summary>
         <p>Solo para el mes parcial de un vínculo laboral registrado. El respaldo del tramo se completa desde el legajo. Solo verificá los días remunerados y la asistencia real.</p>
