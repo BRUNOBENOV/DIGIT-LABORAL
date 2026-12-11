@@ -96,8 +96,11 @@ def merge_attendance(inputs, batch, detail, item):
         communication_hash = hashlib.sha256((item.input_json or "{}").encode() + b"\n" + (item.result_json or "{}").encode()).hexdigest()
         if additional.get("source_snapshot_sha256") in {calculation_fingerprint(item), communication_hash}:
             for key in ATTENDANCE_FIELDS:
-                if additional.get(key) not in (None, ""):
-                    values[key], origins[key] = additional[key], "Comunicación validada"
+                # New REOP snapshots distinguish the official paid-day count
+                # from physical attendance. Never inherit the former as the latter.
+                candidate = additional.get("effective_days_worked") if key == "days_worked" and "effective_days_worked" in additional else additional.get(key)
+                if candidate not in (None, ""):
+                    values[key], origins[key] = candidate, "Comunicación validada"
     if detail and detail.source_sha256 == calculation_fingerprint(item):
         for key in ATTENDANCE_FIELDS:
             candidate = getattr(detail, key, None)
