@@ -279,7 +279,11 @@
       <label>Forma de pago<select name="payment_method"><option>Efectivo</option><option>Transferencia</option><option>Cheque</option><option>Giro</option></select></label>
       <label>Fecha de solicitud (si corresponde)<input type="date" name="request_date"></label>
       <label>Fecha de comunicación<input type="date" name="notice_date"></label>
-      <label>Remuneración vacacional abonada · Gs.
+      <label class="span-2">Remuneración vacacional calculada · Gs.
+        <input type="number" data-vac-calculated-amount readonly placeholder="Se calcula con las fechas de goce">
+        <small data-vac-calculated-note>Importe de la liquidación, aunque todavía no se haya pagado.</small>
+      </label>
+      <label>Importe efectivamente abonado · Gs.
         <input type="number" name="paid_amount" min="1" max="1000000000000" step="1" placeholder="Completar si ya se pagó">
         <small>Si registrás fecha real de pago se propone el importe calculado, editable. No se presume pago.</small>
       </label>
@@ -293,7 +297,7 @@
       </label>
       <div class="form-actions span-2 vac-modal-actions">
         <button class="btn ghost" type="button" data-modal-close>Cancelar</button>
-        <button class="btn primary" type="submit">Guardar vacaciones</button>
+        <button class="btn primary" type="submit">Guardar y ver liquidación</button>
       </div>
     </form>
   </section>
