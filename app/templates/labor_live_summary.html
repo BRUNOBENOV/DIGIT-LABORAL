@@ -25,6 +25,6 @@
   </dl></details>
   <details class="dl-summary-warnings" data-summary-warnings {% if not live_summary or not live_summary.warnings %}hidden{% endif %}><summary data-summary-warning-count>Revisiones pendientes{% if live_summary %} · {{ live_summary.warnings|length }}{% endif %}</summary><ul data-summary-warning-list>{% if live_summary %}{% for warning in live_summary.warnings %}<li>{{ warning }}</li>{% endfor %}{% endif %}</ul></details>
 
-  <p class="dl-summary-footnote">{% if kind == 'salary' and private and company_id and employee_id %}Guardar verifica los importes y crea un borrador. F6 abre el documento sin guardar.{% elif kind == 'settlement' %}La vista previa no guarda cambios. Guardar verifica el cálculo actual; F6 habilita su documento.{% else %}La vista previa no guarda cambios. Calcular habilita el documento.{% endif %}</p>
+  <p class="dl-summary-footnote">{% if kind == 'salary' and private and company_id and employee_id %}Guardar crea un borrador. Revisá la asistencia y las novedades antes de aprobar. F6 abre el documento sin guardar.{% elif kind == 'settlement' %}La vista previa no guarda cambios. Guardar verifica el cálculo actual; F6 habilita su documento.{% else %}La vista previa no guarda cambios. Calcular habilita el documento.{% endif %}</p>
   <p class="dl-alert dl-stale" hidden role="status">Datos modificados: recalculá para actualizar el documento.</p>
 </section>
