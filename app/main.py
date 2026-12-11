@@ -9950,7 +9950,7 @@ def vacations_page(
     history_page: int = 1,
     q: str = "",
     source: str = "all",
-    status: str = "all",
+    status: str = "Vigentes",
     sort: str = "recent",
     page_size: int = 25,
     user: User = Depends(require_user),
@@ -9966,7 +9966,7 @@ def vacations_page(
         raise HTTPException(422, "Elegí 25, 50 o 100 registros por página.")
     if source not in ("all", "current", "imported"):
         raise HTTPException(422, "Origen de vacaciones inválido.")
-    if status not in ("all", "Pendiente", "Aprobada", "Completada", "Anulada",
+    if status not in ("all", "Vigentes", "Pendiente", "Aprobada", "Completada", "Anulada",
                       "Rechazada", "Cancelada", "Sin conciliar"):
         raise HTTPException(422, "Estado de vacaciones inválido.")
     if sort not in ("recent", "oldest"):
@@ -9997,7 +9997,7 @@ def vacations_page(
         selected_status = (
             status if item == "all" or
             (item == "current" and status != "Sin conciliar") or
-            (item == "imported" and status in {"all", "Sin conciliar"})
+            (item == "imported" and status in {"all", "Vigentes", "Sin conciliar"})
             else "all"
         )
         tab_filters = {
@@ -10019,6 +10019,9 @@ def vacations_page(
     from .vacation_control import employee_control
     selected_worker = db.get(Employee, selected_employee_id) if selected_employee_id else None
     annual_control = employee_control(db, selected_worker, current_paraguay_date()) if selected_worker and selected_worker.company_id in company_ids else None
+    from .vacation_cancellation import cancellation_reason
+    for row in history["rows"]:
+        row["can_cancel"] = row["origin"] == "current" and not cancellation_reason(row["record"], current_paraguay_date())
     return render(request, "vacations.html", db, user, employees=employees, filter_employees=filter_employees,
                   annual_control=annual_control,
                   companies=companies, selected_company_id=selected_company_id,
@@ -10100,11 +10103,33 @@ def current_vacation_detail_page(
     from .vacation_planning import event_for_vacation
     reop_event = event_for_vacation(db,item)
     reop_payload = json_dict(reop_event.payload_json) if reop_event else {}
+    from .vacation_cancellation import cancellation_reason
+    can_cancel = not cancellation_reason(item,current_paraguay_date()) and (not reop_event or reop_event.status in {"Borrador","Anulado"})
     return render(request, "vacation_detail.html", db, user, item=item,
-                  reop_event=reop_event,reop_payload=reop_payload,
+                  reop_event=reop_event,reop_payload=reop_payload,can_cancel=can_cancel,
                   employee=item.employee, company=item.employee.company,
                   period_from=period_context["period_from"], period_to=period_context["period_to"],
                   period_context=period_context)
+
+
+@app.post("/app/vacations/{record_id:int}/cancel")
+def cancel_vacation_from_page(record_id: int,
+        user: User = Depends(require_roles("administrador","contador")), db: Session = Depends(get_db)):
+    item = db.get(Vacation,record_id)
+    if not item or item.employee.company_id not in company_ids_for_user(db,user):
+        raise HTTPException(404,"Registro de vacaciones no encontrado.")
+    db.scalar(select(Employee).where(Employee.id==item.employee_id).with_for_update())
+    db.refresh(item,with_for_update=True)
+    from .vacation_cancellation import cancel_unused
+    try:
+        events=cancel_unused(db,item,current_paraguay_date())
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+    write_audit(db,user,"cancelar","vacaciones",str(item.id),json.dumps({
+        "period_year":item.period_year,"employee_id":item.employee_id,
+        "days":item.entitled_days,"cancelled_reop_ids":[e.id for e in events]},ensure_ascii=False))
+    db.commit()
+    return RedirectResponse(f"/app/vacations?company_id={item.employee.company_id}&employee_id={item.employee_id}&vacation_cancelled=1#vacations-records",status_code=303)
 
 
 @app.get("/app/vacations/{record_id:int}/recibo.pdf")

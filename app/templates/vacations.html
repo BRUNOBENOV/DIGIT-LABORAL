@@ -22,6 +22,7 @@
     </div>
   </header>
 
+  {% if request.query_params.get("vacation_cancelled") %}<div class="alert success" role="status">Movimiento retirado del registro vigente. Se conserva en el historial de cancelados.</div>{% endif %}
   {% if request.query_params.get('vacation_integrated') is not none %}
   <div class="alert success" role="status">Se incorporaron {{ request.query_params.get('vacation_integrated') }} movimientos al registro operativo. No se imputaron pagos ni se generaron comunicaciones.</div>
   {% endif %}
@@ -71,6 +72,7 @@
       </label>
       <label>Estado
         <select name="status">
+          <option value="Vigentes" {{ 'selected' if vacation_status == 'Vigentes' }}>Vigentes y registrados</option>
           <option value="all" {{ 'selected' if vacation_status == 'all' }}>Todos los estados</option>
           {% for value in ['Pendiente','Aprobada','Completada','Sin conciliar','Anulada','Rechazada','Cancelada'] %}
           <option value="{{ value }}" {{ 'selected' if vacation_status == value }}>{{ 'Registrada' if value == 'Sin conciliar' else value }}</option>
@@ -172,6 +174,7 @@
             <td data-label="Acciones">
               {% if row.url %}
                 <a class="vac-detail-link" href="{{ row.url }}">Ver detalle <span aria-hidden="true">↗</span></a>
+                {% if row.can_cancel and user.role in ["administrador","contador"] %}<a class="vac-origin-hint" href="{{ row.url }}#vacation-remove">Eliminar / anular</a>{% endif %}
                 {% if row.support_url %}<a class="vac-origin-hint" href="{{ row.support_url }}">Ver respaldo</a>{% endif %}
               {% else %}
                 <span class="vac-no-detail">Sin detalle</span>
