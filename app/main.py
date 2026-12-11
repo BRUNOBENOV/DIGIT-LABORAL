@@ -10247,6 +10247,7 @@ def create_vacation(
     notes: Annotated[str, Form()] = "",
     paid_amount: Annotated[str, Form()] = "",
     payment_date: Annotated[str, Form()] = "",
+    payment_allocation: Annotated[str, Form()] = "separate",
     applicant: Annotated[str, Form()] = "",
     request_date: Annotated[date | None, Form()] = None,
     notice_date: Annotated[date | None, Form()] = None,
@@ -10278,6 +10279,8 @@ def create_vacation(
         raise HTTPException(422, "La fecha de pago vacacional es inválida.") from None
     if paid_amount.strip() and paid_on is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    if payment_allocation not in {"separate","included",""} or (payment_allocation=="included" and not (start_date and end_date and paid_amount and paid_on)):
+        raise HTTPException(422,"La imputación al salario requiere fechas y pago real.")
     if applicant not in {"", "Empleador", "Trabajador"} or payment_method not in {"Efectivo","Transferencia","Cheque","Giro"}:
         raise HTTPException(422,"Revisá solicitante y forma de pago.")
     if bool(start_date) != bool(end_date):
@@ -10306,7 +10309,7 @@ def create_vacation(
                 start=start_date,end=end_date,category=wage_category,minimum_manual=minimum_manual,daily_rate=daily_rate)
         except (ValueError,TypeError):
             planning = {}
-        ensure_compliance_event(
+        event=ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Vacaciones",
             event_date=item.start_date, due_date=None,
             payload={"vacation_id": item.id, "period_year": item.period_year, "end_date": item.end_date.isoformat() if item.end_date else "",
@@ -10319,6 +10322,14 @@ def create_vacation(
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
         )
+        if payment_allocation=="included":
+            from .vacation_payment_offset import payment_snapshot
+            try:
+                payload=json_dict(event.payload_json)
+                payload["salary_payment_allocation"]=payment_snapshot(db,item,payload,current_paraguay_date())
+                event.payload_json=json.dumps(payload,ensure_ascii=False)
+            except (ValueError,TypeError) as exc:
+                raise HTTPException(422,str(exc)) from None
     write_audit(db, user, "crear", "vacaciones", str(item.id), employee.full_name)
     db.commit()
     return RedirectResponse(f"/app/vacations/{item.id}", status_code=303)
