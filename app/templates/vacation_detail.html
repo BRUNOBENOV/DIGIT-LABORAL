@@ -46,6 +46,7 @@
       <dl><dt>Hasta</dt><dd>{{ item.end_date|fecha if item.end_date else 'No indicado' }}</dd></dl>
     </div>
     <div class="vac-detail-grid">
+      <dl><dt>Remuneración vacacional calculada</dt><dd>{{ ('Gs. ' ~ (reop_payload.get("proposed_amount")|gs)) if reop_payload.get("proposed_amount") is not none else 'Pendiente' }}{% if reop_payload.get("proposed_factor") == 2 %} (doble){% endif %}</dd></dl>
       <dl><dt>Remuneración vacacional abonada</dt><dd>{{ ('Gs. ' ~ (item.paid_amount|gs)) if item.paid_amount is not none else 'Pendiente de conciliación' }}</dd></dl>
       <dl><dt>Fecha real de pago</dt><dd>{{ item.payment_date|fecha if item.payment_date else 'No registrada' }}</dd></dl>
     </div>
