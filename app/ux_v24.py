@@ -288,6 +288,25 @@ async def create_vacation_v24(
     if suggestion.value and entitled_days != int(suggestion.value):
         control = f"Referencia automática art. 218: {int(suggestion.value)} días; registro manual: {entitled_days} días."
         notes = f"{notes}\n{control}".strip()
+    applicant = _clean(form.get("applicant"), 30)
+    payment_method = _clean(form.get("payment_method"), 30) or "Efectivo"
+    request_raw = _clean(form.get("request_date"), 20)
+    notice_raw = _clean(form.get("notice_date"), 20)
+    request_date, notice_date = _date(request_raw), _date(notice_raw)
+    if applicant not in {"", "Empleador", "Trabajador"} or payment_method not in {"Efectivo", "Transferencia", "Cheque", "Giro"}:
+        return _error("/app/vacations", "Revisá solicitante y forma de pago.", "vacationModal")
+    if (request_raw and request_date is None) or (notice_raw and notice_date is None):
+        return _error("/app/vacations", "Revisá las fechas de solicitud y comunicación.", "vacationModal")
+    wage_category = _clean(form.get("wage_category"), 30) or "general_day"
+    if wage_category not in {"general_day", "general_night", "apprentice", "special"}:
+        return _error("/app/vacations", "Seleccioná la escala salarial aplicable.", "vacationModal")
+    try:
+        minimum_manual = int(_clean(form.get("minimum_manual"), 20) or "0")
+        daily_rate = int(_clean(form.get("daily_rate"), 20) or "0")
+        if not 0 <= minimum_manual <= 1000000000 or not 0 <= daily_rate <= 1000000000:
+            raise ValueError
+    except ValueError:
+        return _error("/app/vacations", "Revisá las bases de remuneración.", "vacationModal")
     return await _invoke(
         _original_create_vacation,
         employee_id=employee.id,
@@ -300,6 +319,13 @@ async def create_vacation_v24(
         notes=notes,
         paid_amount=paid_amount,
         payment_date=payment_date,
+        applicant=applicant,
+        request_date=request_date,
+        notice_date=notice_date,
+        payment_method=payment_method,
+        wage_category=wage_category,
+        minimum_manual=minimum_manual,
+        daily_rate=daily_rate,
         user=user,
         db=db,
     )

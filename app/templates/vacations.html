@@ -220,7 +220,7 @@
     <button class="modal-x" type="button" data-modal-close aria-label="Cerrar formulario">×</button>
     <span class="vac-kicker">NUEVO MOVIMIENTO</span>
     <h2 id="vacationModalHeading">Registrar vacaciones</h2>
-    <p class="vac-modal-intro">Cargá el período y las jornadas. El registro se conservará en trazabilidad.</p>
+    <p class="vac-modal-intro">Seleccioná el funcionario y la fecha de inicio. Revisá la propuesta automática.</p>
     <form id="vacationFormV24" method="post" action="/app/vacations" class="form-grid vac-modal-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label class="span-2">Funcionario
@@ -237,7 +237,7 @@
       <label>Año del período
         <input type="number" name="period_year" value="{{ today.year }}" min="1990" max="{{ today.year + 2 }}" required>
       </label>
-      <label>Días concedidos
+      <label>Días a conceder
         <input type="number" name="entitled_days" min="0" max="365" placeholder="Sugerencia automática" required>
       </label>
       <div id="vacationLegalReference" class="v24-vacation-reference span-2" role="note">
@@ -259,14 +259,24 @@
       <label>Hasta
         <input type="date" name="end_date">
       </label>
+      <div class="vac-detail-note span-2" data-vac-planning aria-live="polite">Seleccioná funcionario y fechas para calcular.</div>
       <div class="vac-modal-balance span-2" aria-live="polite">
         <span>Saldo estimado de este registro</span>
         <strong data-vac-balance-preview>—</strong>
         <small data-vac-balance-note>Completá los días concedidos para ver el saldo.</small>
       </div>
+      <details class="span-2"><summary>Escala salarial y casos especiales</summary>
+        <label>Mínimo aplicable<select name="wage_category"><option value="general_day">General diurno</option><option value="general_night">General nocturno</option><option value="apprentice">Aprendizaje</option><option value="special">Escala especial</option></select></label>
+        <label>Mínimo mensual especial (Gs.)<input type="number" name="minimum_manual" value="0" min="0"></label>
+        <label>Jornal pactado (solo jornalero)<input type="number" name="daily_rate" value="0" min="0"></label>
+      </details>
+      <label>Solicitante<select name="applicant"><option value="">Seleccionar</option><option>Empleador</option><option>Trabajador</option></select></label>
+      <label>Forma de pago<select name="payment_method"><option>Efectivo</option><option>Transferencia</option><option>Cheque</option><option>Giro</option></select></label>
+      <label>Fecha de solicitud (si corresponde)<input type="date" name="request_date"></label>
+      <label>Fecha de comunicación<input type="date" name="notice_date"></label>
       <label>Remuneración vacacional abonada · Gs.
         <input type="number" name="paid_amount" min="1" max="1000000000000" step="1" placeholder="Completar si ya se pagó">
-        <small>Importe total del recibo, sin duplicarlo en Salarios.</small>
+        <small>Si registrás fecha real de pago se propone el importe calculado, editable. No se presume pago.</small>
       </label>
       <label>Fecha real del pago vacacional
         <input type="date" name="payment_date">

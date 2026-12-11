@@ -59,5 +59,25 @@
     {% endif %}
     <p class="vac-detail-note" role="note">El saldo corresponde únicamente a este registro; para evaluar el derecho anual completo revisá todos los movimientos y solicitudes del período.</p>
   </section>
+  <section class="panel vac-detail-panel" aria-label="Comunicación REOP">
+    <h2>Comunicación REOP</h2>
+    {% if reop_event %}
+    <p>Estado: <strong>{{ reop_event.status }}</strong> · Registro vinculado #{{ reop_event.id }}.</p>
+    <div class="vac-detail-grid">
+      <dl><dt>Empleado / CI</dt><dd>{{ employee.full_name }} · {{ employee.document_number }}</dd></dl>
+      <dl><dt>Solicitante</dt><dd>{{ reop_payload.get("applicant") or "Pendiente" }}</dd></dl>
+      <dl><dt>Inicio y fin</dt><dd>{{ item.start_date|fecha if item.start_date else "—" }} – {{ item.end_date|fecha if item.end_date else "—" }}</dd></dl>
+      <dl><dt>Período</dt><dd>{{ period_from|fecha if period_from else "—" }} – {{ period_to|fecha if period_to else "—" }}</dd></dl>
+      <dl><dt>Remuneración calculada (referencia)</dt><dd>{{ reop_payload.get("proposed_amount")|gs if reop_payload.get("proposed_amount") is not none else "Pendiente" }}</dd></dl>
+      <dl><dt>Remuneración abonada</dt><dd>{{ item.paid_amount|gs if item.paid_amount is not none else "Pendiente" }}</dd></dl>
+      <dl><dt>Forma de pago</dt><dd>{{ reop_payload.get("payment_method") or "Pendiente" }}</dd></dl>
+      <dl><dt>Solicitud / comunicación</dt><dd>{{ reop_payload.get("request_date") or "—" }} / {{ reop_payload.get("notice_date") or "—" }}</dd></dl>
+      <dl><dt>Observación</dt><dd>{{ item.notes or "—" }}</dd></dl>
+    </div>
+    {% if not item.paid_amount or not item.payment_date or not reop_payload.get("applicant") or not reop_payload.get("notice_date") %}<p class="vac-detail-note">Completá los datos reales pendientes antes de presentar. La propuesta no acredita pago.</p>{% endif %}
+    <a class="btn primary" href="https://regobpat.mtess.gov.py/vacaciones_add.php" target="_blank" rel="noopener noreferrer">Abrir formulario REOP</a>
+    <p>Usá los datos de este registro en REOP. Todavía no se envían ni se rellenan automáticamente en el portal externo.</p>
+    {% else %}<p>No existe una comunicación vinculada para este movimiento.</p>{% endif %}
+  </section>
 </div>
 {% endblock %}
