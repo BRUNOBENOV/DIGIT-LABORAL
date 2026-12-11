@@ -1,6 +1,7 @@
 """Read-only salary form defaults for the selected effective employment interval."""
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
+from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .models import EmployeeComplianceProfile
 from .employment_period_service import periods_for_employee, payroll_scope, period_salary_on
@@ -40,7 +41,8 @@ def salary_month_defaults(db, employee, month):
                   days_paid=str(paid) if monthly else "", partial=partial,
                   employment_period_id=selected.id if selected else None,
                   seniority_pending=bool(selected and selected.seniority_from is None),
-                  expected_days=None, expected_hours=None)
+                  expected_days=None, expected_hours=None,
+                  period_finished=last < datetime.now(ZoneInfo("America/Asuncion")).date())
     if partial:
         source = f"Vínculo laboral #{selected.id}" if selected else "Fechas registradas en el legajo"
         values["partial_link_evidence"] = (

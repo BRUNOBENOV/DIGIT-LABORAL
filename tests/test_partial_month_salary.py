@@ -198,7 +198,7 @@ def test_november_second_month_defaults(web_case):
     profile.salary_type="Mensual"
     profile.daily_hours=8
     profile.weekly_hours=48
-    profile.work_schedule=""
+    profile.work_schedule="Mañana: 07:00–12:00 · Tarde: 13:00–16:00 · Noche: :–: · Complementario: :–:"
     db.commit()
     v=salary_month_defaults(db,worker,"2026-11")
     assert (v["period_start"],v["period_end"],v["days_paid"])==("2026-11-02","2026-11-30","29")
@@ -215,6 +215,16 @@ def test_november_second_month_defaults(web_case):
     soup=BeautifulSoup(page.text,"html.parser")
     assert soup.select_one('[name="partial_link_evidence"]').text==v["partial_link_evidence"]
     assert not soup.select_one('[name="partial_link_reviewed"]').has_attr("checked")
+    assert soup.select_one('[name="days_worked"]')["placeholder"]=="25 previstas"
+    assert soup.select_one('[name="hours_worked"]')["placeholder"]=="200 previstas"
+    assert soup.select_one('[name="days_worked"]')["value"]==""
+    assert soup.select_one('[name="hours_worked"]')["value"]==""
+    assert soup.select_one('[data-apply-forecast]')["data-hours"]=="200"
+    full=client.get("/app/liquidaciones",params={"tipo":"salary","company_id":company.id,"employee_id":worker.id,"month":"2026-12"})
+    assert full.status_code==200
+    full_soup=BeautifulSoup(full.text,"html.parser")
+    assert full_soup.select_one('[data-partial-review]').has_attr("hidden")
+    assert full_soup.select_one('[name="hours_worked"]')["placeholder"]=="192 previstas"
     api=client.get("/api/liquidaciones/asistencia-salarial",params={"company_id":company.id,"employee_id":worker.id,"period":"2026-11"})
     assert api.status_code==200
     assert api.json()["month_suggestion"]["partial_link_evidence"]==v["partial_link_evidence"]
