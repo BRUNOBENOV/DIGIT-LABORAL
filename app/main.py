@@ -10343,6 +10343,7 @@ def create_vacation(
                      "notice_date": notice_date.isoformat() if notice_date else "", "payment_method": payment_method,
                      "start_date": item.start_date.isoformat(), "observations": item.notes,
                      "planned_days": planning.get("days"), "proposed_amount": planning.get("amount"),
+                     "proposed_factor": planning.get("factor"), "proposed_daily_base": planning.get("daily_base"),
                      "wage_category": wage_category, "minimum_manual": minimum_manual,"daily_rate": daily_rate,
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
