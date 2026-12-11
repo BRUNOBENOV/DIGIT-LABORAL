@@ -14,8 +14,8 @@ test("vacaciones precarga por aniversario sin fechas, incluye cero y conserva ed
   fields.get("used_days").value="0";
   fields.get("status").value="Pendiente";
   const panel=()=>({textContent:"",classList:{toggle(){}}});
-  const reference=panel(), planning=panel(), balance=panel(), note=panel();
-  const form={dataset:{},elements:{namedItem:name=>fields.get(name)||null},addEventListener(){},querySelector(s){return {"[data-vac-planning]":planning,"[data-vac-balance-preview]":balance,"[data-vac-balance-note]":note,".vac-modal-balance":panel()}[s];}};
+  const reference=panel(), planning=panel(), balance=panel(), note=panel(), calculatedField={value:""};
+  const form={dataset:{},elements:{namedItem:name=>fields.get(name)||null},addEventListener(){},querySelector(s){return {"[data-vac-planning]":planning,"[data-vac-calculated-amount]":calculatedField,"[data-vac-balance-preview]":balance,"[data-vac-balance-note]":note,".vac-modal-balance":panel()}[s];}};
   let scheduled, response={legal_days:12,available:12,admission:"2021-02-01",acquired:"2026-02-01",acquired_years:5,days:null,amount:null,warnings:[],historical_count:0,entitlement_pending:false};
   const fire=async(name,type)=>{for(const fn of handlers.get(name+":"+type)||[])fn();if(scheduled){const callback=scheduled;scheduled=null;await callback();}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../../app/static/vacations-workspace-2693.js"),"utf8"),{
@@ -43,12 +43,20 @@ test("vacaciones precarga por aniversario sin fechas, incluye cero y conserva ed
   fields.get("employee_id").value="123";
   await fire("employee_id","change");
   fields.get("start_date").value="2026-07-06";
-  response={...response,days:12,end:"2026-07-18",completed_days:12};
+  response={...response,days:12,end:"2026-07-18",completed_days:12,amount:2435200,factor:2};
   await fire("start_date","change");
   fields.get("status").value="Aprobada";
   await fire("status","change");
   assert.equal(fields.get("used_days").value,"0");
   assert.equal(fields.get("used_days").readOnly,true);
+  assert.equal(calculatedField.value,"2435200");
+  assert.equal(fields.get("paid_amount").value,"");
+  fields.get("payment_date").value="2026-07-05";
+  await fire("payment_date","change");
+  assert.equal(fields.get("paid_amount").value,"2435200");
+  fields.get("payment_date").value="";
+  await fire("payment_date","change");
+  assert.equal(fields.get("paid_amount").value,"");
   fields.get("status").value="Completada";
   await fire("status","change");
   assert.equal(fields.get("used_days").value,"12");
