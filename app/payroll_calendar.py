@@ -74,7 +74,8 @@ def has_night_schedule(value):
     for match in re.finditer(r"(?:^|[·;])\s*noche\s*:\s*([^·;]*)", str(value or ""), re.IGNORECASE):
         slot = match.group(1).strip()
         zero = r"(?:0(?:[.,]0+)?|0{1,2}:00(?::00)?|—|-)"
-        if re.fullmatch(zero + r"\s*[–—-]\s*" + zero, slot) or re.fullmatch(zero, slot):
+        if (re.fullmatch(zero + r"\s*[–—-]\s*" + zero, slot) or re.fullmatch(zero, slot)
+                or re.fullmatch(r":\s*[–—-]\s*:", slot)):
             continue
         if slot:
             return True
