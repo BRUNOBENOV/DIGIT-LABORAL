@@ -45,10 +45,9 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if private and kind == 'salary' %}
       {% set ms = values.get("month_suggestion") or {} %}
-      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Confirmá asistencia real y ajustes.{% endif %}</p>
+      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Revisá las novedades y ajustá si corresponde.{% endif %}</p>
       <input type="hidden" name="forecast_prefilled" value="{{ values.get('forecast_prefilled','') }}">
-      <label class="dl-check" data-forecast-review {% if values.get('forecast_prefilled') != 'on' or ms.partial or values.get('partial_link_evidence') %}hidden{% endif %}><input type="checkbox" name="forecast_reviewed" value="on" {% if values.get('forecast_reviewed') == 'on' %}checked{% endif %}> Confirmo que las jornadas y horas precargadas coinciden con la asistencia real.</label>
-      <details class="panel" data-partial-review {% if not ms.partial and not values.partial_link_reviewed and not values.partial_link_evidence and not error %}hidden{% endif %} {% if values.partial_link_reviewed or ms.partial or error %}open{% endif %}>
+      <details class="panel" data-partial-review {% if not ms.partial %}hidden{% endif %} {% if ms.partial %}open{% endif %}>
         <summary>Tramo salarial parcial · respaldo automático</summary>
         <p>Solo para el mes parcial de un vínculo laboral registrado. El respaldo del tramo se completa desde el legajo. Solo verificá los días remunerados y la asistencia real.</p>
         <label><input type="checkbox" name="partial_link_reviewed" {% if values.partial_link_reviewed == 'on' %}checked{% endif %}> Confirmo los días remunerados y las jornadas reales.</label>

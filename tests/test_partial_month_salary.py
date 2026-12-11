@@ -219,7 +219,7 @@ def test_november_second_month_defaults(web_case, monkeypatch):
     assert soup.select_one('[name="days_worked"]')["value"]=="25"
     assert soup.select_one('[name="hours_worked"]')["value"]=="200"
     assert soup.select_one('[name="forecast_prefilled"]')["value"]=="on"
-    assert not soup.select_one('[name="forecast_reviewed"]').has_attr("checked")
+    assert soup.select_one('[name="forecast_reviewed"]') is None
     full=client.get("/app/liquidaciones",params={"tipo":"salary","company_id":company.id,"employee_id":worker.id,"month":"2026-12"})
     assert full.status_code==200
     full_soup=BeautifulSoup(full.text,"html.parser")
@@ -233,12 +233,42 @@ def test_november_second_month_defaults(web_case, monkeypatch):
     assert settlement.approved_amount==900000
 
 
-def test_prefilled_attendance_requires_review_before_save_or_export():
-    from app.calculator_routes import verify_prefilled_attendance
-    from app.labor_calculator import CalculationError
-    data={"kind":"salary","forecast_prefilled":"on","days_worked":"25","hours_worked":"200"}
-    with pytest.raises(CalculationError,match="coinciden con la asistencia real"):
-        verify_prefilled_attendance(data)
-    verify_prefilled_attendance(data|{"forecast_reviewed":"on"})
-    verify_prefilled_attendance(data|{"partial_link_reviewed":"on"})
-    verify_prefilled_attendance(data|{"forecast_prefilled":""})
+def test_completed_full_month_saves_prefill_without_extra_checkbox(web_case, monkeypatch):
+    import json
+    from bs4 import BeautifulSoup
+    from app.models import CalculationRecord, EmployeeComplianceProfile
+    from tests.test_labor_suite import salary, token
+    client, db, _, company, worker, _ = web_case
+    monkeypatch.setattr("app.salary_month_defaults.current_date", lambda: date(2026,12,11))
+    worker.admission_date = date(2026,8,14)
+    worker.payment_frequency = "Mensual"
+    profile = db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile = EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift = "Diurno"
+    profile.salary_type = "Mensual"
+    profile.daily_hours = 8
+    profile.weekly_hours = 48
+    db.commit()
+    params={"tipo":"salary","company_id":company.id,"employee_id":worker.id,"month":"2026-11"}
+    page=client.get("/app/liquidaciones",params=params)
+    assert page.status_code==200
+    soup=BeautifulSoup(page.text,"html.parser")
+    assert soup.select_one('[name="days_worked"]')["value"]=="25"
+    assert soup.select_one('[name="hours_worked"]')["value"]=="200"
+    assert soup.select_one('[name="forecast_reviewed"]') is None
+    assert soup.select_one('[data-partial-review]').has_attr("hidden")
+    data=salary(csrf_token=token(client),company_id=str(company.id),employee_id=str(worker.id),
+        month="2026-11",days_worked="25",hours_worked="200",period_start="2026-11-01",
+        period_end="2026-11-30",forecast_prefilled="on")
+    invalid=client.post("/app/liquidaciones/guardar",data=data|{"salary":"0"},follow_redirects=False)
+    assert invalid.status_code==422
+    assert BeautifulSoup(invalid.text,"html.parser").select_one('[data-partial-review]').has_attr("hidden")
+    saved=client.post("/app/liquidaciones/guardar",data=data,follow_redirects=False)
+    assert saved.status_code==303,saved.text
+    db.expire_all()
+    item=db.query(CalculationRecord).filter_by(employee_id=worker.id,reference_period="2026-11").one()
+    assert item.status=="Borrador"
+    assert json.loads(item.input_json)["hours_worked"]=="200"
+    assert json.loads(item.input_json)["forecast_prefilled"]=="on"
