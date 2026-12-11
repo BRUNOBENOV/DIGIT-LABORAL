@@ -10,6 +10,7 @@
   </header>
   <nav class="vac-detail-links" aria-label="Regresar a otras secciones">
     <a class="btn ghost" href="/app/vacations?company_id={{ company.id }}&amp;employee_id={{ employee.id }}#vacations-records">← Volver a trazabilidad</a>
+    <a class="btn primary" href="/app/vacations/{{ item.id }}/recibo.pdf">Descargar liquidación de vacaciones PDF</a>
     <a class="btn ghost" href="/app/employees/{{ employee.id }}">Expediente del funcionario</a>
     <a class="btn ghost" href="/app/calculations?tipo=vacation&amp;company_id={{ company.id }}&amp;employee_id={{ employee.id }}">Abrir calculadora</a>
   </nav>
@@ -44,13 +45,14 @@
     <form method="post" action="/app/vacations/{{ item.id }}/payment" class="form-grid" style="margin-top:18px">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <h3 class="span-2">Conciliar pago para liquidación de salarios y REOP</h3>
-      <p class="span-2">Indicá el importe total realmente pagado por estas vacaciones y la fecha del recibo. No lo agregaremos otra vez al salario ni lo repartiremos automáticamente entre meses.</p>
+      <p class="span-2">Indicá el importe total realmente pagado por estas vacaciones y la fecha del recibo. Si es un pago a cuenta del sueldo mensual, seleccioná esa modalidad una sola vez. Se distribuirá por los días hábiles del goce.</p>
       <label>Remuneración total abonada (Gs.)
         <input type="number" name="paid_amount" min="0" step="1" max="1000000000000" value="{{ item.paid_amount if item.paid_amount is not none else '' }}" required>
       </label>
       <label>Fecha de pago
         <input type="date" name="payment_date" value="{{ item.payment_date.isoformat() if item.payment_date else '' }}">
       </label>
+      <label class="span-2">Imputación del pago<select name="payment_allocation"><option value="separate">Pago separado / pendiente de conciliación</option><option value="included" {% if reop_payload.get("salary_payment_allocation") %}selected{% endif %}>A cuenta del sueldo mensual (sin IPS retenido previamente ni descuento duplicado)</option></select><small>Solo para remuneración ordinaria incluida en el salario mensual; los casos especiales requieren revisión.</small></label>
       <div class="span-2"><button class="btn primary" type="submit">Guardar conciliación del pago</button></div>
     </form>
     {% endif %}
