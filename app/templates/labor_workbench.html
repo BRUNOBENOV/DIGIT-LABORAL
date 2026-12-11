@@ -45,7 +45,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if private and kind == 'salary' %}
       {% set ms = values.get("month_suggestion") or {} %}
-      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.{% endif %}</p>
+      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. {% if values.get('forecast_prefilled') == 'on' %}Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.{% else %}Revisá las novedades y ajustá si corresponde.{% endif %}{% endif %}</p>
       <input type="hidden" name="forecast_prefilled" value="{{ values.get('forecast_prefilled','') }}">
       <details class="panel" data-partial-review {% if not ms.partial %}hidden{% endif %} {% if ms.partial %}open{% endif %}>
         <summary>Tramo salarial parcial · respaldo automático</summary>
