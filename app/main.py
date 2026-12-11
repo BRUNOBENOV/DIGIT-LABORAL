@@ -10049,6 +10049,28 @@ def confirm_vacation_integration(company_id: Annotated[int, Form()], fingerprint
     return RedirectResponse(f"/app/vacations?company_id={company.id}&vacation_integrated={count}",status_code=303)
 
 
+@app.get("/api/vacations/proposal")
+def vacation_planning_proposal(employee_id: int, period_year: int,
+        start_date: date | None = None, end_date: date | None = None,
+        quantity: int | None = None, category: str = "general_day",
+        minimum_manual: int = 0, daily_rate: int = 0,
+        user: User = Depends(require_user), db: Session = Depends(get_db)):
+    employee = db.get(Employee, employee_id)
+    if not employee or employee.company_id not in company_ids_for_user(db,user):
+        raise HTTPException(404)
+    if not 1990 <= period_year <= current_paraguay_date().year + 2 or (quantity is not None and not 1 <= quantity <= 365):
+        raise HTTPException(422,"Revisá el período y los días.")
+    if not 0 <= minimum_manual <= 1000000000 or not 0 <= daily_rate <= 1000000000:
+        raise HTTPException(422,"Revisá las bases de remuneración.")
+    from .vacation_planning import proposal
+    try:
+        return JSONResponse(proposal(db, employee, period_year, current_paraguay_date(),
+            start=start_date, end=end_date, quantity=quantity, category=category,
+            minimum_manual=minimum_manual,daily_rate=daily_rate))
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(422,str(exc)) from None
+
+
 @app.get("/app/vacations/{record_id:int}", response_class=HTMLResponse)
 def current_vacation_detail_page(
     record_id: int,
@@ -10062,7 +10084,11 @@ def current_vacation_detail_page(
         raise HTTPException(404, "Registro de vacaciones no encontrado.")
     from .vacation_control import record_period_context
     period_context = record_period_context(db, item)
+    from .vacation_planning import event_for_vacation
+    reop_event = event_for_vacation(db,item)
+    reop_payload = json_dict(reop_event.payload_json) if reop_event else {}
     return render(request, "vacation_detail.html", db, user, item=item,
+                  reop_event=reop_event,reop_payload=reop_payload,
                   employee=item.employee, company=item.employee.company,
                   period_from=period_context["period_from"], period_to=period_context["period_to"],
                   period_context=period_context)
@@ -10171,6 +10197,13 @@ def create_vacation(
     notes: Annotated[str, Form()] = "",
     paid_amount: Annotated[str, Form()] = "",
     payment_date: Annotated[str, Form()] = "",
+    applicant: Annotated[str, Form()] = "",
+    request_date: Annotated[date | None, Form()] = None,
+    notice_date: Annotated[date | None, Form()] = None,
+    payment_method: Annotated[str, Form()] = "Efectivo",
+    wage_category: Annotated[str, Form()] = "general_day",
+    minimum_manual: Annotated[int, Form()] = 0,
+    daily_rate: Annotated[int, Form()] = 0,
     user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
     db: Session = Depends(get_db),
 ):
@@ -10195,6 +10228,10 @@ def create_vacation(
         raise HTTPException(422, "La fecha de pago vacacional es inválida.") from None
     if paid_amount.strip() and paid_on is None:
         raise HTTPException(422, "Registrá la fecha real del pago vacacional.")
+    if applicant not in {"", "Empleador", "Trabajador"} or payment_method not in {"Efectivo","Transferencia","Cheque","Giro"}:
+        raise HTTPException(422,"Revisá solicitante y forma de pago.")
+    if bool(start_date) != bool(end_date):
+        raise HTTPException(422,"Completá ambas fechas.")
     from .vacation_control import duplicate_go
     if duplicate_go(db, employee_id, start_date, end_date, status_value):
         raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
@@ -10213,11 +10250,22 @@ def create_vacation(
             reason="Movimiento nuevo registrado en el vínculo vigente con fechas verificadas",
             created_by=user.email))
     if item.start_date:
+        from .vacation_planning import proposal
+        try:
+            planning = proposal(db,employee,period_year,current_paraguay_date(),
+                start=start_date,end=end_date,category=wage_category,minimum_manual=minimum_manual,daily_rate=daily_rate)
+        except (ValueError,TypeError):
+            planning = {}
         ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Vacaciones",
             event_date=item.start_date, due_date=None,
             payload={"vacation_id": item.id, "period_year": item.period_year, "end_date": item.end_date.isoformat() if item.end_date else "",
                      "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else "",
+                     "applicant": applicant, "request_date": request_date.isoformat() if request_date else "",
+                     "notice_date": notice_date.isoformat() if notice_date else "", "payment_method": payment_method,
+                     "start_date": item.start_date.isoformat(), "observations": item.notes,
+                     "planned_days": planning.get("days"), "proposed_amount": planning.get("amount"),
+                     "wage_category": wage_category, "minimum_manual": minimum_manual,"daily_rate": daily_rate,
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
         )
