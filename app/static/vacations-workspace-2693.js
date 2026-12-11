@@ -66,7 +66,15 @@
     });
     const field = name => form.elements.namedItem(name);
     const planning = form.querySelector("[data-vac-planning]");
+    const reference = document.getElementById("vacationLegalReference");
     let sequence = 0, timer, calculated = null, previousAutoAmount = null;
+    let entitlementLoading = false, lastIdentity = "";
+    form.addEventListener("submit", event => {
+      if (entitlementLoading) {
+        event.preventDefault();
+        planning.textContent = "Esperá a que termine el cálculo del derecho anual.";
+      }
+    });
     const showPaid = () => {
       const paid = field("paid_amount"), date = field("payment_date");
       if (paid && date?.value && calculated !== null &&
@@ -76,20 +84,35 @@
       }
     };
     async function refreshPlanning(mode) {
-      if (!planning || !field("employee_id")?.value || !field("period_year")?.value) return;
+      if (!planning || !field("employee_id")?.value || !field("period_year")?.value) {
+        entitlementLoading = false;
+        return;
+      }
       const version = ++sequence;
       const params = new URLSearchParams({employee_id:field("employee_id").value,
         period_year:field("period_year").value,category:field("wage_category")?.value || "general_day",
         minimum_manual:field("minimum_manual")?.value || "0",daily_rate:field("daily_rate")?.value || "0"});
       if (start.value) params.set("start_date",start.value);
-      if (end.value && mode !== "auto-end") params.set("end_date",end.value);
+      if (end.value && !["auto-end","employee"].includes(mode)) params.set("end_date",end.value);
       if (Number(entitled.value)>0 && mode !== "employee") params.set("quantity",entitled.value);
       try {
         const response = await fetch("/api/vacations/proposal?"+params,{credentials:"same-origin"});
         const result = await response.json();
         if (version !== sequence) return;
         if (!response.ok) throw Error(result.detail || "No se pudo obtener la propuesta.");
-        if (mode === "employee" && result.available > 0) entitled.value = String(result.available);
+        if (mode === "employee") {
+          entitled.value = result.entitlement_pending ? "" : String(result.available);
+          entitlementLoading = false;
+        }
+        if (reference) {
+          const formatDate = value => value ? value.split("-").reverse().join("/") : "—";
+          reference.textContent = result.entitlement_pending
+            ? "Antigüedad pendiente de conciliación. No se presume un derecho anual."
+            : "Ingreso: " + formatDate(result.admission) +
+              (result.acquired ? " · Aniversario: " + formatDate(result.acquired) + " · " + result.acquired_years + " años" : " · Sin aniversario adquirido en este período") +
+              " · Derecho anual: " + result.legal_days + " días hábiles · Saldo de referencia: " + result.available + " días.";
+          reference.classList.toggle("warning", result.entitlement_pending || !result.legal_days || !!result.historical_count);
+        }
         if (start.value && result.end && (!end.value || mode === "auto-end" || mode === "employee")) end.value=result.end;
         if (mode === "manual-end" && result.days !== null && result.days > 0) entitled.value=String(result.days);
         if (status.value === "Completada" && result.days !== null && end.value && end.value <= new Date().toISOString().slice(0,10)) used.value=String(Math.min(Number(entitled.value),result.days));
@@ -102,14 +125,28 @@
           (result.warnings.length?" · "+result.warnings.join(" "):"");
         update();
       } catch (error) {
-        if (version===sequence) { calculated=null; planning.textContent=error.message; }
+        if (version===sequence) { calculated=null; entitlementLoading=false; planning.textContent=error.message; }
       }
     }
     function schedule(mode) {
       sequence++; clearTimeout(timer);
+      const identity = [field("employee_id")?.value,field("period_year")?.value].join(":");
+      if (identity !== lastIdentity || entitlementLoading) mode = "employee";
+      if (mode === "employee") {
+        lastIdentity = identity;
+        entitled.value = "";
+        calculated = null;
+        if (field("paid_amount")?.value === previousAutoAmount) field("paid_amount").value = "";
+        previousAutoAmount = null;
+        entitlementLoading = Boolean(field("employee_id")?.value && field("period_year")?.value);
+        if (reference) reference.textContent = entitlementLoading ? "Calculando derecho anual por aniversario…" : "Seleccioná funcionario y período.";
+        if (planning) planning.textContent = entitlementLoading ? "Consultando legajo y movimientos…" : "Seleccioná el funcionario para calcular su derecho anual.";
+        update();
+      }
       timer=setTimeout(()=>refreshPlanning(mode),120);
     }
-    ["employee_id","period_year"].forEach(name=>field(name)?.addEventListener("change",()=>schedule("employee")));
+    field("employee_id")?.addEventListener("change",()=>schedule("employee"));
+    ["input","change"].forEach(event=>field("period_year")?.addEventListener(event,()=>schedule("employee")));
     [start,entitled].forEach(input=>input?.addEventListener("change",()=>schedule("auto-end")));
     end?.addEventListener("change",()=>schedule("manual-end"));
     [status,field("wage_category"),field("minimum_manual"),field("daily_rate")].forEach(input=>input?.addEventListener("change",()=>schedule("review")));
