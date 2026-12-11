@@ -431,14 +431,20 @@ def test_receipt_uses_real_attendance_and_payment_dates_without_modifying_snapsh
         model = build_salary_report_model(db, item, company, employee)
         assert model["period_from_display"] == "01/10/2026"
         assert model["period_to_display"] == "31/10/2026"
-        assert model["days_worked_display"] == "21"
+        assert model["days_worked_display"] == "30"
+        assert model["actual_days_worked_display"] == "21"
+        from app.reop_salary_service import build_reop_salary_payload
+        payload = build_reop_salary_payload(db, item, company, employee, model)
+        assert payload["days_worked"] == "30"
+        assert payload["effective_days_worked"] == "21"
+        assert payload["hours_worked"] == "168"
         assert model["hours_worked_display"] == "168"
         assert model["payment_date_display"] == "04/11/2026"
         assert model["pieces_or_tasks_display"] == "0"
         assert model["code"] == f"DL-LS-{record_id:06d}"
         pdf = PdfReader(io.BytesIO(build_salary_report_pdf(model)))
         extracted = pdf.pages[0].extract_text()
-        assert "21" in extracted and "168" in extracted
+        assert "30" in extracted and "168" in extracted
         assert "04/11/2026" in extracted
         db.refresh(item)
         assert (item.input_json, item.result_json) == (original_input, original_result)
@@ -822,3 +828,18 @@ def test_monthly_company_receipts_zip_includes_all_operational_records_without_r
             db.get(CalculationRecord,i).amount,db.get(CalculationRecord,i).status) for i in ids}==before
         assert db.scalar(select(AuditLog.id).where(AuditLog.entity=="liquidacion_salario_empresa",
             AuditLog.entity_id==str(company_id),AuditLog.action=="descargar_zip"))
+
+
+def test_mtess_paid_days_mapping_preserves_legacy_and_jornaleros():
+    from app.salary_reop_days import declared_days
+    attendance={"days_worked":"25"}
+    assert declared_days({"pay_basis":"monthly","days_paid":"30"},attendance)==30
+    assert declared_days({"pay_basis":"monthly","days_paid":"29"},attendance)==29
+    assert declared_days({"pay_basis":"monthly","days_paid":"28"},attendance)==28
+    assert declared_days({"pay_basis":"monthly","days_paid":"0"},attendance)==0
+    assert declared_days({"pay_basis":"daily","days_paid":"26"},attendance)==25
+    assert declared_days({"reop_import_sha256":"source","days_paid":"30"},attendance)==25
+    assert declared_days({"reop_liquidation_number":1,"days_paid":"30"},attendance)==25
+    assert declared_days({},attendance)==25
+    assert declared_days({"pay_basis":"monthly","days_paid":"31"},attendance) is None
+    assert declared_days({}, {}) is None

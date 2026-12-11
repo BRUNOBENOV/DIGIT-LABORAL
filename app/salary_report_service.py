@@ -247,6 +247,8 @@ def build_salary_report_model(
             warnings.append(f"El campo {key} contiene un valor inválido; revisá la asistencia guardada.")
             return fallback
 
+    from .salary_reop_days import declared_days
+    reop_days = declared_days(inputs, attendance, source=item.source)
     receipt_hours, overtime_hours_pending = _salary_receipt_hours(item, inputs, attendance, earnings)
     if overtime_hours_pending:
         warnings.append("Horas extraordinarias sin cantidad verificable; no se estiman a partir de los haberes.")
@@ -287,7 +289,9 @@ def build_salary_report_model(
         "period_to_display": period_end.strftime("%d/%m/%Y") if period_end else "No registrado",
         "period_from_mtess_display": _receipt_long_date(period_start),
         "period_to_mtess_display": _receipt_long_date(period_end),
-        "days_worked_display": quantity("days_worked"),
+        "days_worked_display": str(reop_days) if reop_days is not None else "No registrado",
+        "actual_days_worked_display": quantity("days_worked"),
+        "ordinary_hours_display": quantity("hours_worked"),
         "hours_worked_display": receipt_hours,
         "overtime_hours_pending": overtime_hours_pending,
         "pieces_or_tasks_display": pieces_display,
@@ -362,7 +366,9 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         "employee_ci": identity["ci"],
         "period_from_mtess_display": _receipt_long_date(first),
         "period_to_mtess_display": _receipt_long_date(last),
-        "days_worked_display": quantity(getattr(detail, "days_worked", None)),
+        "days_worked_display": quantity(getattr(detail, "days_paid", None) if getattr(detail, "days_paid", None) is not None else getattr(detail, "days_worked", None)),
+        "actual_days_worked_display": quantity(getattr(detail, "days_worked", None)),
+        "ordinary_hours_display": quantity(getattr(detail, "hours_worked", None)),
         "hours_worked_display": receipt_hours,
         "overtime_hours_pending": overtime_hours_pending,
         "pieces_or_tasks_display": "No registrado",

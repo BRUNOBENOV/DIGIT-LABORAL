@@ -287,8 +287,8 @@
       <div class="salary-slip-receipt-form">
         <label>Desde<input type="date" name="period_start" value="{{ model.period_start.isoformat() if model.period_start else '' }}" required></label>
         <label>Hasta<input type="date" name="period_end" value="{{ model.period_end.isoformat() if model.period_end else '' }}" required></label>
-        <label>Jornadas efectivamente trabajadas<input type="number" name="days_worked" step="1" min="0" max="31" value="{{ model.days_worked_display if model.days_worked_display != 'No registrado' else '' }}" required></label>
-        <label>Horas ordinarias efectivas<input type="number" name="hours_worked" step="0.25" min="0" max="744" value="{{ model.hours_worked_display if model.hours_worked_display != 'No registrado' else '' }}" required></label>
+        <label>Jornadas efectivamente trabajadas<input type="number" name="days_worked" step="1" min="0" max="31" value="{{ model.actual_days_worked_display if model.actual_days_worked_display != 'No registrado' else '' }}" required></label>
+        <label>Horas ordinarias efectivas<input type="number" name="hours_worked" step="0.25" min="0" max="744" value="{{ model.ordinary_hours_display if model.ordinary_hours_display != 'No registrado' else '' }}" required></label>
         <label>Medio de pago<input name="payment_method" list="salary-receipt-payment-methods" value="{{ model.payment_method if model.payment_method != 'No registrado' else '' }}" required placeholder="Elegí medio de pago">
           <datalist id="salary-receipt-payment-methods"><option value="Efectivo"><option value="Transferencia"><option value="Banco"><option value="Cheque"><option value="Giro"><option value="Otro documentado"></datalist>
         </label>
@@ -379,8 +379,8 @@
           <div class="salary-slip-reop-fields">
             <label>Fecha de pago<input type="date" name="payment_date" value="{{ reop_default_payload.payment_date if reop_default_payload.payment_date|length == 10 else '' }}" required></label>
             <label>Forma de pago<input type="text" name="payment_method" value="{{ '' if reop_default_payload.payment_method == 'No registrado' else reop_default_payload.payment_method }}" maxlength="100" placeholder="Efectivo, transferencia..." required></label>
-            <label>Días trabajados<input type="number" name="days_worked" min="0" max="31" step="0.5" value="{{ reop_default_payload.days_worked }}" required></label>
-            <label>Horas trabajadas<input type="number" name="hours_worked" min="0" max="744" step="0.25" value="{{ reop_default_payload.hours_worked }}" required></label>
+            <label>Días trabajados y pagados (REOP)<input type="number" name="days_worked" min="0" max="31" step="0.5" value="{{ reop_default_payload.days_worked }}" required></label>
+            <label>Horas ordinarias trabajadas<input type="number" name="hours_worked" min="0" max="744" step="0.25" value="{{ reop_default_payload.hours_worked }}" required></label>
             <label style="grid-column:1/-1">Piezas / tareas o “No aplica”<input type="text" name="pieces_or_tasks" value="{{ reop_default_payload.pieces_or_tasks }}" maxlength="120" placeholder="Cantidad o No aplica" required></label>
           </div>
           <p class="salary-slip-reop-help">Se conserva el cálculo original sin recalcular importes. Los campos de fecha, forma de pago, días, horas y piezas/tareas complementan la información que REOP solicita. Confirmá que los valores estén respaldados por los registros de la empresa.</p>

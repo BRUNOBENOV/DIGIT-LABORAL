@@ -140,6 +140,8 @@ def build_reop_salary_payload(
     from .salary_data import attendance_data
     attendance = attendance_data(db, item)
     result = _json_dict(item.result_json)
+    from .salary_reop_days import declared_days
+    reop_days = declared_days(inputs, attendance, source=item.source)
     identity = result.get("identity") if isinstance(result.get("identity"), dict) else {}
     employer_patronal, branch_name = _branch_patronal(db, company, employee)
 
@@ -180,10 +182,8 @@ def build_reop_salary_payload(
             result.get("payment_date"), result.get("paid_on"),
             inputs.get("payment_date"), inputs.get("paid_on"), limit=30,
         ),
-        "days_worked": _first_text(
-            days_worked, attendance.get("days_worked"), result.get("days_worked"), inputs.get("days_worked"),
-            inputs.get("worked_days"), limit=30,
-        ),
+        "days_worked": _first_text(days_worked, str(reop_days) if reop_days is not None else "", limit=30),
+        "effective_days_worked": str(attendance.get("days_worked")) if attendance.get("days_worked") not in (None, "") else "",
         "hours_worked": _first_text(
             hours_worked, attendance.get("hours_worked"), result.get("hours_worked"), inputs.get("hours_worked"),
             inputs.get("worked_hours"), limit=30,
