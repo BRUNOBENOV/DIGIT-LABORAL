@@ -663,11 +663,12 @@ def professional_page(request: Request, tipo: str = "settlement", company_id: Op
                 values["payment_method_defaulted"] = "1"
             if is_daily and str(values.get("days_worked") or "").strip():
                 values["days_paid"] = str(values["days_worked"])
-        if tipo == "salary" and not values.get("attendance_source_id"):
+        if tipo == "salary" and not mixed_month and not values.get("attendance_source_id"):
             suggestion = values.get("month_suggestion") or {}
-            if suggestion.get("period_finished") and suggestion.get("expected_hours") is not None:
+            if suggestion.get("expected_days") is not None and suggestion.get("expected_hours") is not None:
                 for field, key in (("days_worked", "expected_days"), ("hours_worked", "expected_hours")):
-                    values[field] = str(suggestion[key])
+                    if values.get(field) in (None, ""):
+                        values[field] = str(suggestion[key])
                 values["forecast_prefilled"] = "on"
         if tipo == "settlement":
             from .employment_period_service import periods_for_employee
