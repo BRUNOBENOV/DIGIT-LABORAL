@@ -1,0 +1,89 @@
+"""Internal reconciliation of documented ordinary vacation payments.
+
+Never infer a payment or apply the additional portion of double vacation pay.
+Official REOP exports need their separate concept reconciliation.
+"""
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from sqlalchemy import select
+import json
+
+from .models import Vacation, ComplianceEvent, EmployeeComplianceProfile
+from .vacation_planning import business_day, proposal
+from .payroll_calendar import monthly_profile_candidate, daytime_shift, has_night_schedule
+
+LABEL = "Remuneración vacacional ya abonada"
+
+
+def allocate(amount, start, end):
+    if not start or not end or not 0 <= (end-start).days <= 730 or amount <= 0:
+        raise ValueError("Fechas o importe vacacional inválidos.")
+    days = defaultdict(int)
+    cursor = start
+    while cursor <= end:
+        if business_day(cursor):
+            days[cursor.strftime("%Y-%m")] += 1
+        cursor += timedelta(days=1)
+    if not days:
+        raise ValueError("No hay días hábiles para distribuir el pago.")
+    total = sum(days.values())
+    result = {}
+    used = cumulative = 0
+    for month, count in sorted(days.items()):
+        cumulative += count
+        target = int((Decimal(amount)*cumulative/total).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        result[month] = target-used
+        used = target
+    return result
+
+
+def payment_snapshot(db, item, payload, today):
+    employee = item.employee
+    profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==employee.id))
+    if (item.status not in {"Aprobada","Completada"} or not item.payment_date or item.payment_date>today
+            or not item.paid_amount or not item.start_date or not item.end_date
+            or not profile or not monthly_profile_candidate(employee, profile)
+            or not daytime_shift(profile.shift) or has_night_schedule(profile.work_schedule)
+            or profile.daily_hours!=8 or profile.weekly_hours!=48):
+        raise ValueError("La imputación automática requiere pago real y régimen mensual diurno confirmado de 48 horas.")
+    p = proposal(db,employee,item.period_year,today,start=item.start_date,end=item.end_date,
+        category=payload.get("wage_category","general_day"),minimum_manual=payload.get("minimum_manual",0),daily_rate=payload.get("daily_rate",0))
+    if (p["factor"]!=1 or p["legal_days"]<=0 or p["days"]!=item.entitled_days
+            or not p["amount"] or item.paid_amount!=p["amount"]):
+        raise ValueError("Pago distinto de la remuneración ordinaria calculada, derecho pendiente o pago doble: requiere conciliación individual.")
+    return {"vacation_id":item.id,"start":item.start_date.isoformat(),"end":item.end_date.isoformat(),
+            "paid_amount":item.paid_amount,"payment_date":item.payment_date.isoformat(),
+            "allocation":allocate(item.paid_amount,item.start_date,item.end_date)}
+
+
+def salary_offsets(db, employee, month):
+    if not employee:
+        return []
+    first = date.fromisoformat(month+"-01")
+    from calendar import monthrange
+    last = first.replace(day=monthrange(first.year,first.month)[1])
+    events = db.scalars(select(ComplianceEvent).where(ComplianceEvent.company_id==employee.company_id,
+        ComplianceEvent.employee_id==employee.id, ComplianceEvent.authority=="REOP",
+        ComplianceEvent.event_type=="Vacaciones", ComplianceEvent.status!="Anulado"))
+    result = []
+    for event in events:
+        data = json.loads(event.payload_json or "{}")
+        snapshot = data.get("salary_payment_allocation")
+        if not snapshot:
+            continue
+        item = db.get(Vacation, snapshot["vacation_id"])
+        if not item or item.employee_id!=employee.id:
+            raise ValueError("Pago vacacional sin vínculo válido.")
+        expected = snapshot.get("allocation",{}).get(month,0)
+        if not expected and not (item.start_date and item.end_date and item.start_date<=last and item.end_date>=first):
+            continue
+        if (item.status not in {"Aprobada","Completada"} or snapshot["paid_amount"]!=item.paid_amount
+                or not item.payment_date or item.payment_date.isoformat()!=snapshot["payment_date"]
+                or not item.start_date or item.start_date.isoformat()!=snapshot["start"]
+                or not item.end_date or item.end_date.isoformat()!=snapshot["end"]
+                or snapshot["allocation"]!=allocate(item.paid_amount,item.start_date,item.end_date)):
+            raise ValueError("Cambió el respaldo de un pago vacacional. Conciliá el movimiento antes de liquidar.")
+        if expected:
+            result.append({"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]})
+    return sorted(result,key=lambda row:row["vacation_id"])
