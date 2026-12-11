@@ -224,9 +224,10 @@ def test_november_second_month_defaults(web_case, monkeypatch):
     assert full.status_code==200
     full_soup=BeautifulSoup(full.text,"html.parser")
     assert full_soup.select_one('[data-partial-review]').has_attr("hidden")
-    assert full_soup.select_one('[name="hours_worked"]')["placeholder"]=="192 previstas"
-    assert full_soup.select_one('[name="hours_worked"]')["value"]==""
-    assert full_soup.select_one('[name="forecast_prefilled"]')["value"]==""
+    assert full_soup.select_one('[name="days_worked"]')["value"]=="24"
+    assert full_soup.select_one('[name="hours_worked"]')["value"]=="192"
+    assert full_soup.select_one('[name="forecast_prefilled"]')["value"]=="on"
+    assert full_soup.select_one('[name="forecast_reviewed"]') is None
     api=client.get("/api/liquidaciones/asistencia-salarial",params={"company_id":company.id,"employee_id":worker.id,"period":"2026-11"})
     assert api.status_code==200
     assert api.json()["month_suggestion"]["partial_link_evidence"]==v["partial_link_evidence"]
