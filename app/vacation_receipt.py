@@ -43,7 +43,11 @@ def vacation_pdf(item, period_context, payload):
               ("Goce",dt(item.start_date)+" al "+dt(item.end_date)),("Días concedidos",item.entitled_days),
               ("Estado",item.status),("Solicitante",payload.get("applicant") or "No registrado"),
               ("Fecha de comunicación",payload.get("notice_date") or "No registrada"),
-              ("Remuneración calculada",gs(payload.get("proposed_amount"))),
+              ("Días hábiles calculados",payload.get("planned_days") if payload.get("planned_days") is not None else "Pendiente"),
+              ("Base diaria de cálculo (Gs.)",payload.get("proposed_daily_base") or "No registrada"),
+              ("Remuneración ordinaria",gs(payload["proposed_amount"] // 2) if payload.get("proposed_factor")==2 and isinstance(payload.get("proposed_amount"),int) and payload["proposed_amount"]%2==0 else gs(payload.get("proposed_amount")) if payload.get("proposed_factor")==1 else "Ver total calculado"),
+              ("Adicional por otorgamiento tardío",gs(payload["proposed_amount"] // 2) if payload.get("proposed_factor")==2 and isinstance(payload.get("proposed_amount"),int) and payload["proposed_amount"]%2==0 else "Incluido en total (doble)" if payload.get("proposed_factor")==2 else "No aplicado" if payload.get("proposed_factor")==1 else "No registrado"),
+              ("Total remuneración calculada",gs(payload.get("proposed_amount"))),
               ("Importe abonado",gs(item.paid_amount) if paid else "No acreditado"),
               ("Fecha / forma de pago",dt(item.payment_date)+" / "+(payload.get("payment_method") or "No registrada") if paid else "Pendiente"),
               ("Observaciones",item.notes or "—")]
