@@ -288,6 +288,9 @@ async def create_vacation_v24(
     if suggestion.value and entitled_days != int(suggestion.value):
         control = f"Referencia automática art. 218: {int(suggestion.value)} días; registro manual: {entitled_days} días."
         notes = f"{notes}\n{control}".strip()
+    payment_allocation = _clean(form.get("payment_allocation"), 20) or "separate"
+    if payment_allocation not in {"separate","included"}:
+        return _error("/app/vacations","Revisá la imputación del pago.","vacationModal")
     applicant = _clean(form.get("applicant"), 30)
     payment_method = _clean(form.get("payment_method"), 30) or "Efectivo"
     request_raw = _clean(form.get("request_date"), 20)
@@ -319,6 +322,7 @@ async def create_vacation_v24(
         notes=notes,
         paid_amount=paid_amount,
         payment_date=payment_date,
+        payment_allocation=payment_allocation,
         applicant=applicant,
         request_date=request_date,
         notice_date=notice_date,
