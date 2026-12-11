@@ -431,14 +431,15 @@ def test_receipt_uses_real_attendance_and_payment_dates_without_modifying_snapsh
         model = build_salary_report_model(db, item, company, employee)
         assert model["period_from_display"] == "01/10/2026"
         assert model["period_to_display"] == "31/10/2026"
-        assert model["days_worked_display"] == "21"
+        assert model["days_worked_display"] == "30"
+        assert model["actual_days_worked_display"] == "21"
         assert model["hours_worked_display"] == "168"
         assert model["payment_date_display"] == "04/11/2026"
         assert model["pieces_or_tasks_display"] == "0"
         assert model["code"] == f"DL-LS-{record_id:06d}"
         pdf = PdfReader(io.BytesIO(build_salary_report_pdf(model)))
         extracted = pdf.pages[0].extract_text()
-        assert "21" in extracted and "168" in extracted
+        assert "30" in extracted and "168" in extracted
         assert "04/11/2026" in extracted
         db.refresh(item)
         assert (item.input_json, item.result_json) == (original_input, original_result)
