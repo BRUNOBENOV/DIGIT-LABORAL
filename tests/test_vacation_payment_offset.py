@@ -127,3 +127,21 @@ def test_double_vacation_only_ordinary_portion_and_no_future_payment(web_case,mo
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,19))
     assert salary_offsets(db,worker,"2026-12")[0]["amount"]==913200
     assert salary_offsets(db,worker,"2027-01")[0]["amount"]==304400
+
+
+def test_live_salary_projection_is_not_an_effective_deduction(monkeypatch):
+    from types import SimpleNamespace
+    from app.calculator_routes import salary_display_summary
+    monkeypatch.setattr("app.salary_data.approved_salary", lambda *a: None)
+    monkeypatch.setattr("app.vacation_payment_offset.planned_salary_offsets",
+        lambda *a: [{"vacation_id": 1, "amount": 710267}])
+    data = salary(salary="3044000", month="2026-12")
+    result = calculate(data)
+    employee = SimpleNamespace(company_id=1, id=2)
+    summary = salary_display_summary(result, data, None, employee)
+    assert summary["net"] == result["net"]
+    assert summary["net_current"] == 2770040
+    assert summary["net_projected"] == 2059773
+    assert summary["vacation_planned_offset"] == 710267
+    assert "net_projected" not in salary_display_summary(
+        result, dict(data, rectifies_record_id="123"), None, employee)
