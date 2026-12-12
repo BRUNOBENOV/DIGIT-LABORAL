@@ -137,11 +137,24 @@ def test_live_salary_projection_is_not_an_effective_deduction(monkeypatch):
         lambda *a: [{"vacation_id": 1, "amount": 710267}])
     data = salary(salary="3044000", month="2026-12")
     result = calculate(data)
-    employee = SimpleNamespace(company_id=1, id=2)
+    employee = SimpleNamespace(company_id=1, id=2, ips_contributor=True)
     summary = salary_display_summary(result, data, None, employee)
     assert summary["net"] == result["net"]
     assert summary["net_current"] == 2770040
     assert summary["net_projected"] == 2059773
+    assert summary["net_projected_if_ips_withheld"] == 2123697
     assert summary["vacation_planned_offset"] == 710267
     assert "net_projected" not in salary_display_summary(
         result, dict(data, rectifies_record_id="123"), None, employee)
+
+
+def test_documented_vacation_ips_credit_matches_separate_receipt():
+    result = calculate(salary(salary="3044000", month="2026-12",
+        vacation_paid_offset="710267", vacation_ips_withheld="63924"))
+    assert result["gross"] == 3044000
+    assert result["net"] == 2123697
+    assert result["vacation_ips_withheld"] == 63924
+    assert result["employer_contribution"] == 502260
+    assert next(row["amount"] for row in result["deductions"]
+                if row["label"] == "Aporte IPS del trabajador") == 210036
+    assert calculate(salary(salary="3044000", vacation_paid_offset="710267"))["net"] == 2059773
