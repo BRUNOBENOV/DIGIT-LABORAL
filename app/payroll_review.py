@@ -158,4 +158,4 @@ def review_payroll(db, payroll, lines, details):
             messages.append("Existe liquidación individual aprobada: no emitir un segundo pago.")
     return dict(issues=dict(issues), conflicts=sorted(conflicts), sources=sources,
                 pending=sum(bool(messages) for messages in issues.values()), mixed_links=mixed_links, mixed_allocations=mixed_allocations,
-                attendance_review=attendance_operations | vacation_ids)
+                attendance_review=attendance_operations | vacation_ids, vacation_only=vacation_ids-attendance_operations)
