@@ -6175,6 +6175,19 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             if worker:
                 db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
                 rows=salary_offsets(db,worker,saved_inputs.get("month",""))
+                if rows:
+                    from .vacation_payment_offset import salary_proration_state
+                    from .salary_novelties import salary_novelties
+                    verified_days = None
+                    if saved_inputs.get("novelties_applied") == "on":
+                        novelties = salary_novelties(db,item.company_id,item.employee_id,
+                            saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
+                        if (novelties.get("can_apply_paid_days") and
+                                saved_inputs.get("novelties_fingerprint")==novelties.get("fingerprint")):
+                            verified_days=novelties.get("suggested_paid_days")
+                    if salary_proration_state(saved_inputs,sum(r["amount"] for r in rows),
+                            verified_absence_days=verified_days) in {"already_prorated","review"}:
+                        raise CalculationError("El salario proporcional puede duplicar la imputación de vacaciones. Recalculá y conciliá antes de aprobar.","days_paid")
                 if rows or saved_results.get("vacation_payment_provenance"):
                     if (rows!=saved_results.get("vacation_payment_provenance",[])
                             or sum(r["amount"] for r in rows)!=int(saved_inputs.get("vacation_paid_offset",0))
