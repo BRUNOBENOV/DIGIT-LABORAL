@@ -195,7 +195,6 @@
         input("advances").value = "";
         clearAdvances();
       }
-      clearApproval();
       refresh();
     });
   }
