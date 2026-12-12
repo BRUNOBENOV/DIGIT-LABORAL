@@ -182,3 +182,34 @@ def test_partial_employment_does_not_propose_full_month_salary(web_case):
     p = salary_novelties(db, company.id, employee.id, "2026-09")
     assert p["unpaid_days"] == 2 and not p["can_apply_paid_days"]
     assert p["requires_review"]
+
+
+def test_approved_absence_and_delivered_advance_are_automatic_without_flags(web_case,monkeypatch):
+    client,db,_,company,employee,_=web_case
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,12))
+    employee.admission_date=date(2024,1,1)
+    db.commit()
+    add_novelty(db,company,employee,"Suspensión",date(2026,9,14),date(2026,9,15),"unpaid")
+    op=add_advance(db,company,employee,status="Entregado")
+    data=salary(month="2026-09",days_paid="30",advances="0",
+        company_id=str(company.id),employee_id=str(employee.id),csrf_token=token(client))
+    saved=client.post("/app/liquidaciones/guardar",data=data,follow_redirects=False)
+    assert saved.status_code==303,saved.text[:500]
+    record=db.scalar(select(CalculationRecord).where(CalculationRecord.calculation_type=="suite_salary"))
+    inputs=json.loads(record.input_json)
+    assert inputs["days_paid"]=="28"
+    assert inputs["advances"]=="150000" and inputs["advances_auto"]=="on"
+    result=json.loads(record.result_json)
+    assert result["advance_provenance"]["total"]==150000
+    assert op.status=="Entregado"
+
+
+def test_pending_or_future_advance_is_not_automatically_deducted(web_case,monkeypatch):
+    _,db,_,company,employee,_=web_case
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,9,5))
+    add_advance(db,company,employee,status="Pendiente")
+    assert not salary_novelties(db,company.id,employee.id,"2026-09")["advance_proposal"]["can_auto_apply"]
+    op=add_advance(db,company,employee,status="Entregado",day=date(2026,10,1),period="2026-10")
+    assert not salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,10,2))
+    assert salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
