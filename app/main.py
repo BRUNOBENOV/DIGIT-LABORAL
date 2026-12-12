@@ -10766,6 +10766,8 @@ def _save_labor_operation(
         )
     elif item.company_id != company.id:
         raise HTTPException(400, "No se puede mover un registro entre empresas.")
+    if values["operation_type"] == "reposo" and values["status"] == "Aprobado" and user.role not in {"administrador","contador"}:
+        raise HTTPException(403, "Solo administración o contabilidad puede aprobar un reposo.")
     if values["operation_type"] == "reposo" and values["status"] != "Anulado":
         db.scalar(select(Employee).where(Employee.id == employee.id).with_for_update())
         overlaps = db.scalars(select(LaborOperation).where(
@@ -10893,6 +10895,8 @@ def save_calculation_operation(
     reposo_kind: Annotated[str, Form()] = "",
     rei_status: Annotated[str, Form()] = "",
     rei_checked_on: Annotated[str, Form()] = "",
+    reposo_unpaid_start: Annotated[str, Form()] = "",
+    reposo_unpaid_end: Annotated[str, Form()] = "",
     pay_treatment: Annotated[str, Form()] = "review",
     reason: Annotated[str, Form()] = "",
     authorized_by: Annotated[str, Form()] = "",
@@ -10914,6 +10918,7 @@ def save_calculation_operation(
         "salary_reference": salary_reference, "monthly_hours": monthly_hours, "multiplier": multiplier,
         "amount": amount, "deduction_period": deduction_period, "payment_method": payment_method,
         "subtype": subtype, "reposo_kind": reposo_kind, "rei_status": rei_status, "rei_checked_on": rei_checked_on,
+        "reposo_unpaid_start": reposo_unpaid_start, "reposo_unpaid_end": reposo_unpaid_end,
         "pay_treatment": pay_treatment, "reason": reason, "authorized_by": authorized_by, "quantity": quantity,
         "recipient": recipient, "recipient_document": recipient_document,
         "recipient_address": recipient_address, "sender": sender, "body": body, "legal_review": legal_review,
