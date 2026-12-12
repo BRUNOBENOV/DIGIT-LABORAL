@@ -51,6 +51,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     regular = {}
     unresolved = False
     reposo_review = False
+    reposo_present = False
 
     operations = db.scalars(select(LaborOperation).where(
         LaborOperation.company_id == company_id,
@@ -109,6 +110,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             "review": "Tratamiento salarial pendiente",
         }.get(treatment, "Tratamiento salarial pendiente")
         if op.operation_type == "reposo":
+            reposo_present = True
             detail += " · REI: " + str(data.get("rei_status") or "Pendiente de verificar")
         if not authorized or treatment in {"ips", "review"} or partial_hours:
             if op.operation_type == "reposo":
@@ -241,8 +243,10 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         "requires_review": unresolved or bool(conflict) or month31 or partial_employment,
         "warnings": warnings,
     }
-    if reposo_review:
-        result["reposo_requires_review"] = True
+    if reposo_present:
+        result["reposo_present"] = True
+        if reposo_review or result["requires_review"] or (effective_unpaid and suggested is None):
+            result["reposo_requires_review"] = True
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
