@@ -1340,9 +1340,15 @@ def payroll_result(payroll, line, detail=None):
             if row["label"] == "Aporte IPS":
                 row["formula"] = f"Base guardada Gs. {line.ips_base:,} × {line.ips_rate}%"
     if line.other_discount_note:
+        from .payroll_automatic_adjustments import marker
+        automatic=marker(line)
         for row in deductions:
             if row["label"] == "Otros descuentos":
-                row["formula"] = line.other_discount_note
+                if automatic:
+                    row["label"]="Remuneración vacacional ya abonada"
+                    row["formula"]="Pago ordinario a cuenta del salario conciliado"
+                else:
+                    row["formula"] = line.other_discount_note
     employee, company = line.employee, payroll.company
     return dict(kind="salary", title="Liquidación de salario", engine_version=VERSION,
         identity=dict(employer=company.legal_name, ruc=company.ruc, employee=employee.full_name,
