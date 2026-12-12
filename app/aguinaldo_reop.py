@@ -47,9 +47,82 @@ def prepare_rows(db, company, year, today, employee_id=None):
             issues.append("Falta fecha y forma de pago reales")
         rows.append({**model,"patronal":patronal,"issues":issues})
     # Also reject repeated CI in different legajos of the same patronal/year.
-    identities = Counter((r["patronal"],r["employee_ci"]) for r in rows if not r["issues"])
+    identities = Counter((r["patronal"],r["employee_ci"]) for r in rows if r["status"] in {"Aprobado","Pagado"})
     for row in rows:
         if not row["issues"] and identities[(row["patronal"],row["employee_ci"])]>1:
             row["issues"].append("Documento repetido en la misma patronal")
         row["ready"] = not row["issues"]
     return sorted(rows,key=lambda r:(r["patronal"],r["employee_name"],r["source_kind"],r["id"]))
+
+
+# A template must be provided by the operator. Do not invent the official
+# column order, codes, additional fields or worksheet name.
+def fill_template(raw, rows, patronal, year):
+    import io
+    import unicodedata
+    import zipfile
+    from openpyxl import load_workbook
+    from openpyxl.utils.exceptions import InvalidFileException
+
+    def normal(value):
+        text=unicodedata.normalize("NFKD",str(value or "").lower())
+        return " ".join(re.sub(r"[^a-z0-9]+"," ","".join(c for c in text if not unicodedata.combining(c))).split())
+
+    aliases={
+        "ci": {"ci","nro ci","numero ci","cedula","nro cedula","numero de cedula","cedula de identidad","nro documento","numero de documento"},
+        "date": {"fecha pago","fecha de pago","fecha del pago"},
+        "amount": {"monto","importe","monto gs","importe gs","monto aguinaldo","importe aguinaldo","aguinaldo","monto de aguinaldo","importe de aguinaldo","monto pagado"},
+        "patronal": {"numero patronal","nro patronal","patronal"},
+        "year": {"ano","ejercicio","periodo","ano del periodo"},
+        "name": {"empleado","trabajador","nombre y apellido","nombres y apellidos"},
+    }
+    mapping={alias:key for key,labels in aliases.items() for alias in labels}
+    if not rows or not all(r["ready"] and r["patronal"]==patronal for r in rows):
+        raise ValueError("No hay registros listos de esta patronal.")
+    if len(raw)>2_000_000 or not raw:
+        raise ValueError("Usá una plantilla XLSX de hasta 2 MB.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if sum(i.file_size for i in archive.infolist())>20_000_000 or any(
+                "vbaProject" in i.filename or "externalLinks/" in i.filename for i in archive.infolist()):
+                raise ValueError("La plantilla contiene componentes no admitidos.")
+        workbook=load_workbook(io.BytesIO(raw),keep_links=False)
+    except (zipfile.BadZipFile,InvalidFileException,KeyError,OSError) as exc:
+        raise ValueError("No se pudo leer la plantilla XLSX.") from exc
+    if len(workbook.worksheets)!=1:
+        raise ValueError("Plantilla no reconocida: se requiere una sola hoja.")
+    sheet=workbook.active
+    if sheet.max_column>50 or sheet.max_row>10000:
+        raise ValueError("Dimensiones de plantilla no admitidas.")
+    candidates=[]
+    for cells in sheet.iter_rows(max_row=min(20,sheet.max_row)):
+        columns={}
+        unknown=False
+        for cell in cells:
+            if cell.value in (None,""):
+                continue
+            field=mapping.get(normal(cell.value))
+            if not field or field in columns:
+                unknown=True
+                break
+            columns[field]=cell.column
+        if not unknown and {"ci","date","amount"} <= columns.keys():
+            candidates.append((cells[0].row,columns))
+    if len(candidates)!=1:
+        raise ValueError("Encabezados no reconocidos. Usá el modelo oficial vacío; no se adivinan columnas ni códigos.")
+    header, columns=candidates[0]
+    if any(cell.value not in (None,"") for row in sheet.iter_rows(min_row=header+1) for cell in row):
+        raise ValueError("La plantilla contiene datos. Usá una copia vacía para no mezclar pagos.")
+    for i,row in enumerate(rows,header+1):
+        values={"ci":row["employee_ci"],"date":row["payment_date"],"amount":row["amount"],
+                "patronal":patronal,"year":year,"name":row["employee_name"]}
+        for field,col in columns.items():
+            cell=sheet.cell(i,col)
+            cell.value=values[field]
+            if field in {"ci","patronal","name"}:
+                cell.data_type="s"
+            elif field=="date":
+                cell.number_format="dd/mm/yyyy"
+    output=io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
