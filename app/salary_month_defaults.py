@@ -67,7 +67,10 @@ def salary_month_defaults(db, employee, month):
                     days += 1
                     hours += duration
                 cursor += timedelta(days=1)
-            values.update(expected_days=days, expected_hours=hours)
+            from .vacation_attendance import adjust_vacation_calendar
+            leave_days,leave_hours=adjust_vacation_calendar(db,employee.id,proposal,start,end)
+            values.update(expected_days=days-leave_days, expected_hours=hours-leave_hours,
+                          vacation_days_in_schedule=leave_days,vacation_hours_in_schedule=leave_hours)
         except (ValueError, TypeError):
             pass
     return values
