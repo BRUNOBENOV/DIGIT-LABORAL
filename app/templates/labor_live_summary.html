@@ -5,6 +5,7 @@
     <output data-summary-value="net">{{ 'Gs. ' ~ (live_summary.get('net_projected', live_summary.net)|gs) if live_summary else '—' }}</output>
     {% if private and kind == 'salary' %}<small data-summary-current-net {% if not live_summary or not live_summary.get('vacation_planned_offset') %}hidden{% endif %}>{% if live_summary and live_summary.get('vacation_planned_offset') %}Neto sin imputación pendiente: Gs. {{ live_summary.net_current|gs }}{% endif %}</small>{% endif %}
   </div>
+  {% if private and kind == 'salary' %}<p class="dl-caption" data-summary-vacation-ips-alternative {% if not live_summary or not live_summary.get('net_projected_if_ips_withheld') %}hidden{% endif %}>{% if live_summary and live_summary.get('net_projected_if_ips_withheld') %}Con IPS ordinario ya retenido en vacaciones: Gs. {{ live_summary.net_projected_if_ips_withheld|gs }} (requiere comprobante).{% endif %}</p>{% endif %}
   <p class="dl-caption" data-summary-known hidden>Faltan conceptos y descuentos por validar. El total a cobrar y el guardado siguen pendientes.</p>
   <p class="dl-summary-status" role="status" aria-live="polite" data-summary-status>{{ 'Resultado calculado. Revisá los conceptos antes de emitir.' if result else 'Completá los datos para ver el resumen.' }}</p>
   <button type="button" class="dl-summary-link" data-review-field hidden>Revisar dato pendiente</button>
