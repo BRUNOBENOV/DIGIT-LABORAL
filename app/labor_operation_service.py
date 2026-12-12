@@ -19,7 +19,7 @@ OPERATION_LABELS = {
 }
 OPERATION_STATUSES = {
     "hours": ("Registrado", "Aprobado", "Anulado"),
-    "advance": ("Pendiente", "Descontado", "Anulado"),
+    "advance": ("Pendiente", "Entregado", "Descontado", "Anulado"),
     "discipline": ("Registrado", "Aprobado", "Anulado"),
     "telegram": ("Borrador", "Listo para imprimir", "Enviado", "Anulado"),
 }

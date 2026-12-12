@@ -228,6 +228,33 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     return result
 
 
+def apply_automatic_salary_novelties(db, employee, data, proposal):
+    """Apply only documented sources in a new salary; preserve explicit historical reconciliation."""
+    if data.get("attendance_source_id") or data.get("rectifies_record_id") or approved_salary(db, employee.company_id, employee.id, data.get("month")):
+        return
+    from .models import Payroll, PayrollLine
+    if proposal["advance_proposal"]["can_auto_apply"] and db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==employee.company_id,Payroll.period==data.get("month"),Payroll.status=="Cerrada",PayrollLine.employee_id==employee.id)):
+        raise CalculationError("Existe nómina cerrada del período; no se reaplican anticipos.","advances")
+    data["auto_novelties_checked"] = "on"
+    if proposal["can_apply_paid_days"] and data.get("novelties_applied") != "on" and data.get("novelties_attendance_confirmed") != "on":
+        data["days_paid"] = str(proposal["suggested_paid_days"])
+        data["novelties_applied"] = "on"
+        data["novelties_fingerprint"] = proposal["fingerprint"]
+    advances = proposal["advance_proposal"]
+    if advances["can_auto_apply"] and data.get("advances_confirmed") != "on":
+        try:
+            existing = Decimal(str(data.get("advances") or "0"))
+        except (ValueError, ArithmeticError):
+            raise CalculationError("Importe de anticipo inválido.", "advances") from None
+        if existing not in (0, advances["total"]):
+            raise CalculationError("El anticipo manual difiere del registrado como entregado. Conciliá el importe para no duplicarlo.", "advances")
+        data["advances"] = str(advances["total"])
+        data["discount_reason"] = data.get("discount_reason") or "Anticipos entregados: " + ", ".join("#"+str(r["id"]) for r in advances["rows"])
+        data["advances_confirmed"] = "on"
+        data["advances_auto"] = "on"
+        data["advances_fingerprint"] = advances["fingerprint"]
+
+
 def salary_advance_proposal(db, company_id, employee_id, period):
     """Only pending advances explicitly assigned to the selected deduction month.
 
@@ -252,11 +279,12 @@ def salary_advance_proposal(db, company_id, employee_id, period):
             if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", assigned) and op.effective_date.strftime("%Y-%m") == period:
                 warnings.append(f"Anticipo #{op.id}: falta definir el mes de descuento.")
             continue
-        if op.status != "Pendiente" or op.effective_date > last or not op.amount or op.amount < 0:
+        if op.status not in {"Pendiente","Entregado"} or op.effective_date > last or not op.amount or op.amount < 0:
             warnings.append(f"Anticipo #{op.id}: ya descontado, fecha o importe incompatible; revisión manual.")
             continue
         rows.append({"id": op.id, "amount": int(op.amount), "date": op.effective_date.isoformat(),
-                     "title": op.title, "payment_method": str(payload.get("payment_method") or "")})
+                     "title": op.title, "payment_method": str(payload.get("payment_method") or ""),
+                     "delivered": op.status == "Entregado"})
     existing = approved_salary(db, company_id, employee_id, period)
     if existing:
         warnings.append("Ya hay un salario aprobado para el mes. Revisá su recibo y rectificá si corresponde; no se reaplican anticipos automáticamente.")
@@ -267,6 +295,8 @@ def salary_advance_proposal(db, company_id, employee_id, period):
     result = {"company_id": company_id, "employee_id": employee_id, "period": period,
               "rows": rows, "total": sum(row["amount"] for row in rows), "warnings": warnings,
               "can_apply": bool(rows) and not warnings}
+    from .salary_month_defaults import current_date
+    result["can_auto_apply"] = result["can_apply"] and all(row["delivered"] and row["payment_method"] and date.fromisoformat(row["date"]) <= current_date() for row in rows)
     result["fingerprint"] = hashlib.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return result
 
@@ -284,7 +314,7 @@ def verify_advance_proposal(db, company_id, employee_id, data, *, lock=False):
         proposal = salary_advance_proposal(db, company_id, employee_id, str(data.get("month") or ""))
     except ValueError as exc:
         raise CalculationError(str(exc), "month") from None
-    if (not proposal["can_apply"] or proposal["fingerprint"] != data.get("advances_fingerprint")
+    if (not proposal["can_apply"] or (data.get("advances_auto") == "on" and not proposal["can_auto_apply"]) or proposal["fingerprint"] != data.get("advances_fingerprint")
             or str(proposal["total"]) != str(data.get("advances") or "")):
         raise CalculationError("Los anticipos o la liquidación vigente cambiaron. Revisá los registros antes de aplicar o aprobar.", "advances")
     return proposal

@@ -6183,10 +6183,22 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                         raise CalculationError("Ya existe un salario aprobado del mes; conciliá antes de imputar vacaciones.","advances")
                     if db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==item.company_id,Payroll.period==item.reference_period,PayrollLine.employee_id==item.employee_id,Payroll.status=="Cerrada")):
                         raise CalculationError("El período ya tiene una nómina cerrada; conciliá el pago.","advances")
+            if advance_proposal is not None and db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==item.company_id,Payroll.period==item.reference_period,Payroll.status=="Cerrada",PayrollLine.employee_id==item.employee_id)):
+                raise CalculationError("Existe nómina cerrada del período; no se reaplican anticipos.","advances")
             if advance_proposal is not None and saved_results.get("advance_provenance") != advance_proposal:
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except (CalculationError,ValueError,TypeError) as exc:
             raise HTTPException(409, str(exc)) from None
+        if saved_inputs.get("auto_novelties_checked") == "on":
+            from .salary_novelties import salary_novelties
+            try:
+                current = salary_novelties(db,item.company_id,item.employee_id,saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from None
+            if current["can_apply_paid_days"] and saved_inputs.get("novelties_applied") != "on" and saved_inputs.get("novelties_attendance_confirmed") != "on":
+                raise HTTPException(409,"Hay nuevas ausencias sin goce aprobadas. Volvé a calcular antes de aprobar.")
+            if current["advance_proposal"]["can_auto_apply"] and saved_inputs.get("advances_confirmed") != "on":
+                raise HTTPException(409,"Hay nuevos anticipos entregados. Volvé a calcular antes de aprobar.")
         if saved_inputs.get("novelties_applied") == "on" or saved_inputs.get("novelties_attendance_confirmed") == "on":
             from .salary_novelties import salary_novelties
             employee = db.get(Employee, item.employee_id)
@@ -9000,6 +9012,16 @@ def create_payroll(
     db.flush()
     recalculate_payroll(db, payroll)
     payroll_lines = list(db.scalars(select(PayrollLine).where(PayrollLine.payroll_id == payroll.id)))
+    from .payroll_automatic_adjustments import sync_line
+    for line in payroll_lines:
+        if line.employee_id in mixed_sources or line.employee_id in partial_sources:
+            continue
+        try:
+            sync_line(db,payroll,line)
+        except (ValueError,TypeError):
+            pass  # Review shows the specific conflict; do not replace manual amounts.
+    db.flush()
+    recalculate_payroll(db,payroll)
     from .approved_salary_import import salary_export_employee_eligible
     for line in payroll_lines:
         # Mixed receipts and non-IPS workers remain internal accounting only.
@@ -9127,6 +9149,33 @@ def can_complete_closed_payroll_attendance(db, payroll, user):
             IntegrationBatch.external_reference != "", IntegrationBatch.receipt_storage_key != "",
             IntegrationBatch.receipt_bytes.is_not(None), IntegrationBatch.submitted_at.is_not(None)),
     ).limit(1)) is None
+
+
+@app.post("/app/payrolls/{payroll_id}/sync-novelties")
+def sync_payroll_novelties(payroll_id: int,
+        user: User = Depends(require_roles("administrador","contador","auxiliar")), db: Session = Depends(get_db)):
+    payroll=db.scalar(select(Payroll).where(Payroll.id==payroll_id).with_for_update())
+    if not payroll or payroll.company_id not in company_ids_for_user(db,user):
+        raise HTTPException(404)
+    if payroll.status=="Cerrada":
+        return {"changed":0,"issues":[]}
+    from .payroll_automatic_adjustments import sync_line
+    from .mixed_payroll_draft import is_mixed_line
+    changed=0
+    issues=[]
+    for line in db.scalars(select(PayrollLine).where(PayrollLine.payroll_id==payroll.id).order_by(PayrollLine.employee_id)):
+        if is_mixed_line(line):
+            continue
+        try:
+            if sync_line(db,payroll,line):
+                changed+=1
+                write_audit(db,user,"conciliar_novedades","linea_liquidacion",str(line.id),line.other_discount_note)
+        except (ValueError,TypeError) as exc:
+            issues.append(str(exc))
+    db.flush()
+    recalculate_payroll(db,payroll)
+    db.commit()
+    return {"changed":changed,"issues":issues}
 
 
 @app.get("/app/payrolls/{payroll_id}", response_class=HTMLResponse)
@@ -9324,6 +9373,12 @@ def update_payroll_line(
     if is_mixed_line(line):
         raise HTTPException(409, "La línea mixta procede de recibos aprobados; no se edita manualmente.")
 
+    from .payroll_automatic_adjustments import marker, sync_line
+    managed = marker(line)
+    if managed:
+        if (other_discount,advances,absences_discount)!=managed[1:]:
+            raise HTTPException(409,"Los descuentos se calculan desde sus movimientos de origen.")
+        other_discount_note = line.other_discount_note
     earning_values = {
         "base_salary": base_salary,
         "overtime": overtime,
@@ -9496,6 +9551,14 @@ def update_payroll_line(
             Decimal(ips_base_value) * employer_rate / Decimal("100")
         ) if employee_is_ips else 0
 
+    try:
+        sync_line(db,payroll,line)
+    except (ValueError,TypeError) as exc:
+        if managed:
+            raise HTTPException(409,str(exc)) from None
+    if detail is not None and line.ips_base is not None:
+        detail.employer_ips=round_gs(Decimal(line.ips_base)*employer_rate/100) if employee_is_ips else 0
+    db.flush()
     recalculate_payroll(db, payroll)
     write_audit(db, user, "editar", "linea_liquidacion", str(line.id), line.employee.full_name + (" · Modalidad y asistencia confirmadas" if calendar_line_confirmed == "si" else ""))
     db.commit()
@@ -9529,7 +9592,15 @@ def payroll_status(
         from .payroll_review import review_payroll
         details = {item.payroll_line_id: item for item in db.scalars(select(PayrollComplianceDetail).where(
             PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
-        for line in lines:
+        from .payroll_automatic_adjustments import sync_line
+        from .mixed_payroll_draft import is_mixed_line
+        for line in sorted(lines,key=lambda x:x.employee_id):
+            if not is_mixed_line(line):
+                try:
+                    if sync_line(db,payroll,line):
+                        raise HTTPException(409,"Se detectaron novedades nuevas. Actualizá la nómina para revisar el nuevo saldo antes de cerrar.")
+                except (ValueError,TypeError) as exc:
+                    raise HTTPException(409,str(exc)) from None
             payroll_result(payroll, line, details.get(line.id))
         review = review_payroll(db, payroll, lines, details)
         if review["conflicts"]:

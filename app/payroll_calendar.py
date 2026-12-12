@@ -242,7 +242,8 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
         full_month = start == first and end == last
         monthly = monthly_profile_candidate(worker, profile) and "parcial" not in str(worker.contract_type or "").casefold()
         shift = str(profile.shift or "").strip().casefold() if profile else ""
-        if full_month and monthly and not line.absences_discount and not line.other_discount and worker.id not in review.get("attendance_review", set()):
+        vacation_only = worker.id in review.get("vacation_only",set())
+        if full_month and monthly and not line.absences_discount and (not line.other_discount or vacation_only) and (worker.id not in review.get("attendance_review", set()) or vacation_only):
             ref["paid"] = 30
             ordinary = daytime_shift(shift) and not (profile and has_night_schedule(profile.work_schedule))
             try:
@@ -264,6 +265,12 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
                         # standard reference, never an automatically confirmed shift.
                         p = calendar_proposal(payroll.period, 8, 48)
                         source = "Referencia provisional: 8 h lunes a sábado; verificar turno"
+                if vacation_only:
+                    from .vacation_attendance import adjust_vacation_calendar
+                    days,hours=adjust_vacation_calendar(db,worker.id,p,start,end)
+                    p["days"]-=days
+                    p["hours"]-=hours
+                    source += f" · {days} jornadas / {hours} h de vacaciones excluidas"
                 ref.update(days=p["days"], hours=p["hours"], schedule_source=source)
             except (ValueError, TypeError):
                 pass

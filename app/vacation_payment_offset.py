@@ -1,6 +1,7 @@
 """Internal reconciliation of documented ordinary vacation payments.
 
 Never infer a payment or apply the additional portion of double vacation pay.
+For expressly reconciled double pay, only the ordinary portion is allocated.
 Official REOP exports need their separate concept reconciliation.
 """
 from collections import defaultdict
@@ -49,12 +50,13 @@ def payment_snapshot(db, item, payload, today):
         raise ValueError("La imputación automática requiere pago real y régimen mensual diurno confirmado de 48 horas.")
     p = proposal(db,employee,item.period_year,today,start=item.start_date,end=item.end_date,
         category=payload.get("wage_category","general_day"),minimum_manual=payload.get("minimum_manual",0),daily_rate=payload.get("daily_rate",0))
-    if (p["factor"]!=1 or p["legal_days"]<=0 or p["days"]!=item.entitled_days
+    if (p["factor"] not in {1,2} or p["legal_days"]<=0 or p["days"]!=item.entitled_days
             or not p["amount"] or item.paid_amount!=p["amount"]):
-        raise ValueError("Pago distinto de la remuneración ordinaria calculada, derecho pendiente o pago doble: requiere conciliación individual.")
-    return {"vacation_id":item.id,"start":item.start_date.isoformat(),"end":item.end_date.isoformat(),
+        raise ValueError("El pago no coincide con la remuneración calculada o el derecho no está verificado: requiere conciliación individual.")
+    ordinary = int((Decimal(item.paid_amount)/p["factor"]).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+    return {"vacation_id":item.id,"ordinary_amount":ordinary,"factor":p["factor"],"start":item.start_date.isoformat(),"end":item.end_date.isoformat(),
             "paid_amount":item.paid_amount,"payment_date":item.payment_date.isoformat(),
-            "allocation":allocate(item.paid_amount,item.start_date,item.end_date)}
+            "allocation":allocate(ordinary,item.start_date,item.end_date)}
 
 
 def salary_offsets(db, employee, month):
@@ -84,8 +86,13 @@ def salary_offsets(db, employee, month):
                 or not item.payment_date or item.payment_date.isoformat()!=snapshot["payment_date"]
                 or not item.start_date or item.start_date.isoformat()!=snapshot["start"]
                 or not item.end_date or item.end_date.isoformat()!=snapshot["end"]
-                or snapshot["allocation"]!=allocate(item.paid_amount,item.start_date,item.end_date)):
+                or snapshot.get("factor",1) not in {1,2}
+                or snapshot.get("ordinary_amount",item.paid_amount)!=int((Decimal(item.paid_amount)/snapshot.get("factor",1)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+                or snapshot["allocation"]!=allocate(snapshot.get("ordinary_amount",item.paid_amount),item.start_date,item.end_date)):
             raise ValueError("Cambió el respaldo de un pago vacacional. Conciliá el movimiento antes de liquidar.")
+        from .salary_month_defaults import current_date
+        if item.payment_date > current_date():
+            continue
         if expected:
             result.append({"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]})
     return sorted(result,key=lambda row:row["vacation_id"])
