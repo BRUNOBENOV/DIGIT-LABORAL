@@ -92,10 +92,14 @@ def test_aguinaldo_pdf_preview_download_are_same_one_page_two_copies(web_case):
         assert "Persona sintética" in text
         assert "DIGIT-LABORAL" in text
         assert "REOP/MTESS" not in text
-        assert text.count("MINISTERIO DE TRABAJO, EMPLEO Y SEGURIDAD SOCIAL") == 2
-        assert text.count("Dirección: Luis A. de Herrera") == 2
-        assert text.count("DOCUMENTO INTERNO.") == 2
-        assert text.count("No emitido por el MTESS") == 2
+        assert "MINISTERIO DE TRABAJO, EMPLEO Y SEGURIDAD SOCIAL" not in text
+        assert "Dirección: Luis A. de Herrera" not in text
+        assert "DOCUMENTO INTERNO." not in text
+        assert "No emitido por el MTESS" not in text
+        assert "Este recibo fue generado" not in text
+        assert text.count("FECHA Y HORA DE EMISIÓN") == 2
+        assert "FECHA DE PAGO" not in text
+        assert "Fecha efectiva de pago:" not in text
         assert float(pdf.pages[0].mediabox.width) == 595
         assert float(pdf.pages[0].mediabox.height) == 678
         internal_code = f"DL-AG-{'A' if kind == 'registro' else 'C'}{record.id:06d}"
@@ -128,8 +132,7 @@ def test_source_model_layout_preserves_qr_area_blank(web_case):
     # Real installed Digit Laboral logo, displayed in both header slots.
     brand_images = page.get_image_info()
     assert len(brand_images) >= 2
-    # Reference ministry artwork is retained in the original header slot,
-    # not used as proof of official REOP issuance.
+    # Digit Laboral artwork occupies the original header slot.
     for top in (37, 356):
         assert any(abs(info["bbox"][0] - 40) < 1 and
                    abs(info["bbox"][1] - top) < 1 and
@@ -199,3 +202,21 @@ def test_pdf_access_is_tenant_scoped_and_annulment_preserved(web_case):
     assert client.get(f"{ROOT}/registro/{annual.id}").status_code == 200
     assert client.post(f"{ROOT}/registro/{annual.id}/payment",data={
         "csrf_token":token(client),"payment_method":"Efectivo","payment_date":"2026-10-30"}).status_code == 403
+
+
+def test_aguinaldo_emission_uses_saved_timestamp_in_paraguay():
+    from datetime import datetime, UTC
+    from app.aguinaldo_receipt_pdf import _issue_datetime, build_aguinaldo_receipt_pdf
+    instant=datetime(2026,12,12,11,3,tzinfo=UTC)
+    assert _issue_datetime(instant)=="12/12/2026 08:03"
+    assert _issue_datetime(instant.replace(tzinfo=None))=="12/12/2026 08:03"
+    assert _issue_datetime(None)=="Sin fecha de emisión registrada"
+    model={"code":"DL-AG-A000001","employer_name":"Empresa","employer_ruc":"123-4",
+           "employee_name":"Persona","employee_ci":"123","payment_method":"Efectivo",
+           "payment_date":None,"created_at":instant,"exercise":2026,"amount":2971524}
+    text=PdfReader(io.BytesIO(build_aguinaldo_receipt_pdf(model))).pages[0].extract_text()
+    assert text.count("12/12/2026 08:03")==2
+    assert "Fecha efectiva de pago:" not in text
+    text=PdfReader(io.BytesIO(build_aguinaldo_receipt_pdf(model|{"payment_date":date(2026,12,19)}))).pages[0].extract_text()
+    assert text.count("12/12/2026 08:03")==2
+    assert text.count("Fecha efectiva de pago: 19/12/2026")==2
