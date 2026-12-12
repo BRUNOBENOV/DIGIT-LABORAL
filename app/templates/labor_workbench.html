@@ -267,11 +267,13 @@
 {% if quick_steps and result %}<details class="dl-document-preview" id="labor-document"><summary>Documento completo · desglose y descargas</summary><div class="dl-document-content"><div class="dl-output-actions"><button type="submit" class="dl-button" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/pdf" data-result-action>Descargar PDF</button><button type="submit" class="dl-button dl-outline" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/csv" data-result-action>CSV</button><button type="button" class="dl-button dl-outline" data-print data-result-action>Imprimir</button></div>{% include "liquidation_result.html" %}</div></details>{% endif %}
 {% from "components/history_workspace.html" import history_filters, history_origin, history_state %}
 {% if private and fast_salary %}
-<section class="dl-history dl-trace trace-workspace" id="labor-history">
+<section class="dl-history dl-trace trace-workspace" id="labor-history" data-lazy-salary-history>
   <div class="dl-trace-summary"><span class="dl-trace-title"><strong>Trazabilidad de cálculos</strong></span>
-    <a class="dl-trace-action" target="_blank" rel="noopener" href="/app/liquidaciones?tipo=salary{% if company_id %}&amp;company_id={{ company_id }}{% endif %}{% if employee_id %}&amp;employee_id={{ employee_id }}{% endif %}&amp;month={{ values.get('month','') }}&amp;history_page=1#labor-history">Consultar historial</a>
+    <a class="dl-trace-action" data-load-salary-history target="_blank" rel="noopener" href="/app/liquidaciones?tipo=salary{% if company_id %}&amp;company_id={{ company_id }}{% endif %}{% if employee_id %}&amp;employee_id={{ employee_id }}{% endif %}&amp;month={{ values.get('month','') }}&amp;history_page=1#labor-history">Consultar historial</a>
   </div>
+  <p data-salary-history-status role="status" aria-live="polite" hidden style="padding:0 14px"></p>
 </section>
+<script src="{{ url_for('static', path='salary-inline-history.js') }}?v={{ app_version }}-1" defer></script>
 {% endif %}
 {% if private and labor_history %}
 <details class="dl-history dl-trace trace-workspace" id="labor-history" {% if request.query_params.get('history_page') or request.query_params.get('history_q') or request.query_params.get('history_status') or request.query_params.get('history_month') or request.query_params.get('history_order') or show_superseded_salary or show_deleted_calculations or request.query_params.get('deleted') %}open{% endif %}>
@@ -283,7 +285,7 @@
   <div class="dl-trace-body">
     {% if request.query_params.get('deleted') %}<p class="dl-alert" role="status">Carga eliminada del historial operativo. El registro original permanece protegido para auditoría.</p>{% endif %}
     <details class="dl-compact-info"><summary>Cálculos guardados: criterios de consulta</summary><div class="dl-trace-intro">{% if kind == "settlement" %}El historial reúne las liquidaciones registradas y permite consultar sus importes y estados. La aprobación de un cálculo no acredita por sí sola el pago.{% else %}Se muestra una sola versión vigente de cada cálculo salarial rectificado. El original deja de aparecer después de aprobar la rectificación y sigue disponible para auditoría. Los borradores no reemplazan cálculos aprobados.{% endif %}</div></details>
-    {{ history_filters(labor_history, "/app/liquidaciones", "labor-history", {"tipo":kind,"company_id":company_id,"employee_id":employee_id,"history_all":"1" if show_superseded_salary else none,"deleted_all":"1" if show_deleted_calculations else none}, versions=true) }}
+    {{ history_filters(labor_history, "/app/liquidaciones", "labor-history", {"tipo":kind,"company_id":company_id,"employee_id":employee_id,"month":values.get('month') if kind == 'salary' else none,"history_all":"1" if show_superseded_salary else none,"deleted_all":"1" if show_deleted_calculations else none}, versions=true) }}
     <div class="dl-trace-versions">
       <a class="dl-trace-action" href="/app/liquidaciones?{{ labor_deleted_toggle_query }}#labor-history">{{ 'Ocultar eliminados' if show_deleted_calculations else 'Historial de eliminaciones' }}</a>
     </div>
