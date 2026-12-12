@@ -68,6 +68,34 @@ def aguinaldo_report_index(
     return response
 
 
+@router.get(BASE + "/reop")
+def aguinaldo_reop_prepare(
+    request: Request, company_id: int, year: int,
+    employee_id: int | None = None,
+    user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
+):
+    from .aguinaldo_reop import prepare_rows
+    company = db.get(Company, company_id)
+    if not company or company.id not in core.company_ids_for_user(db,user):
+        raise HTTPException(404,"Empresa no encontrada.")
+    if not 1900 <= year <= core.current_paraguay_date().year:
+        raise HTTPException(422,"Revisá el ejercicio.")
+    if employee_id is not None:
+        worker=db.get(Employee,employee_id)
+        if not worker or worker.company_id!=company.id:
+            raise HTTPException(404,"Funcionario no encontrado.")
+    rows=prepare_rows(db,company,year,core.current_paraguay_date(),employee_id)
+    groups={}
+    for row in rows:
+        groups.setdefault(row["patronal"],[]).append(row)
+    response=core.render(request,"aguinaldo_reop_prepare.html",db,user,
+        company=company,year=year,employee_id=employee_id,groups=groups,
+        ready_count=sum(row["ready"] for row in rows), total=len(rows),
+        ready_amount=sum(row["amount"] for row in rows if row["ready"]))
+    response.headers["Cache-Control"]="private, no-store"
+    return response
+
+
 @router.get(BASE + "/{source_kind}/{record_id}")
 def aguinaldo_report_detail(
     source_kind: str, record_id: int, request: Request,
