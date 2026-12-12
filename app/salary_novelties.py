@@ -232,6 +232,9 @@ def apply_automatic_salary_novelties(db, employee, data, proposal):
     """Apply only documented sources in a new salary; preserve explicit historical reconciliation."""
     if data.get("attendance_source_id") or data.get("rectifies_record_id") or approved_salary(db, employee.company_id, employee.id, data.get("month")):
         return
+    from .models import Payroll, PayrollLine
+    if proposal["advance_proposal"]["can_auto_apply"] and db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==employee.company_id,Payroll.period==data.get("month"),Payroll.status=="Cerrada",PayrollLine.employee_id==employee.id)):
+        raise CalculationError("Existe nómina cerrada del período; no se reaplican anticipos.","advances")
     data["auto_novelties_checked"] = "on"
     if proposal["can_apply_paid_days"] and data.get("novelties_applied") != "on" and data.get("novelties_attendance_confirmed") != "on":
         data["days_paid"] = str(proposal["suggested_paid_days"])
