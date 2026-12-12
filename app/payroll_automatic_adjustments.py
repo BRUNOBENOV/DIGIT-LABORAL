@@ -11,7 +11,7 @@ from hashlib import sha256
 import json
 import re
 from sqlalchemy import select
-from .models import EmployeeComplianceProfile, Employee
+from .models import EmployeeComplianceProfile, Employee, PayrollComplianceDetail
 from .salary_data import approved_salary, official_salary_period_submitted
 from .salary_novelties import salary_novelties
 from .vacation_payment_offset import salary_offsets
@@ -96,6 +96,10 @@ def sync_line(db,payroll,line):
         return False
     changed=any(getattr(line,k)!=v for k,v in values.items())
     if changed:
+        detail=db.scalar(select(PayrollComplianceDetail).where(PayrollComplianceDetail.payroll_line_id==line.id))
+        if detail and line.ips_base!=values["ips_base"]:
+            # A saved detail may use a reviewed employer contribution; do not infer a new rate.
+            raise ValueError("La base IPS cambió y existe asistencia guardada. Revisá la línea antes de actualizar el aporte patronal.")
         for key,value in values.items():
             setattr(line,key,value)
     return changed
