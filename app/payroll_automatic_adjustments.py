@@ -77,6 +77,11 @@ def proposal(db,payroll,line):
     if worker.ips_contributor and line.ips_rate is None:
         raise ValueError("Falta tasa IPS guardada.")
     ips=rounded(Decimal(base)*rate/100)
+    credit=sum(r.get("ips_withheld",0) for r in vac)
+    if credit:
+        if not worker.ips_contributor or rate != Decimal("9") or credit>ips or vacation>base:
+            raise ValueError("IPS vacacional retenido incompatible con la base o régimen de esta nómina.")
+        ips-=credit
     total=absence+vacation+advance+ips
     if total>gross:
         raise ValueError("Pagos y descuentos superan los haberes.")
@@ -85,7 +90,7 @@ def proposal(db,payroll,line):
     note=f"{PREFIX}{digest}:{vacation}:{advance}:{absence}"
     return dict(absences_discount=absence,advances=advance,other_discount=vacation,
                 other_discount_note=note,ips_base=base,ips_employee=ips,total_discounts=total,net=gross-total,
-                ips_basis_note="Base IPS: haberes menos ausencias sin goce aprobadas." if absence and worker.ips_contributor else "")
+                ips_basis_note=("Base mensual conservada; IPS obrero retenido en vacaciones: Gs. "+str(credit)) if credit else "Base IPS: haberes menos ausencias sin goce aprobadas." if absence and worker.ips_contributor else "")
 
 def sync_line(db,payroll,line):
     if payroll.status=="Cerrada":
