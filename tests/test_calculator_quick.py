@@ -24,6 +24,14 @@ def test_compact_form_preserves_every_field_with_only_the_base_step_open(web_cas
         for group in GROUPS[kind]:
             for field in group["fields"]:
                 assert len(form.select(f'[name="{field["name"]}"]')) == 1, field["name"]
+        help_buttons = form.select(".dl-help-trigger")
+        assert help_buttons
+        for button in help_buttons:
+            assert not button.has_attr("title"), "No duplicar la ayuda con el tooltip nativo"
+            assert button.get("aria-label")
+            target = soup.find(id=button["aria-describedby"])
+            assert target is not None and target.get("role") == "tooltip"
+            assert target.get_text(strip=True)
         ids = [node["id"] for node in soup.select("[id]")]
         assert len(ids) == len(set(ids))
         summary = soup.select_one("[data-live-summary]")
