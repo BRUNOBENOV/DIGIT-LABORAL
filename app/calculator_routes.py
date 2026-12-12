@@ -723,6 +723,9 @@ def salary_novelties_proposal(
         payload["auto_new_salary"] = not bool(approved_salary(db,company.id,employee.id,period))
         payload["vacation_offsets"] = salary_offsets(db,employee,period)
         payload["vacation_offset_total"] = sum(row["amount"] for row in payload["vacation_offsets"])
+        payload["vacation_payment_warning"] = ""
+        if any(row["type"]=="Vacaciones" and "pagado el" in row["detail"] for row in payload["events"]) and not payload["vacation_offsets"]:
+            payload["vacation_payment_warning"] = "Hay vacaciones registradas sin imputación salarial aplicable: verificá fecha real de pago y modalidad en el movimiento de vacaciones."
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return JSONResponse(payload, headers=HEADERS)
