@@ -47,7 +47,7 @@ def base_payload(operation_type: str, **overrides):
 
 
 def test_operation_catalog_covers_the_new_submodules():
-    assert OPERATION_TYPES == ("hours", "advance", "discipline", "telegram")
+    assert OPERATION_TYPES == ("hours", "advance", "discipline", "reposo", "telegram")
     assert set(OPERATION_LABELS) == set(OPERATION_TYPES)
     assert DISCIPLINE_TYPES == ("Amonestación", "Suspensión", "Permiso", "Reposo", "Ausencia", "Licencia")
 
@@ -117,3 +117,20 @@ def test_numeric_limits_and_bad_dates_are_rejected():
         validate_labor_operation(base_payload("hours", effective_date="2026-02-30"))
     with pytest.raises(ValueError, match="número entero"):
         validate_labor_operation(base_payload("advance", amount="doscientos"))
+
+
+def test_reposo_keeps_rei_status_separate_from_salary_and_payment():
+    data = base_payload("reposo", effective_date="2026-11-10", end_date="2026-11-29",
+        rei_status="PROCESADO BCP", rei_checked_on="2026-12-12")
+    result = validate_labor_operation(data, today=date(2026,12,12))
+    assert result["payload"]["days"] == 20
+    assert result["payload"]["rei_status"] == "PROCESADO BCP"
+    assert result["payload"]["pay_treatment"] == "ips"
+    assert result["amount"] is None
+    assert result["status"] == "Registrado"
+    with pytest.raises(ValueError, match="tratamiento salarial"):
+        validate_labor_operation(dict(data, pay_treatment="unpaid"), today=date(2026,12,12))
+    with pytest.raises(ValueError, match="futura"):
+        validate_labor_operation(dict(data, rei_checked_on="2026-12-13"), today=date(2026,12,12))
+    with pytest.raises(ValueError, match="fecha final"):
+        validate_labor_operation(dict(data, end_date=""), today=date(2026,12,12))
