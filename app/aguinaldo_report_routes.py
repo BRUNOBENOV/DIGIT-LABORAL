@@ -68,6 +68,7 @@ def aguinaldo_report_index(
     return response
 
 
+@router.get("/app/compliance/aguinaldo-import")
 @router.get(BASE + "/reop")
 def aguinaldo_reop_prepare(
     request: Request, company_id: int, year: int,
