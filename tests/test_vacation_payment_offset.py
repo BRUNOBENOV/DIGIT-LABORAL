@@ -196,3 +196,30 @@ def test_vacation_withholding_requires_receipt_and_splits_across_months(web_case
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,12))
     assert salary_offsets(db,worker,"2026-12")[0]["ips_withheld"] == 82188
     assert salary_offsets(db,worker,"2027-01")[0]["ips_withheld"] == 27396
+
+
+def test_reduced_salary_does_not_project_vacation_twice(monkeypatch):
+    from types import SimpleNamespace
+    from app.calculator_routes import salary_display_summary
+    from app.vacation_payment_offset import salary_proration_state
+    monkeypatch.setattr("app.salary_data.approved_salary", lambda *a: None)
+    monkeypatch.setattr("app.vacation_payment_offset.planned_salary_offsets",
+        lambda *a: [{"vacation_id": 1, "amount": 710267}])
+    employee = SimpleNamespace(company_id=1, id=2, ips_contributor=True)
+    data = salary(salary="3044000", month="2026-12", days_paid="23",
+        monthly_proration_rounding="ips_truncate")
+    result = calculate(data)
+    summary = salary_display_summary(result, data, None, employee)
+    assert summary["values"]["salary"] == 2333733
+    assert summary["values"]["ips"] == 210036
+    assert summary["net"] == 2123697
+    assert "net_projected" not in summary
+    assert "sin segundo descuento" in summary["vacation_proration_notice"]
+    assert salary_proration_state(data, 710267) == "already_prorated"
+    assert salary_proration_state(data, 710267, verified_absence_days=23) == "absence"
+    assert salary_proration_state(dict(data, days_paid="22"), 710267) == "review"
+    assert salary_proration_state(dict(data, days_paid="30"), 710267) == "full"
+    other = dict(data, days_paid="22")
+    other_summary = salary_display_summary(calculate(other), other, None, employee)
+    assert "net_projected" not in other_summary
+    assert "Revisá" in other_summary["vacation_proration_notice"]
