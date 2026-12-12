@@ -239,3 +239,23 @@ def test_dedicated_reposo_workspace_detects_month_and_blocks_duplicate(web_case)
     assert novelties["requires_review"]
     assert novelties["suggested_paid_days"] is None
     assert salary_novelties(db,company.id,employee.id,"2026-12")["events"] == []
+
+
+def test_reposo_split_auto_proration_across_months(web_case):
+    from app.labor_operation_service import validate_labor_operation
+    _, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2024,1,1)
+    values = validate_labor_operation(dict(operation_type="reposo", title="Reposo de prueba",
+        effective_date="2026-02-26", end_date="2026-03-04", status="Aprobado",
+        pay_treatment="split", reposo_unpaid_start="2026-02-27",
+        reposo_unpaid_end="2026-03-04", reason="Constancia revisada"))
+    db.add(LaborOperation(company_id=company.id, employee_id=employee.id,
+        **{k:v for k,v in values.items() if k!="payload"}))
+    db.commit()
+    feb = salary_novelties(db,company.id,employee.id,"2026-02")
+    march = salary_novelties(db,company.id,employee.id,"2026-03")
+    assert feb["unpaid_days"] == 2
+    assert feb["suggested_paid_days"] == 28
+    assert march["unpaid_days"] == 4
+    assert not feb.get("reposo_requires_review")
+    assert march["suggested_paid_days"] is None
