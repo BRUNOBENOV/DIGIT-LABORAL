@@ -10764,7 +10764,6 @@ def _save_labor_operation(
             operation_type=values["operation_type"],
             created_by=user.email,
         )
-        db.add(item)
     elif item.company_id != company.id:
         raise HTTPException(400, "No se puede mover un registro entre empresas.")
     if values["operation_type"] == "reposo" and values["status"] != "Anulado":
@@ -10790,6 +10789,7 @@ def _save_labor_operation(
     item.status = values["status"]
     item.payload_json = values["payload_json"]
     item.notes = values["notes"]
+    db.add(item)
     db.flush()
     return item
 
