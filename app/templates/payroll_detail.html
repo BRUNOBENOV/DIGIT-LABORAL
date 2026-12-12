@@ -111,7 +111,7 @@
 {% set ref = calendar_references.get(line.id) if user.role in ['administrador','contador','auxiliar'] else none %}
 {% set auto_ref = ref if calendar_period_complete else none %}
 {% set prefill = auto or auto_ref %}
-{% set provisional = proposal if not calendar_period_complete and not detail and payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] else none %}
+{% set provisional = (proposal or (ref if ref.days != '' and ref.hours != '' else none) if ref else proposal) if not calendar_period_complete and not detail and payroll.status != 'Cerrada' and user.role in ['administrador','contador','auxiliar'] else none %}
 {% set visible_calendar = prefill or provisional %}
 {% if ref %}<div class="dl-payroll-review-controls"><span>Período sugerido: {{ ref.start }} — {{ ref.end }}{% if ref.paid != '' %} · {{ ref.paid }} días remunerados{% endif %}{% if ref.hours != '' %} · {{ ref.hours }} h previstas{% endif %}</span>{% if ref.schedule_source %}<small>{{ ref.schedule_source }}</small>{% endif %}{% if auto_ref %}<small>Datos precargados como referencia; verificá las jornadas, las horas y el medio de pago antes de confirmar.</small>{% else %}<small>Referencia del mes en curso; no equivale a asistencia efectiva.</small>{% endif %}</div>{% endif %}
 {% if proposal and not calendar_can_confirm %}<p class="dl-caption">Calendario previsto: {{ proposal.start }} a {{ proposal.end }} · {{ proposal.paid }} días remunerados · {{ proposal.days }} jornadas · {{ proposal.hours }} h. {% if provisional %}<strong>Datos provisionales editables en pantalla.</strong> Guardar haberes no guarda estos valores; se regeneran al actualizar la página. {% endif %}La asistencia efectiva se confirma al finalizar el mes.</p>{% endif %}
