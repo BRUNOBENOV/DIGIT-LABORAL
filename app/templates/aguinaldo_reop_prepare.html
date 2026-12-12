@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Preparar aguinaldos para REOP | Digit Laboral{% endblock %}
+{% block page_name %}Informes{% endblock %}
+{% block content %}
+<div class="panel">
+  <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo?company_id={{ company.id }}&year={{ year }}">← Aguinaldos</a>
+  <h1>Preparar aguinaldos para REOP</h1>
+  <p>{{ company.legal_name }} · Ejercicio {{ year }}</p>
+  <p><strong>{{ ready_count }} de {{ total }} registros listos para revisión</strong> · Total preparado: Gs. {{ ready_amount|gs }}</p>
+  <p>Se utilizan importes guardados y fechas de pago reales. No se declara el pago por la fecha de emisión. No se excluye por afiliación IPS.</p>
+  <div class="form-actions">
+    <a class="btn primary" href="https://regobpat.mtess.gov.py/" target="_blank" rel="noopener noreferrer">Abrir REOP · Comunicaciones → Aguinaldo</a>
+    <a class="btn ghost" href="https://www.mtess.gov.py/wp-content/uploads/2025/12/plantilla_aguinaldo_2025_12.xlsx" target="_blank" rel="noopener noreferrer">Modelo oficial Excel</a>
+  </div>
+  <p>Preparación local: la comunicación aún no fue presentada ni cotejada con el portal. Verificá la patronal y los registros ya comunicados antes de cargar.</p>
+</div>
+{% for patronal,rows in groups.items() %}
+<section class="panel">
+  <h2>Patronal {{ patronal or 'sin registrar' }}</h2>
+  <div class="trace-workspace" style="overflow:auto">
+  <table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Cédula</th><th>Fecha de pago</th><th>Importe Gs.</th><th>Estado de revisión</th><th>Acción</th></tr></thead><tbody>
+    {% for row in rows %}
+    <tr><td>{{ row.employee_name }}</td><td>{{ row.employee_ci }}</td><td>{{ row.payment_date|fecha if row.payment_date else 'Pendiente' }}</td><td>{{ row.amount|gs }}</td>
+    <td>{% if row.ready %}Listo para cotejo REOP{% else %}{{ row.issues|join(' · ') }}{% endif %}</td>
+    <td><a href="/app/reports/liquidaciones-aguinaldo/{{ row.source_kind }}/{{ row.id }}">Ver / revisar recibo</a></td></tr>
+    {% endfor %}
+  </tbody></table>
+  </div>
+</section>
+{% else %}
+<p>No hay aguinaldos registrados para esta selección.</p>
+{% endfor %}
+{% endblock %}
