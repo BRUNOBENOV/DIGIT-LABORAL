@@ -341,7 +341,6 @@ def calculate_scoped(data, db, scoped):
     novelties = None
     advance_proposal = None
     if data.get("kind") == "salary" and scoped.get("employee"):
-        advance_proposal = verify_advance_proposal(db, scoped["employee"].company_id, scoped["employee"].id, data)
         try:
             novelties = salary_novelties(
                 db, scoped["employee"].company_id, scoped["employee"].id,
@@ -349,6 +348,9 @@ def calculate_scoped(data, db, scoped):
             )
         except ValueError as exc:
             raise CalculationError(str(exc), "month") from None
+        from .salary_novelties import apply_automatic_salary_novelties
+        apply_automatic_salary_novelties(db, scoped["employee"], data, novelties)
+        advance_proposal = verify_advance_proposal(db, scoped["employee"].company_id, scoped["employee"].id, data)
         applied = data.get("novelties_applied") == "on"
         complete = data.get("novelties_attendance_confirmed") == "on"
         if applied or complete:
@@ -716,6 +718,11 @@ def salary_novelties_proposal(
         raise HTTPException(404, "Funcionario no encontrado en la empresa seleccionada.")
     try:
         payload = salary_novelties(db, company.id, employee.id, period, pay_basis)
+        from .vacation_payment_offset import salary_offsets
+        from .salary_data import approved_salary
+        payload["auto_new_salary"] = not bool(approved_salary(db,company.id,employee.id,period))
+        payload["vacation_offsets"] = salary_offsets(db,employee,period)
+        payload["vacation_offset_total"] = sum(row["amount"] for row in payload["vacation_offsets"])
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return JSONResponse(payload, headers=HEADERS)
