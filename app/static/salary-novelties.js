@@ -19,6 +19,15 @@
   const applyAdvances = panel.querySelector("[data-apply-advances]");
   const refreshButton = panel.querySelector("[data-refresh-novelties]");
   const vacationStatus = panel.querySelector("[data-vacation-offset-status]");
+  const plannedRow = document.querySelector("[data-summary-vacation-planned]");
+  const plannedAmount = document.querySelector("[data-summary-vacation-planned-amount]");
+  const plannedNote = document.querySelector("[data-summary-vacation-planned-note]");
+  const gs = value => "Gs. " + Number(value).toLocaleString("es-PY");
+  function showPlanned(amount) {
+    if (plannedRow) plannedRow.hidden = !amount;
+    if (plannedNote) plannedNote.hidden = !amount;
+    if (plannedAmount) plannedAmount.textContent = amount ? gs(amount) : "—";
+  }
   let current = null, sequence = 0, controller = null;
   const validId = value => /^[1-9]\d*$/.test(value || "");
 
@@ -51,6 +60,8 @@
     controller?.abort();
     controller = new AbortController();
     current = null;
+    showPlanned(0);
+    if (vacationStatus) vacationStatus.textContent = "Consultando pagos vacacionales…";
     // Keep previously applied provenance until it is explicitly replaced or
     // manually edited. Refreshing/reloading must not bypass server verification.
     complete.checked = false;
@@ -90,7 +101,14 @@
         input("novelties_applied").value = "on";
         input("novelties_fingerprint").value = data.fingerprint;
       }
-      if (vacationStatus) vacationStatus.textContent = data.vacation_offset_total ? "Vacaciones abonadas imputadas al mes: Gs. " + data.vacation_offset_total.toLocaleString("es-PY") : (data.vacation_payment_warning || "Sin pagos vacacionales conciliados para descontar en este mes.");
+      const planned = auto ? Number(data.vacation_planned_offset_total || 0) : 0;
+      showPlanned(planned);
+      if (vacationStatus) {
+        const notes = [];
+        if (data.vacation_offset_total) notes.push("Vacaciones abonadas imputadas al mes: " + gs(data.vacation_offset_total));
+        if (planned) notes.push("Imputación ordinaria prevista: " + gs(planned) + " · pendiente de confirmar pago e imputación; no descontada");
+        vacationStatus.textContent = notes.join(" · ") || data.vacation_payment_warning || "Sin pagos vacacionales conciliados para descontar en este mes.";
+      }
       if (auto && proposal?.can_auto_apply && (!input("advances").value || Number(input("advances").value) === 0 || Number(input("advances").value) === proposal.total)) {
         input("advances").value = String(proposal.total);
         if (!input("discount_reason").value.trim()) input("discount_reason").value = "Anticipos entregados: " + proposal.rows.map(e=>"#"+e.id).join(", ");
@@ -131,6 +149,8 @@
       refreshButton.hidden = false;
       status.textContent = "No se pudo consultar. Abrí el panel para reintentar.";
       advancesStatus.textContent = "Consulta no disponible; no se aplicaron anticipos.";
+      if (vacationStatus) vacationStatus.textContent = "No se pudo consultar el pago vacacional.";
+      showPlanned(0);
     } finally {
       if (id === sequence) refreshButton.disabled = false;
     }

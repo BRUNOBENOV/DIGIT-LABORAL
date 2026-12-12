@@ -723,6 +723,13 @@ def salary_novelties_proposal(
         payload["auto_new_salary"] = not bool(approved_salary(db,company.id,employee.id,period))
         payload["vacation_offsets"] = salary_offsets(db,employee,period)
         payload["vacation_offset_total"] = sum(row["amount"] for row in payload["vacation_offsets"])
+        from .vacation_payment_offset import planned_salary_offsets
+        payload["vacation_planned_offsets"] = (
+            planned_salary_offsets(db, employee, period, payload["vacation_offsets"])
+            if pay_basis == "monthly" and payload["auto_new_salary"] else []
+        )
+        payload["vacation_planned_offset_total"] = sum(
+            row["amount"] for row in payload["vacation_planned_offsets"])
         payload["vacation_payment_warning"] = ""
         if any(row["type"]=="Vacaciones" and "pagado el" in row["detail"] for row in payload["events"]) and not payload["vacation_offsets"]:
             payload["vacation_payment_warning"] = "Hay vacaciones registradas sin imputación salarial aplicable: verificá fecha real de pago y modalidad en el movimiento de vacaciones."

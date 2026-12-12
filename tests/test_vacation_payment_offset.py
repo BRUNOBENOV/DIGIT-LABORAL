@@ -108,6 +108,22 @@ def test_double_vacation_only_ordinary_portion_and_no_future_payment(web_case,mo
     db.commit()
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,12))
     assert salary_offsets(db,worker,"2026-12")==[]
+    from app.vacation_payment_offset import planned_salary_offsets
+    pending = planned_salary_offsets(db,worker,"2026-12")
+    assert pending[0]["amount"] == 913200
+    assert pending[0]["factor"] == 2
+    assert pending[0]["future_payment"] is True
+    assert planned_salary_offsets(db,worker,"2027-01")[0]["amount"] == 304400
+    # Removing the explicit reconciliation must never turn the projected
+    # amount into a deduction merely because the payment date arrives.
+    event.payload_json = "{}"
+    db.commit()
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,19))
+    assert salary_offsets(db,worker,"2026-12") == []
+    assert planned_salary_offsets(db,worker,"2026-12")[0]["amount"] == 913200
+    event.payload_json = json.dumps({"salary_payment_allocation":snapshot})
+    db.commit()
+    assert planned_salary_offsets(db,worker,"2026-12",salary_offsets(db,worker,"2026-12")) == []
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,19))
     assert salary_offsets(db,worker,"2026-12")[0]["amount"]==913200
     assert salary_offsets(db,worker,"2027-01")[0]["amount"]==304400

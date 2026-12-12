@@ -129,7 +129,11 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     for item in vacations:
         when = _days(item.start_date, item.end_date, first, last)
         paid.update(when)
+        from .salary_month_defaults import current_date
         payment_note = (
+            f" · Pago con fecha futura: Gs. {item.paid_amount:,} "
+            f"(previsto para el {item.payment_date:%d/%m/%Y}); no acredita pago"
+            if item.paid_amount is not None and item.payment_date and item.payment_date > current_date() else
             f" · Recibo documentado: Gs. {item.paid_amount:,} "
             f"(pagado el {item.payment_date:%d/%m/%Y})"
             if item.paid_amount is not None and item.payment_date else
