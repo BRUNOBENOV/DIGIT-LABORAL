@@ -86,6 +86,9 @@ def salary_offsets(db, employee, month):
                 or not item.end_date or item.end_date.isoformat()!=snapshot["end"]
                 or snapshot["allocation"]!=allocate(item.paid_amount,item.start_date,item.end_date)):
             raise ValueError("Cambió el respaldo de un pago vacacional. Conciliá el movimiento antes de liquidar.")
+        from .salary_month_defaults import current_date
+        if item.payment_date > current_date():
+            continue
         if expected:
             result.append({"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]})
     return sorted(result,key=lambda row:row["vacation_id"])
