@@ -72,7 +72,7 @@ async def form_values(request):
     if len(body) > 64000:
         raise HTTPException(413, "Formulario demasiado grande.")
     form = await request.form(max_files=0, max_fields=100)
-    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset"}}
+    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset","vacation_ips_withheld"}}
     if data.get("kind") not in TITLES:
         raise HTTPException(422, "Tipo de cálculo inválido.")
     for group in GROUPS[data["kind"]]:
@@ -196,6 +196,15 @@ def salary_display_summary(result, data, db, employee):
         summary["vacation_planned_offset"] = planned
         summary["net_current"] = summary["net"]
         summary["net_projected"] = summary["net"] - planned
+        # Alternative projection is explicitly conditional, never a recorded credit.
+        if (employee.ips_contributor and data.get("apply_ips") == "on"
+                and Decimal(str(data.get("ips_rate") or "9")) == Decimal("9")
+                and not data.get("ips_base")):
+            from .vacation_payment_offset import ordinary_ips_credit
+            hypothetical_credit = ordinary_ips_credit(planned)
+            if hypothetical_credit <= summary["values"]["ips"]:
+                summary["net_projected_if_ips_withheld"] = summary["net_projected"] + hypothetical_credit
+                summary["projected_ips_credit"] = hypothetical_credit
     return summary
 
 
@@ -432,6 +441,7 @@ def calculate_scoped(data, db, scoped):
     vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
     vacation_offsets=[]
     data.pop("vacation_paid_offset",None)
+    data.pop("vacation_ips_withheld",None)
     if data.get("kind")=="salary" and scoped.get("employee"):
         from .vacation_payment_offset import salary_offsets
         try:
@@ -442,11 +452,14 @@ def calculate_scoped(data, db, scoped):
             if data.get("pay_basis","monthly")!="monthly":
                 raise CalculationError("La imputación vacacional requiere salario mensual.","advances")
             data["vacation_paid_offset"]=str(sum(r["amount"] for r in vacation_offsets))
+            credit = sum(r.get("ips_withheld",0) for r in vacation_offsets)
+            if credit:
+                data["vacation_ips_withheld"] = str(credit)
     recognized_start=date.fromisoformat(seniority_evidence["recognized_start"]) if seniority_evidence else None
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), proposal), annual), judicial)
     if vacation_offsets:
         result["vacation_payment_provenance"]=vacation_offsets
-        result["notes"].append("Imputación interna de vacaciones ya abonadas; no reduce base IPS. Conciliar comunicación separada de vacaciones y salario antes de exportar a REOP.")
+        result["notes"].append("Imputación interna de vacaciones ya abonadas; conserva la base IPS mensual. El aporte obrero previamente retenido solo se acredita con respaldo. Conciliar comunicación separada de vacaciones y salario antes de exportar.")
     if seniority_evidence:
         result["seniority_provenance"]=seniority_evidence
     if data.get("employment_period_id") and scoped.get("employee"):
