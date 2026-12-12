@@ -82,6 +82,7 @@
         <div class="integration-actions">
           {% if can_manage %}
           <a class="btn primary" href="/app/compliance/salary-import?company_id={{ selected_company.id }}&authority={{ system }}">Preparar salarios {{ system }}</a>
+          {% if system == 'REOP' %}<a class="btn primary" href="/app/compliance/aguinaldo-import?company_id={{ selected_company.id }}&year={{ today.year }}">Preparar aguinaldos REOP</a>{% endif %}
           {% endif %}
           <a class="btn ghost" href="{{ official_portals[system] }}" target="_blank" rel="noopener noreferrer">Abrir {{ system }} oficial ↗</a>
           {% if can_manage and system == 'REI' %}
