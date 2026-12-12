@@ -223,3 +223,35 @@ def test_reduced_salary_does_not_project_vacation_twice(monkeypatch):
     other_summary = salary_display_summary(calculate(other), other, None, employee)
     assert "net_projected" not in other_summary
     assert "Revisá" in other_summary["vacation_proration_notice"]
+
+
+def test_suggest_separate_salary_days_from_ordinary_amount():
+    from app.vacation_payment_offset import suggested_separate_salary_days
+    assert suggested_separate_salary_days(3044000, 710267) == 23
+    assert suggested_separate_salary_days(3044000, 1116133) == 19
+    assert suggested_separate_salary_days(3044000, 1) is None
+    assert suggested_separate_salary_days(3044000, 710000) is None
+    assert suggested_separate_salary_days(0, 710267) is None
+
+
+def test_salary_defaults_prepare_separate_vacation_draft(web_case, monkeypatch):
+    from app.salary_month_defaults import salary_month_defaults
+    _, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2021, 2, 1)
+    worker.payment_frequency = "Mensual"
+    worker.salary = 3044000
+    db.commit()
+    monkeypatch.setattr("app.salary_month_defaults.salary_for_period", lambda *a: (3044000, None))
+    monkeypatch.setattr("app.vacation_payment_offset.salary_offsets", lambda *a: [])
+    monkeypatch.setattr("app.vacation_payment_offset.planned_salary_offsets",
+        lambda *a: [{"vacation_id": 1, "amount": 710267}])
+    monkeypatch.setattr("app.salary_data.approved_salary", lambda *a: None)
+    monkeypatch.setattr("app.salary_novelties.salary_novelties",
+        lambda *a: {"unpaid_days":0,"requires_review":False})
+    proposal = salary_month_defaults(db, worker, "2026-12")
+    assert proposal["days_paid"] == "23"
+    assert proposal["vacation_salary_days"] == 7
+    assert proposal["vacation_salary_draft"] is True
+    monkeypatch.setattr("app.salary_novelties.salary_novelties",
+        lambda *a: {"unpaid_days":1,"requires_review":False})
+    assert salary_month_defaults(db, worker, "2026-12")["days_paid"] == "30"
