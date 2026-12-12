@@ -208,3 +208,22 @@ def salary_proration_state(data, ordinary_amount, *, verified_absence_days=None)
         return "review"
     except (ValueError, TypeError, ArithmeticError):
         return "review"
+
+
+def suggested_separate_salary_days(salary, ordinary_amount):
+    """Return remaining commercial days only when the amount matches whole days.
+
+    A salary change, non-standard basis or fractional discrepancy must not
+    silently transform a vacation payment into fewer salaried days.
+    """
+    try:
+        base = Decimal(str(salary))
+        ordinary = Decimal(str(ordinary_amount))
+        if not base.is_finite() or not ordinary.is_finite() or base <= 0 or not 0 < ordinary <= base:
+            return None
+        vacation_days = int((ordinary * 30 / base).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        if not 1 <= vacation_days <= 30 or abs(base * vacation_days / 30 - ordinary) > 1:
+            return None
+        return 30 - vacation_days
+    except (ValueError, TypeError, ArithmeticError):
+        return None
