@@ -45,7 +45,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if private and kind == 'salary' %}
       {% set ms = values.get("month_suggestion") or {} %}
-      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días remunerados sugeridos{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. {% if values.get('forecast_prefilled') == 'on' %}Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.{% else %}Revisá las novedades y ajustá si corresponde.{% endif %}{% endif %}</p>
+      <p class="dl-caption" data-month-suggestion {% if not ms %}hidden{% endif %}>{% if ms %}{{ ms.period_start }} a {{ ms.period_end }} · {{ ms.days_paid or "—" }} días salariales sugeridos{% if ms.vacation_salary_draft %} · {{ ms.vacation_salary_days }} días vacacionales separados (borrador){% endif %}{% if ms.expected_hours is not none %} · {{ ms.expected_days }} jornadas / {{ ms.expected_hours }} h previstas{% endif %}. {% if values.get('forecast_prefilled') == 'on' %}Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.{% else %}Revisá las novedades y ajustá si corresponde.{% endif %}{% endif %}</p>
       <input type="hidden" name="forecast_prefilled" value="{{ values.get('forecast_prefilled','') }}">
       <details class="panel" data-partial-review {% if not ms.partial %}hidden{% endif %} {% if ms.partial %}open{% endif %}>
         <summary>Tramo salarial parcial · respaldo automático</summary>
@@ -416,7 +416,7 @@
 })();
 </script>
 {% endif %}
-{% if private and kind == 'salary' %}<script src="{{ url_for('static', path='salary-attendance.js') }}?v={{ app_version }}-prefill-all-months1" defer></script><script src="{{ url_for('static', path='salary-novelties.js') }}?v={{ app_version }}-vacation-net1" defer></script>{% endif %}
+{% if private and kind == 'salary' %}<script src="{{ url_for('static', path='salary-attendance.js') }}?v={{ app_version }}-vacation-fast4" defer></script><script src="{{ url_for('static', path='salary-novelties.js') }}?v={{ app_version }}-vacation-fast4" defer></script>{% endif %}
 {% endmacro %}
 {% block content %}{{ workbench() }}{% endblock %}
 {% block public_content %}{% include "labor_public_nav.html" %}{{ workbench() }}{% include "labor_public_footer.html" %}{% endblock %}

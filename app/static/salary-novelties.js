@@ -96,7 +96,7 @@
       if (vacationStatus) {
         const notes = [];
         if (data.vacation_offset_total) notes.push("Vacaciones abonadas imputadas al mes: " + gs(data.vacation_offset_total));
-        if (planned) notes.push("Imputación ordinaria prevista: " + gs(planned) + " · pendiente de confirmar pago e imputación; no descontada");
+        if (planned) notes.push("Vacaciones ordinarias del mes: " + gs(planned) + " · pago pendiente de conciliación; no repetir el descuento si ya redujiste los días salariales");
         vacationStatus.textContent = notes.join(" · ") || data.vacation_payment_warning || "Sin pagos vacacionales conciliados para descontar en este mes.";
       }
       if (auto && proposal?.can_auto_apply && (!input("advances").value || Number(input("advances").value) === 0 || Number(input("advances").value) === proposal.total)) {

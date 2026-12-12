@@ -130,7 +130,7 @@ test('novedades no consulta legajo cero y conserva la evidencia al reintentar', 
   assert.equal(inputs.get('novelties_applied').value,'on');
   assert.equal(panel.open,true);
   assert.match(nodes.get('[data-novelties-status]').textContent,/fuentes cambiaron/);
-  assert.match(nodes.get('[data-vacation-offset-status]').textContent,/no descontada/);
+  assert.match(nodes.get('[data-vacation-offset-status]').textContent,/no repetir el descuento/);
   inputs.get('employee_id').value='0';
   await inputs.get('employee_id').listeners.change();
   assert.equal(calls,1);

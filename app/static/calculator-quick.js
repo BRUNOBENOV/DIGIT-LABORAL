@@ -15,6 +15,7 @@
   const plannedNote = panel.querySelector("[data-summary-vacation-planned-note]");
   const currentNet = panel.querySelector("[data-summary-current-net]");
   const ipsAlternative = panel.querySelector("[data-summary-vacation-ips-alternative]");
+  const prorationNotice = panel.querySelector("[data-summary-vacation-proration]");
   function displayVacationProjection(data) {
     const planned = isSalary && !data?.partial && Number.isInteger(data?.vacation_planned_offset)
       && data.vacation_planned_offset > 0 && Number.isInteger(data.net_projected)
@@ -30,6 +31,11 @@
       const alternative = planned && Number.isInteger(data.net_projected_if_ips_withheld);
       ipsAlternative.hidden = !alternative;
       ipsAlternative.textContent = alternative ? "Con IPS ordinario ya retenido en vacaciones: " + money(data.net_projected_if_ips_withheld) + " (requiere comprobante)." : "";
+    }
+    if (prorationNotice) {
+      const notice = isSalary && data?.vacation_proration_notice;
+      prorationNotice.hidden = !notice;
+      prorationNotice.textContent = notice || "";
     }
     return planned;
   }

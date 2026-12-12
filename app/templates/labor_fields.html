@@ -8,7 +8,7 @@
 {% else %}
 <label for="f-{{ name }}">{{ field.label }}{% if field.required %}<span aria-hidden="true"> *</span>{% endif %}</label>
 {% endif %}
-{% if compact and field.help %}<span class="dl-help"><button type="button" class="dl-help-trigger" aria-label="Ayuda: {{ field.label }}" aria-describedby="help-{{ name }}" aria-expanded="false" title="{{ field.help }}">i</button><span id="help-{{ name }}" class="dl-help-text" role="tooltip">{{ field.help }}</span></span>{% endif %}
+{% if compact and field.help %}<span class="dl-help"><button type="button" class="dl-help-trigger" aria-label="Ayuda: {{ field.label }}" aria-describedby="help-{{ name }}" aria-expanded="false">i</button><span id="help-{{ name }}" class="dl-help-text" role="tooltip">{{ field.help }}</span></span>{% endif %}
 {% if compact %}</div>{% endif %}
 {% if field.type != 'checkbox' %}
 {% if field.type == 'select' %}
