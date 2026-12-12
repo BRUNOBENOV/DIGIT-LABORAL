@@ -62,7 +62,16 @@
       <label>Fecha de pago
         <input type="date" name="payment_date" value="{{ item.payment_date.isoformat() if item.payment_date else '' }}">
       </label>
-      <label class="span-2">Imputación del pago<select name="payment_allocation"><option value="separate">Pago separado / pendiente de conciliación</option><option value="included" {% if reop_payload.get("salary_payment_allocation") %}selected{% endif %}>A cuenta del sueldo mensual (sin IPS retenido previamente ni descuento duplicado)</option></select><small>Solo para remuneración ordinaria incluida en el salario mensual; los casos especiales requieren revisión.</small></label>
+      <label class="span-2">Imputación del pago<select name="payment_allocation"><option value="separate">Pago separado / pendiente de conciliación</option><option value="included" {% if reop_payload.get("salary_payment_allocation") %}selected{% endif %}>A cuenta del sueldo mensual (solo remuneración ordinaria)</option></select><small>Solo para remuneración ordinaria incluida en el salario mensual; los casos especiales requieren revisión.</small></label>
+      {% set allocation = reop_payload.get("salary_payment_allocation") or {} %}
+      <label>IPS obrero ya retenido sobre la parte ordinaria (Gs.)
+        <input type="number" name="ordinary_ips_withheld" min="0" step="1" value="{{ allocation.get('ordinary_ips_withheld', 0) }}">
+        <small>Dejá 0 si no existe retención previa acreditada. No incluyas el IPS del adicional por vacaciones tardías.</small>
+      </label>
+      <label>Referencia del comprobante de retención
+        <input type="text" name="ips_evidence" maxlength="200" value="{{ allocation.get('ips_evidence', '') }}">
+      </label>
+      <p class="span-2">El importe vacacional ingresado es bruto, antes de IPS; el aporte obrero acreditado no se retendrá nuevamente en el sueldo.</p>
       <div class="span-2"><button class="btn primary" type="submit">Guardar conciliación del pago</button></div>
     </form>
     {% endif %}

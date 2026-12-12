@@ -10,6 +10,29 @@
   const isSalary = form.elements.namedItem("kind")?.value === "salary";
   const delay = isSalary ? 300 : 500;
   const money = value => "Gs. " + new Intl.NumberFormat("es-PY", {maximumFractionDigits:0}).format(value);
+  const plannedRow = panel.querySelector("[data-summary-vacation-planned]");
+  const plannedAmount = panel.querySelector("[data-summary-vacation-planned-amount]");
+  const plannedNote = panel.querySelector("[data-summary-vacation-planned-note]");
+  const currentNet = panel.querySelector("[data-summary-current-net]");
+  const ipsAlternative = panel.querySelector("[data-summary-vacation-ips-alternative]");
+  function displayVacationProjection(data) {
+    const planned = isSalary && !data?.partial && Number.isInteger(data?.vacation_planned_offset)
+      && data.vacation_planned_offset > 0 && Number.isInteger(data.net_projected)
+      && Number.isInteger(data.net_current);
+    if (plannedRow) plannedRow.hidden = !planned;
+    if (plannedNote) plannedNote.hidden = !planned;
+    if (plannedAmount) plannedAmount.textContent = planned ? money(data.vacation_planned_offset) : "—";
+    if (currentNet) {
+      currentNet.hidden = !planned;
+      currentNet.textContent = planned ? "Neto sin imputación pendiente: " + money(data.net_current) : "";
+    }
+    if (ipsAlternative) {
+      const alternative = planned && Number.isInteger(data.net_projected_if_ips_withheld);
+      ipsAlternative.hidden = !alternative;
+      ipsAlternative.textContent = alternative ? "Con IPS ordinario ya retenido en vacaciones: " + money(data.net_projected_if_ips_withheld) + " (requiere comprobante)." : "";
+    }
+    return planned;
+  }
   const vacationDaysEntered = () => ["pending_days","double_days","proportional_days"].some(name => String(form.elements.namedItem(name)?.value || "").trim() !== "");
   let timer, controller, sequence = 0, pendingField = "", printWasOpen = false;
   let knownProjection = null, knownAnnual = null, completeSummary = panel.dataset.hasResult === "true";
@@ -54,6 +77,7 @@
   };
   const resetSummary = message => {
     panel.querySelectorAll("[data-summary-value]").forEach(output => { output.textContent = "—"; });
+    displayVacationProjection(null);
     root.querySelectorAll("[data-concept-amount]").forEach(output => { output.textContent = "Pendiente de revisión"; });
     panel.querySelector("[data-summary-label]").textContent = "Total a cobrar";
     total.classList.remove("is-partial");
@@ -98,18 +122,19 @@
         showPending(typeof data.error === "string" ? data.error : "No se pudo actualizar. Pulsá Calcular para revisar el formulario.", data.field || "");
         return;
       }
+      const projected = displayVacationProjection(data);
       panel.querySelectorAll("[data-summary-value]").forEach(output => {
         const key = output.dataset.summaryValue;
-        output.textContent = key === "vacations" && !vacationDaysEntered() ? "Revisar días" : money(key === "net" ? data.net : data.values[key]);
+        output.textContent = key === "vacations" && !vacationDaysEntered() ? "Revisar días" : money(key === "net" ? (projected ? data.net_projected : data.net) : data.values[key]);
       });
       root.querySelectorAll("[data-concept-amount]").forEach(output => {
         const key = output.dataset.conceptAmount;
         output.textContent = key === "vacations" && !vacationDaysEntered() ? "Sin días informados" : money(data.values[key]);
       });
-      panel.querySelector("[data-summary-label]").textContent = data.label;
+      panel.querySelector("[data-summary-label]").textContent = projected ? "Total proyectado a cobrar" : data.label;
       total.classList.toggle("is-partial", data.partial);
       panel.querySelector("[data-summary-known]").hidden = true;
-      badge.textContent = data.partial ? "Parcial" : "Vista previa";
+      badge.textContent = data.partial ? "Parcial" : projected ? "Proyección" : "Vista previa";
       status.textContent = data.partial
         ? "Subtotal parcial: revisá el régimen y los conceptos pendientes antes de emitir."
         : isSalary && saveCurrent

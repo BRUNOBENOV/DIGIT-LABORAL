@@ -72,7 +72,7 @@ async def form_values(request):
     if len(body) > 64000:
         raise HTTPException(413, "Formulario demasiado grande.")
     form = await request.form(max_files=0, max_fields=100)
-    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset"}}
+    data = {k: str(v) for k, v in form.items() if k not in {"csrf_token","vacation_paid_offset","vacation_ips_withheld"}}
     if data.get("kind") not in TITLES:
         raise HTTPException(422, "Tipo de cálculo inválido.")
     for group in GROUPS[data["kind"]]:
@@ -175,6 +175,37 @@ def add_salary_period_warnings(result, db, scoped, data):
             ". La confirmación no crea historial salarial ni altera el legajo."
         )
     return result
+
+
+def salary_display_summary(result, data, db, employee):
+    """Only presentation: never persist an expected deduction as paid."""
+    summary = calculation_summary(result)
+    if (not employee or data.get("kind") != "salary"
+            or data.get("pay_basis", "monthly") != "monthly"
+            or data.get("rectifies_record_id") or data.get("attendance_source_id")):
+        return summary
+    from .salary_data import approved_salary
+    from .vacation_payment_offset import planned_salary_offsets
+    month = data.get("month")
+    if not month or approved_salary(db, employee.company_id, employee.id, month):
+        return summary
+    rows = planned_salary_offsets(db, employee, month,
+        result.get("vacation_payment_provenance", []))
+    planned = sum(row["amount"] for row in rows)
+    if planned and not summary.get("partial"):
+        summary["vacation_planned_offset"] = planned
+        summary["net_current"] = summary["net"]
+        summary["net_projected"] = summary["net"] - planned
+        # Alternative projection is explicitly conditional, never a recorded credit.
+        if (employee.ips_contributor and data.get("apply_ips") == "on"
+                and Decimal(str(data.get("ips_rate") or "9")) == Decimal("9")
+                and not data.get("ips_base")):
+            from .vacation_payment_offset import ordinary_ips_credit
+            hypothetical_credit = ordinary_ips_credit(planned)
+            if hypothetical_credit <= summary["values"]["ips"]:
+                summary["net_projected_if_ips_withheld"] = summary["net_projected"] + hypothetical_credit
+                summary["projected_ips_credit"] = hypothetical_credit
+    return summary
 
 
 def page(request, kind, data=None, result=None, error=None, db=None, user=None, copied_from=None):
@@ -305,7 +336,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                show_superseded_salary=show_superseded_salary)
     ctx.update(private, fast_salary=fast_salary, salary_history_data=salary_history_data, result=result,
                average_suggestion_label=suggestion_label,
-               live_summary=calculation_summary(result) if result else None, error=str(error or ""),
+               live_summary=salary_display_summary(result, values or {}, db, private.get("employee")) if result else None, error=str(error or ""),
                error_field=getattr(error, "field", ""), copied_from=copied_from)
     response = core.render(request, "labor_workbench.html", db, user, **ctx)
     response.headers.update(HEADERS)
@@ -410,6 +441,7 @@ def calculate_scoped(data, db, scoped):
     vacation = verify_selection(db,scoped.get("employee"),data,apply=True)
     vacation_offsets=[]
     data.pop("vacation_paid_offset",None)
+    data.pop("vacation_ips_withheld",None)
     if data.get("kind")=="salary" and scoped.get("employee"):
         from .vacation_payment_offset import salary_offsets
         try:
@@ -420,11 +452,14 @@ def calculate_scoped(data, db, scoped):
             if data.get("pay_basis","monthly")!="monthly":
                 raise CalculationError("La imputación vacacional requiere salario mensual.","advances")
             data["vacation_paid_offset"]=str(sum(r["amount"] for r in vacation_offsets))
+            credit = sum(r.get("ips_withheld",0) for r in vacation_offsets)
+            if credit:
+                data["vacation_ips_withheld"] = str(credit)
     recognized_start=date.fromisoformat(seniority_evidence["recognized_start"]) if seniority_evidence else None
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), proposal), annual), judicial)
     if vacation_offsets:
         result["vacation_payment_provenance"]=vacation_offsets
-        result["notes"].append("Imputación interna de vacaciones ya abonadas; no reduce base IPS. Conciliar comunicación separada de vacaciones y salario antes de exportar a REOP.")
+        result["notes"].append("Imputación interna de vacaciones ya abonadas; conserva la base IPS mensual. El aporte obrero previamente retenido solo se acredita con respaldo. Conciliar comunicación separada de vacaciones y salario antes de exportar.")
     if seniority_evidence:
         result["seniority_provenance"]=seniority_evidence
     if data.get("employment_period_id") and scoped.get("employee"):
@@ -776,7 +811,7 @@ async def professional_calculate(request: Request, user: User = Depends(core.req
             return JSONResponse({"error": str(exc), "field": exc.field}, status_code=422, headers=HEADERS)
         return page(request, data["kind"], data, error=exc, db=db, user=user)
     if "application/json" in request.headers.get("accept", ""):
-        return JSONResponse(calculation_summary(result), headers=HEADERS)
+        return JSONResponse(salary_display_summary(result, data, db, scoped.get("employee")), headers=HEADERS)
     return page(request, data["kind"], data, result=result, db=db, user=user)
 
 
@@ -1341,11 +1376,16 @@ def payroll_result(payroll, line, detail=None):
         if line.ips_base < 0 or line.ips_rate < 0 or line.ips_rate > 100:
             raise HTTPException(409, "La nómina contiene una base o tasa IPS inválida.")
         expected_ips = round_gs(Decimal(str(line.ips_base)) * Decimal(str(line.ips_rate)) / Decimal("100"))
-        if line.ips_employee != expected_ips:
+        from .payroll_automatic_adjustments import vacation_ips_credit, vacation_discount
+        credit = vacation_ips_credit(line)
+        if credit and (not vacation_discount(line) or Decimal(str(line.ips_rate)) != Decimal("9")
+                       or credit > expected_ips or credit > round_gs(Decimal(vacation_discount(line)) * Decimal("0.09")) + 1):
+            raise HTTPException(409, "El respaldo IPS vacacional guardado es inconsistente.")
+        if line.ips_employee != expected_ips - credit:
             raise HTTPException(409, "El aporte IPS guardado no coincide con la base y la tasa registradas. Revisá la línea antes de emitir.")
         for row in deductions:
             if row["label"] == "Aporte IPS":
-                row["formula"] = f"Base guardada Gs. {line.ips_base:,} × {line.ips_rate}%"
+                row["formula"] = f"Base guardada Gs. {line.ips_base:,} × {line.ips_rate}%" + (f" menos Gs. {credit:,} ya retenidos" if credit else "")
     if line.other_discount_note:
         from .payroll_automatic_adjustments import marker
         automatic=marker(line)

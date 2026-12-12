@@ -6176,7 +6176,9 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
                 rows=salary_offsets(db,worker,saved_inputs.get("month",""))
                 if rows or saved_results.get("vacation_payment_provenance"):
-                    if rows!=saved_results.get("vacation_payment_provenance",[]) or sum(r["amount"] for r in rows)!=int(saved_inputs.get("vacation_paid_offset",0)):
+                    if (rows!=saved_results.get("vacation_payment_provenance",[])
+                            or sum(r["amount"] for r in rows)!=int(saved_inputs.get("vacation_paid_offset",0))
+                            or sum(r.get("ips_withheld",0) for r in rows)!=int(saved_inputs.get("vacation_ips_withheld",0))):
                         raise CalculationError("El pago vacacional cambió; volvé a calcular.","advances")
                     from .salary_data import salary_query, APPROVED
                     if any(other.id!=item.id and other.status in APPROVED for other in db.scalars(salary_query(item.company_id,item.reference_period,item.employee_id))):
@@ -10223,6 +10225,8 @@ def register_vacation_payment(
     paid_amount: Annotated[int, Form()],
     payment_date: Annotated[str, Form()] = "",
     payment_allocation: Annotated[str, Form()] = "",
+    ordinary_ips_withheld: Annotated[int, Form()] = 0,
+    ips_evidence: Annotated[str, Form()] = "",
     user: User = Depends(require_roles("administrador", "contador")),
     db: Session = Depends(get_db),
 ):
@@ -10247,7 +10251,11 @@ def register_vacation_payment(
     event=event_for_vacation(db,item)
     payload=json_dict(event.payload_json) if event else {}
     previous=payload.get("salary_payment_allocation")
-    if previous and (paid_amount!=item.paid_amount or paid_date!=item.payment_date or payment_allocation!="included"):
+    if ordinary_ips_withheld < 0 or (ordinary_ips_withheld and payment_allocation != "included"):
+        raise HTTPException(422, "El IPS ordinario retenido requiere imputación conciliada a cuenta del sueldo.")
+    if previous and (paid_amount!=item.paid_amount or paid_date!=item.payment_date or payment_allocation!="included"
+                     or previous.get("ordinary_ips_withheld", 0)!=ordinary_ips_withheld
+                     or (ordinary_ips_withheld and previous.get("ips_evidence")!=ips_evidence.strip()[:200])):
         raise HTTPException(409,"La imputación salarial registrada requiere rectificación antes de modificar el pago.")
     item.paid_amount = paid_amount
     item.payment_date = paid_date
@@ -10259,7 +10267,8 @@ def register_vacation_payment(
         from .vacation_payment_offset import payment_snapshot
         try:
             payload=json_dict(event.payload_json)
-            snapshot=payment_snapshot(db,item,payload,current_paraguay_date())
+            snapshot=payment_snapshot(db,item,payload,current_paraguay_date(),
+                ordinary_ips_withheld=ordinary_ips_withheld, ips_evidence=ips_evidence)
         except (ValueError,TypeError) as exc:
             raise HTTPException(422,str(exc)) from None
         payload["salary_payment_allocation"]=snapshot

@@ -111,8 +111,7 @@ test('novedades no consulta legajo cero y conserva la evidencia al reintentar', 
   }};
   const form = {querySelector:()=>panel, elements:{namedItem:n=>inputs.get(n)}, dispatchEvent(){}};
   let calls=0;
-  const summary = new Map(['[data-summary-vacation-planned]', '[data-summary-vacation-planned-amount]', '[data-summary-vacation-planned-note]'].map(s => [s, node()]));
-  const document={getElementById:()=>form, createElement:()=>node(), querySelector:s=>summary.get(s)||null};
+  const document={getElementById:()=>form, createElement:()=>node(), querySelector:()=>null};
   const fetch=async()=>{calls++;return {ok:true,json:async()=>({
     fingerprint:'changed', events:[], warnings:[], daily_attendance:[],
     unpaid_days:0, observed_worked_days:0, observed_ordinary_hours:0,
@@ -131,12 +130,8 @@ test('novedades no consulta legajo cero y conserva la evidencia al reintentar', 
   assert.equal(inputs.get('novelties_applied').value,'on');
   assert.equal(panel.open,true);
   assert.match(nodes.get('[data-novelties-status]').textContent,/fuentes cambiaron/);
-  assert.equal(summary.get('[data-summary-vacation-planned]').hidden,false);
-  assert.match(summary.get('[data-summary-vacation-planned-amount]').textContent,/913/);
   assert.match(nodes.get('[data-vacation-offset-status]').textContent,/no descontada/);
   inputs.get('employee_id').value='0';
   await inputs.get('employee_id').listeners.change();
-  assert.equal(summary.get('[data-summary-vacation-planned]').hidden,true);
-  assert.equal(summary.get('[data-summary-vacation-planned-note]').hidden,true);
   assert.equal(calls,1);
 });

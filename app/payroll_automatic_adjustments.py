@@ -19,11 +19,16 @@ from .payroll_calendar import monthly_profile_candidate, monthly_salary_type
 from .employment_period_service import periods_for_employee, payroll_period_intersections
 
 PREFIX="DL-AUTO:"
-PATTERN=re.compile(r"^DL-AUTO:([a-f0-9]{64}):(\d+):(\d+):(\d+)$")
+PATTERN=re.compile(r"^DL-AUTO:([a-f0-9]{64}):(\d+):(\d+):(\d+)(?::(\d+))?$")
 
 def marker(line):
     match=PATTERN.fullmatch(str(getattr(line,"other_discount_note","") or ""))
-    return (match[1],*(int(x) for x in match.groups()[1:])) if match else None
+    return (match[1],*(int(x) for x in match.groups()[1:4])) if match else None
+
+
+def vacation_ips_credit(line):
+    match=PATTERN.fullmatch(str(getattr(line,"other_discount_note","") or ""))
+    return int(match[5] or 0) if match else 0
 
 def vacation_discount(line):
     saved=marker(line)
@@ -77,15 +82,20 @@ def proposal(db,payroll,line):
     if worker.ips_contributor and line.ips_rate is None:
         raise ValueError("Falta tasa IPS guardada.")
     ips=rounded(Decimal(base)*rate/100)
+    credit=sum(r.get("ips_withheld",0) for r in vac)
+    if credit:
+        if not worker.ips_contributor or rate != Decimal("9") or credit>ips or vacation>base:
+            raise ValueError("IPS vacacional retenido incompatible con la base o régimen de esta nómina.")
+        ips-=credit
     total=absence+vacation+advance+ips
     if total>gross:
         raise ValueError("Pagos y descuentos superan los haberes.")
     digest=sha256(json.dumps({"vac":vac,"adv":advance_rows,"absence":absence,
           "novelty":data["fingerprint"] if absence else "", "gross":gross,"base":base,"rate":str(rate)},sort_keys=True).encode()).hexdigest()
-    note=f"{PREFIX}{digest}:{vacation}:{advance}:{absence}"
+    note=f"{PREFIX}{digest}:{vacation}:{advance}:{absence}" + (f":{credit}" if credit else "")
     return dict(absences_discount=absence,advances=advance,other_discount=vacation,
                 other_discount_note=note,ips_base=base,ips_employee=ips,total_discounts=total,net=gross-total,
-                ips_basis_note="Base IPS: haberes menos ausencias sin goce aprobadas." if absence and worker.ips_contributor else "")
+                ips_basis_note=("Base mensual conservada; IPS obrero retenido en vacaciones: Gs. "+str(credit)) if credit else "Base IPS: haberes menos ausencias sin goce aprobadas." if absence and worker.ips_contributor else "")
 
 def sync_line(db,payroll,line):
     if payroll.status=="Cerrada":

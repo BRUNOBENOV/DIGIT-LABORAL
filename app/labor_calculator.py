@@ -1072,7 +1072,19 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                     raise CalculationError(
                         "El aporte IPS supera los haberes no protegidos disponibles y descontaría aguinaldo o indemnizaciones. "
                         "Revisá la base y los conceptos cotizables antes de liquidar.", "ips_base")
-            add("Aporte IPS del trabajador", base * rate / 100, f"Gs. {gs(base)} × {rate}%", "Régimen y base declarados", deduction=True)
+            prior_ips = number(data, "vacation_ips_withheld", "IPS ordinario de vacaciones ya retenido") if kind == "salary" else ZERO
+            if prior_ips:
+                ordinary = number(data, "vacation_paid_offset", "remuneración vacacional conciliada")
+                if (pay_basis != "monthly" or rate != Decimal("9") or raw_base
+                        or not ordinary or ordinary > proposed_ips_base
+                        or prior_ips > contribution or prior_ips > amount(ordinary * rate / 100) + 1):
+                    raise CalculationError("El IPS vacacional ya retenido no coincide con la base o régimen del salario; revisá la conciliación.", "ips_base")
+                result["vacation_ips_withheld"] = int(prior_ips)
+                fact("Aporte obrero mensual antes de imputar vacaciones", f"Gs. {gs(contribution)}")
+                fact("IPS obrero ordinario retenido en vacaciones", f"Gs. {gs(prior_ips)}")
+            add("Aporte IPS del trabajador", contribution - prior_ips,
+                f"Gs. {gs(base)} × {rate}%" + (f" menos Gs. {gs(prior_ips)} ya retenidos" if prior_ips else ""),
+                "Régimen y base declarados", deduction=True)
             fact("Base IPS", f"Gs. {gs(base)}")
             if basis_note:
                 result["notes"].append("Criterio IPS: " + basis_note)
@@ -1081,6 +1093,8 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             else:
                 result["warnings"].append("La base IPS del egreso fue ingresada manualmente. Revisar qué conceptos integran el salario cotizado según el régimen.")
         elif kind == "salary":
+            if number(data, "vacation_ips_withheld", "IPS vacacional ya retenido"):
+                raise CalculationError("Existe IPS vacacional retenido; revisá el régimen antes de desactivar el aporte.", "apply_ips")
             result["warnings"].append(
                 "No se aplicó descuento IPS porque la opción está desactivada. "
                 "Verificá si el trabajador debe aportar antes de aprobar o exportar esta liquidación."

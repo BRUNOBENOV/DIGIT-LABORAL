@@ -127,3 +127,72 @@ def test_double_vacation_only_ordinary_portion_and_no_future_payment(web_case,mo
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,19))
     assert salary_offsets(db,worker,"2026-12")[0]["amount"]==913200
     assert salary_offsets(db,worker,"2027-01")[0]["amount"]==304400
+
+
+def test_live_salary_projection_is_not_an_effective_deduction(monkeypatch):
+    from types import SimpleNamespace
+    from app.calculator_routes import salary_display_summary
+    monkeypatch.setattr("app.salary_data.approved_salary", lambda *a: None)
+    monkeypatch.setattr("app.vacation_payment_offset.planned_salary_offsets",
+        lambda *a: [{"vacation_id": 1, "amount": 710267}])
+    data = salary(salary="3044000", month="2026-12")
+    result = calculate(data)
+    employee = SimpleNamespace(company_id=1, id=2, ips_contributor=True)
+    summary = salary_display_summary(result, data, None, employee)
+    assert summary["net"] == result["net"]
+    assert summary["net_current"] == 2770040
+    assert summary["net_projected"] == 2059773
+    assert summary["net_projected_if_ips_withheld"] == 2123697
+    assert summary["vacation_planned_offset"] == 710267
+    assert "net_projected" not in salary_display_summary(
+        result, dict(data, rectifies_record_id="123"), None, employee)
+
+
+def test_documented_vacation_ips_credit_matches_separate_receipt():
+    result = calculate(salary(salary="3044000", month="2026-12",
+        vacation_paid_offset="710267", vacation_ips_withheld="63924"))
+    assert result["gross"] == 3044000
+    assert result["net"] == 2123697
+    assert result["vacation_ips_withheld"] == 63924
+    assert result["employer_contribution"] == 502260
+    assert next(row["amount"] for row in result["deductions"]
+                if row["label"] == "Aporte IPS del trabajador") == 210036
+    assert calculate(salary(salary="3044000", vacation_paid_offset="710267"))["net"] == 2059773
+
+
+def test_vacation_withholding_requires_receipt_and_splits_across_months(web_case, monkeypatch):
+    from app.vacation_payment_offset import payment_snapshot, ordinary_ips_credit
+    import pytest
+    _, db, _, company, worker, _ = web_case
+    worker.payment_frequency = "Mensual"
+    worker.ips_contributor = True
+    profile = db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile = EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift = "Diurno"
+    profile.salary_type = "Mensual"
+    profile.daily_hours = 8
+    profile.weekly_hours = 48
+    profile.work_schedule = ""
+    item = Vacation(employee_id=worker.id, period_year=2026, entitled_days=12,
+        used_days=0, start_date=date(2026,12,21), end_date=date(2027,1,5),
+        status="Aprobada", paid_amount=2435200, payment_date=date(2026,12,10))
+    db.add(item)
+    db.commit()
+    monkeypatch.setattr("app.vacation_payment_offset.proposal", lambda *a,**kw:
+        {"factor":2,"legal_days":12,"days":12,"amount":2435200})
+    with pytest.raises(ValueError):
+        payment_snapshot(db,item,{},date(2026,12,12),ordinary_ips_withheld=219168,ips_evidence="Recibo 100")
+    with pytest.raises(ValueError):
+        payment_snapshot(db,item,{},date(2026,12,12),ordinary_ips_withheld=109584)
+    snapshot = payment_snapshot(db,item,{},date(2026,12,12),
+        ordinary_ips_withheld=ordinary_ips_credit(1217600),ips_evidence="Recibo 100")
+    assert snapshot["ips_allocation"] == {"2026-12":82188,"2027-01":27396}
+    db.add(ComplianceEvent(company_id=company.id,employee_id=worker.id,authority="REOP",
+        event_type="Vacaciones",event_date=item.start_date,status="Borrador",
+        source_key=f"vacation:{item.id}:reop",payload_json=json.dumps({"salary_payment_allocation":snapshot})))
+    db.commit()
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,12))
+    assert salary_offsets(db,worker,"2026-12")[0]["ips_withheld"] == 82188
+    assert salary_offsets(db,worker,"2027-01")[0]["ips_withheld"] == 27396

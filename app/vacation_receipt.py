@@ -27,7 +27,9 @@ def vacation_pdf(item, period_context, payload):
         return value.strftime("%d/%m/%Y") if value else "No registrada"
     def gs(value):
         return "Gs. "+f"{value:,}".replace(",",".") if value is not None else "Pendiente"
-    paid = item.paid_amount is not None and item.paid_amount>0 and item.payment_date is not None and item.status in {"Aprobada","Completada"}
+    from .salary_month_defaults import current_date
+    allocation = payload.get("salary_payment_allocation") or {}
+    paid = item.payment_date is not None and item.payment_date <= current_date() and item.paid_amount is not None and item.paid_amount>0 and item.payment_date is not None and item.status in {"Aprobada","Completada"}
     logo=company_logo(company)
     story=[]
     for copy in ("ORIGINAL · Empleador","DUPLICADO · Trabajador"):
@@ -48,7 +50,9 @@ def vacation_pdf(item, period_context, payload):
               ("Remuneración ordinaria",gs(payload["proposed_amount"] // 2) if payload.get("proposed_factor")==2 and isinstance(payload.get("proposed_amount"),int) and payload["proposed_amount"]%2==0 else gs(payload.get("proposed_amount")) if payload.get("proposed_factor")==1 else "Ver total calculado"),
               ("Adicional por otorgamiento tardío",gs(payload["proposed_amount"] // 2) if payload.get("proposed_factor")==2 and isinstance(payload.get("proposed_amount"),int) and payload["proposed_amount"]%2==0 else "Incluido en total (doble)" if payload.get("proposed_factor")==2 else "No aplicado" if payload.get("proposed_factor")==1 else "No registrado"),
               ("Total remuneración calculada",gs(payload.get("proposed_amount"))),
-              ("Importe abonado",gs(item.paid_amount) if paid else "No acreditado"),
+              ("Remuneración bruta documentada",gs(item.paid_amount) if paid else "No acreditado"),
+              ("IPS obrero ordinario retenido",gs(allocation["ordinary_ips_withheld"]) if paid and allocation.get("ordinary_ips_withheld") else "No acreditado en este documento"),
+              ("Respaldo IPS ordinario",allocation.get("ips_evidence") or "No registrado"),
               ("Fecha / forma de pago",dt(item.payment_date)+" / "+(payload.get("payment_method") or "No registrada") if paid else "Pendiente"),
               ("Observaciones",item.notes or "—")]
         table=Table([[p(a),p(b)] for a,b in rows],colWidths=[155,350])
