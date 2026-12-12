@@ -182,3 +182,29 @@ def planned_salary_offsets(db, employee, month, confirmed=()):
         except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
             continue
     return result
+
+
+def salary_proration_state(data, ordinary_amount, *, verified_absence_days=None):
+    """Classify a monthly salary before applying a second vacation deduction.
+
+    A reduced salary is not itself evidence of a vacation payment. Only
+    documented unpaid absences justify automatically combining a reduced
+    salary base with another vacation deduction.
+    """
+    if not ordinary_amount or data.get("pay_basis", "monthly") != "monthly":
+        return "full"
+    try:
+        days = Decimal(str(data.get("days_paid") or "0"))
+        salary = Decimal(str(data.get("salary") or "0"))
+        if not days.is_finite() or not salary.is_finite() or salary <= 0 or not 0 <= days <= 30:
+            return "review"
+        if days == 30:
+            return "full"
+        if verified_absence_days is not None and days == Decimal(str(verified_absence_days)):
+            return "absence"
+        reduction = salary * (30-days) / 30
+        if abs(reduction - Decimal(ordinary_amount)) <= 1:
+            return "already_prorated"
+        return "review"
+    except (ValueError, TypeError, ArithmeticError):
+        return "review"
