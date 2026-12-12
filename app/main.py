@@ -14088,3 +14088,9 @@ register_mtess_routes(
     company_ids_for_user=company_ids_for_user,
     get_db=get_db, write_audit=write_audit,
 )
+
+# Victoria: indicadores agregados autenticados.
+from .victoria_bridge import register_victoria_bridge
+register_victoria_bridge(app, get_db=get_db, require_roles=require_roles,
+    company_ids_for_user=company_ids_for_user, pending_statuses=PENDING_COMPLIANCE_STATUSES,
+    secret_key=settings.secret_key)
