@@ -6183,6 +6183,8 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                         raise CalculationError("Ya existe un salario aprobado del mes; conciliá antes de imputar vacaciones.","advances")
                     if db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==item.company_id,Payroll.period==item.reference_period,PayrollLine.employee_id==item.employee_id,Payroll.status=="Cerrada")):
                         raise CalculationError("El período ya tiene una nómina cerrada; conciliá el pago.","advances")
+            if advance_proposal is not None and db.scalar(select(PayrollLine.id).join(Payroll).where(Payroll.company_id==item.company_id,Payroll.period==item.reference_period,Payroll.status=="Cerrada",PayrollLine.employee_id==item.employee_id)):
+                raise CalculationError("Existe nómina cerrada del período; no se reaplican anticipos.","advances")
             if advance_proposal is not None and saved_results.get("advance_provenance") != advance_proposal:
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except (CalculationError,ValueError,TypeError) as exc:
