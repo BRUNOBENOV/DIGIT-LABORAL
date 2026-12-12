@@ -3,6 +3,10 @@
 const APP = "https://digit-laboral-app.onrender.com";
 const REOP = "https://regobpat.mtess.gov.py";
 const PATH = "/app/compliance/salary-import";
+const BONUS_PATHS = ["/app/compliance/aguinaldo-import", "/app/reports/liquidaciones-aguinaldo/reop"];
+const BONUS_STATE = "digit-reop-bonus-pending";
+const BONUS_DELIVERED = "digit-reop-bonus-delivered";
+const BONUS_EXPIRY = "digit-reop-bonus-expiry";
 const SALARY_PATH = "/liquidacion_salario_list.php";
 const EXPIRES = "digit-reop-expiry";
 const STATE = "digit-reop-pending";
@@ -263,9 +267,33 @@ async function prepareWorkbook(message) {
 
 chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
   const source = parseUrl(sender.url);
-  if (source?.origin !== APP || ![PATH, RECONCILIATION_PATH].includes(source.pathname) ||
+  if (source?.origin !== APP || ![PATH, RECONCILIATION_PATH, ...BONUS_PATHS].includes(source.pathname) ||
       sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || sender.tab.incognito) {
     throw new Error("Abrí Digit Laboral en tu sesión autorizada.");
+  }
+  if (BONUS_PATHS.includes(source.pathname)) {
+    if (message.type === "bonus-ping") return {bonus:true};
+    if (message.type !== "bonus-stage" || message.protocol !== PROTOCOL) throw new Error("Actualizá el asistente para aguinaldos.");
+    const {patronal,year,rows,filename,base64,sha256} = message;
+    if (!/^\d{1,20}$/.test(patronal) || !Number.isInteger(year) || year < 1900 || year > 2100 ||
+        !Number.isSafeInteger(rows) || rows < 1 || rows > 10000 ||
+        filename !== `Aguinaldo-${patronal}-${year}.xlsx` ||
+        typeof base64 !== "string" || base64.length > 4*Math.ceil(MAX_BYTES/3) || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new Error("Lote de aguinaldos inválido.");
+    }
+    const binary=atob(base64);
+    if (!binary.startsWith("PK\x03\x04") || binary.length>MAX_BYTES) throw new Error("Excel inválido.");
+    const bytes=Uint8Array.from(binary,ch=>ch.charCodeAt(0));
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if (digest!==sha256) throw new Error("La huella del Excel no coincide.");
+    const previous=(await chrome.storage.session.get(BONUS_STATE))[BONUS_STATE];
+    if (previous?.expiresAt>Date.now()) throw new Error("Ya existe un lote de aguinaldos pendiente. Abrí el importador o aguardá su vencimiento.");
+    const key=patronal+":"+year+":"+sha256;
+    const delivered=(await chrome.storage.session.get(BONUS_DELIVERED))[BONUS_DELIVERED] || {};
+    if (delivered[key]>Date.now()) throw new Error("La misma planilla ya fue adjuntada; verificá REOP antes de repetir.");
+    await chrome.storage.session.set({[BONUS_STATE]:{patronal,year,rows,filename,base64,sha256,key,sourceTab:sender.tab.id,expiresAt:Date.now()+TTL}});
+    await chrome.alarms.create(BONUS_EXPIRY,{when:Date.now()+TTL});
+    return {staged:true};
   }
   if (source.pathname === RECONCILIATION_PATH) {
     if (message.type !== "read-ips-planilla" || message.protocol !== PROTOCOL) {
@@ -398,6 +426,56 @@ chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
   return {batchId: pending.batchId, autoStarted: false};
 }, message => ["salary-context", "read-salary-list", "read-salary-qr"].includes(message?.type)));
 
+// Attach only to a visible, unambiguous aguinaldo importer in the operator's
+// authenticated tab. Never click a final submit or guess a government endpoint.
+function attachBonusWorkbook(batch) {
+  const fold=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim();
+  const visible=e=>e.getClientRects().length>0 && getComputedStyle(e).visibility!=="hidden";
+  if(location.origin!=="https://regobpat.mtess.gov.py" || document.querySelector('input[type="password"]')) return {attached:false};
+  const account=/\busuario\b(?:(?!\busuario\b).){0,80}?\bcon\s+(?:nro\.?|n\.?\s*[°º]|numero)\s*patronal\s*:?\s*(\d{1,20})\b(?![.\/-]\d)/g;
+  const numbers=new Set(Array.from(fold(document.body?.innerText).matchAll(account),m=>m[1]));
+  if(numbers.size!==1 || !numbers.has(batch.patronal)) return {attached:false,reason:"Patronal no verificada"};
+  const panels=[...document.querySelectorAll('[role="dialog"],dialog,.modal')].filter(visible);
+  const candidates=panels.filter(panel=>{
+    const label=fold(panel.innerText);
+    return /aguinaldo/.test(label) && /import|planilla/.test(label) && !/recibo salarial|liquidacion de salarios/.test(label);
+  });
+  if(candidates.length!==1) return {attached:false,reason:"Abrí el importador de aguinaldo"};
+  const files=[...candidates[0].querySelectorAll('input[type="file"]')].filter(e=>!e.disabled && visible(e));
+  if(files.length!==1 || files[0].files?.length) return {attached:false,reason:"Archivo no identificable o ya adjuntado"};
+  const input=files[0];
+  try {
+    if(input.form?.action && new URL(input.form.action,location.href).origin!==location.origin) return {attached:false};
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob(batch.base64),ch=>ch.charCodeAt(0))],batch.filename,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+    input.files=transfer.files;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    return {attached:true};
+  } catch (_) {return {attached:false,reason:"El portal rechazó el archivo"};}
+}
+
+async function transferBonus(tab) {
+  const batch=(await chrome.storage.session.get(BONUS_STATE))[BONUS_STATE];
+  if(!batch) return;
+  if(batch.expiresAt<=Date.now()) {await chrome.storage.session.remove(BONUS_STATE);return;}
+  if(!Number.isInteger(tab?.id) || tab.incognito || parseUrl(tab.url)?.origin!==REOP || isSalaryPage(tab.url)) return;
+  const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:attachBonusWorkbook,args:[batch]});
+  if(!frame?.result?.attached) {
+    await chrome.action.setBadgeText({tabId:tab.id,text:"!"});
+    await chrome.action.setTitle({tabId:tab.id,title:frame?.result?.reason || "No se identificó el importador de aguinaldos"});
+    return;
+  }
+  const delivered=(await chrome.storage.session.get(BONUS_DELIVERED))[BONUS_DELIVERED] || {};
+  const entries=Object.fromEntries(Object.entries(delivered).filter(([,expiry])=>expiry>Date.now()));
+  entries[batch.key]=Date.now()+DELIVERED_TTL;
+  await chrome.storage.session.set({[BONUS_DELIVERED]:entries});
+  await chrome.storage.session.remove(BONUS_STATE);
+  await chrome.alarms.clear(BONUS_EXPIRY);
+  await chrome.action.setBadgeText({tabId:tab.id,text:"OK"});
+  await chrome.action.setTitle({tabId:tab.id,title:"Excel adjuntado. Revisá y prevalidá en REOP."});
+}
+
 function openPortal(tab) {
   if (isIpsSheetPage(tab?.url)) return captureIpsWithActiveTab(tab);
   if (!Number.isInteger(tab.id) || tab.incognito || parseUrl(tab.url)?.origin !== REOP) {
@@ -409,7 +487,7 @@ function openPortal(tab) {
   }
   // Remember only the salary tab the operator activates through the toolbar.
   return serialize(async () => {
-    if (!isSalaryPage(tab.url)) return;
+    if (!isSalaryPage(tab.url)) return transferBonus(tab);
     const pending = await readPending();
     await chrome.storage.session.set({[PORTAL_TAB]: tab.id});
     if (pending) {
@@ -424,7 +502,7 @@ function openPortal(tab) {
         await chrome.storage.session.set({[TRACKING]: entries});
       }
     }
-  }).then(() => injectPortal(tab.id)).catch(() => chrome.action.setBadgeText({tabId: tab.id, text: "!"}).catch(() => {}));
+  }).then(() => isSalaryPage(tab.url) ? injectPortal(tab.id) : undefined).catch(() => chrome.action.setBadgeText({tabId: tab.id, text: "!"}).catch(() => {}));
 }
 chrome.action.onClicked.addListener(openPortal);
 
@@ -503,6 +581,7 @@ chrome.runtime.onMessage.addListener(reply(async (message, sender) => {
 
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === EXPIRES) serialize(readPending).catch(() => {});
+  if (alarm.name === BONUS_EXPIRY) serialize(() => chrome.storage.session.remove(BONUS_STATE)).catch(() => {});
   if (alarm.name === DELIVERED_EXPIRY) serialize(async () => {
     const entries = await readDelivered();
     await chrome.storage.session.set({[DELIVERED]: entries});
@@ -515,6 +594,8 @@ chrome.alarms.onAlarm.addListener(alarm => {
 
 function clearForTab(tabId, removed = false) {
   serialize(async () => {
+    const bonus=(await chrome.storage.session.get(BONUS_STATE))[BONUS_STATE];
+    if (bonus?.sourceTab===tabId) await chrome.storage.session.remove(BONUS_STATE);
     const pending = await readPending();
     if (pending?.sourceTab === tabId) {
       await clearPending();
