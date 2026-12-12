@@ -260,3 +260,28 @@ def test_reposo_split_auto_proration_across_months(web_case):
     assert not feb.get("reposo_requires_review")
     assert march["suggested_paid_days"] is None
     assert march["reposo_requires_review"]
+
+
+def test_two_separate_reposos_accumulate_only_days_in_each_salary_month(web_case):
+    from app.labor_operation_service import validate_labor_operation
+    _, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2024, 1, 1)
+    for start, end in (("2026-10-28", "2026-11-06"), ("2026-11-10", "2026-11-29")):
+        values = validate_labor_operation(dict(operation_type="reposo",
+            title="Reposo de prueba", effective_date=start, end_date=end,
+            status="Aprobado", pay_treatment="unpaid",
+            reason="Tratamiento patronal verificado para esta prueba sintética"))
+        db.add(LaborOperation(company_id=company.id, employee_id=worker.id,
+            **{k:v for k,v in values.items() if k!="payload"}))
+    db.commit()
+    oct = salary_novelties(db, company.id, worker.id, "2026-10")
+    nov = salary_novelties(db, company.id, worker.id, "2026-11")
+    dec = salary_novelties(db, company.id, worker.id, "2026-12")
+    assert oct["unpaid_days"] == 4
+    assert oct["reposo_requires_review"]  # Existing 31-day safeguard.
+    assert nov["unpaid_days"] == 26
+    assert nov["suggested_paid_days"] == 4
+    assert sorted(r["days"] for r in nov["events"] if r["type"] == "Reposo") == [6,20]
+    assert not nov.get("reposo_requires_review")
+    assert dec["unpaid_days"] == 0
+    assert not dec.get("reposo_present")
