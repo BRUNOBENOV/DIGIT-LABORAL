@@ -232,13 +232,17 @@ def apply_automatic_salary_novelties(db, employee, data, proposal):
     """Apply only documented sources in a new salary; preserve explicit historical reconciliation."""
     if data.get("attendance_source_id") or data.get("rectifies_record_id") or approved_salary(db, employee.company_id, employee.id, data.get("month")):
         return
+    data["auto_novelties_checked"] = "on"
     if proposal["can_apply_paid_days"] and data.get("novelties_applied") != "on" and data.get("novelties_attendance_confirmed") != "on":
         data["days_paid"] = str(proposal["suggested_paid_days"])
         data["novelties_applied"] = "on"
         data["novelties_fingerprint"] = proposal["fingerprint"]
     advances = proposal["advance_proposal"]
     if advances["can_auto_apply"] and data.get("advances_confirmed") != "on":
-        existing = Decimal(str(data.get("advances") or "0"))
+        try:
+            existing = Decimal(str(data.get("advances") or "0"))
+        except (ValueError, ArithmeticError):
+            raise CalculationError("Importe de anticipo inválido.", "advances") from None
         if existing not in (0, advances["total"]):
             raise CalculationError("El anticipo manual difiere del registrado como entregado. Conciliá el importe para no duplicarlo.", "advances")
         data["advances"] = str(advances["total"])
