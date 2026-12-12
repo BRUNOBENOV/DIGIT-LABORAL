@@ -17,6 +17,19 @@
 {% for patronal,rows in groups.items() %}
 <section class="panel">
   <h2>Patronal {{ patronal or 'sin registrar' }}</h2>
+  {% set ready_rows=rows|selectattr("ready")|list %}
+  {% if ready_rows and user.role in ["administrador","contador"] %}
+  <form method="post" enctype="multipart/form-data" action="/app/reports/liquidaciones-aguinaldo/reop/excel" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="company_id" value="{{ company.id }}">
+    <input type="hidden" name="year" value="{{ year }}">
+    <input type="hidden" name="patronal" value="{{ patronal }}">
+    {% if employee_id %}<input type="hidden" name="employee_id" value="{{ employee_id }}">{% endif %}
+    <label>Modelo oficial vacío (.xlsx)<input type="file" name="template" accept=".xlsx" required></label>
+    <div class="form-actions"><button class="btn primary" type="submit">Generar Excel · {{ ready_rows|length }} listos</button></div>
+    <small>Se excluyen los registros observados. El archivo se prepara localmente; su aceptación depende de REOP.</small>
+  </form>
+  {% endif %}
   <div class="trace-workspace" style="overflow:auto">
   <table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Cédula</th><th>Fecha de pago</th><th>Importe Gs.</th><th>Estado de revisión</th><th>Acción</th></tr></thead><tbody>
     {% for row in rows %}
