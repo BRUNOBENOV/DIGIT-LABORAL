@@ -1,13 +1,13 @@
 """Aguinaldo receipt with the reference model's exact sheet geometry.
 
-Keeps the 595 x 678 pt original/copy layout, 319-pt repeat, original colors, grid, spacing and signature areas. The MTESS reference
-logo is present as in the supplied model, but neither a REOP QR nor a
-government-issued receipt number is generated. A readable footer identifies
-DIGIT-LABORAL as issuer of this non-official document.
+Keeps the 595 x 678 pt original/copy layout, 319-pt repeat, original colors, grid, spacing and signature areas. The issuer is DIGIT-LABORAL, with its own
+logo and numbering. No official QR or ministry attribution is generated.
 """
 from __future__ import annotations
 
-import base64
+from datetime import UTC
+from zoneinfo import ZoneInfo
+from PIL import Image
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -26,7 +26,7 @@ RED = colors.Color(0.55686, 0.09020, 0.06275)
 PALE = colors.Color(0.93333, 0.93333, 0.93333)
 WHITE = colors.white
 BLACK = colors.black
-MTESS_REFERENCE_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "mtess_reference_logo.b64"
+DIGIT_LOGO_PATH = Path(__file__).resolve().parent / "static" / "branding" / "digit-laboral-logo-267.webp"
 
 
 def _draw_rect(pdf, x, top, width, height, *, fill=WHITE, border=False):
@@ -70,19 +70,28 @@ def _value(pdf, value, x, top, width, height=10, *, bold=False):
 
 
 @lru_cache(maxsize=1)
-def _reference_logo_bytes():
-    """User-supplied reference artwork; never a credential of official issuance."""
-    return base64.b64decode(
-        MTESS_REFERENCE_LOGO_PATH.read_text(encoding="ascii").strip(), validate=True
-    )
+def _digit_logo_bytes():
+    """Fit the application's own logo into the established header slot."""
+    with Image.open(DIGIT_LOGO_PATH) as source:
+        artwork=source.convert("RGBA")
+    artwork.thumbnail((516,204), Image.Resampling.LANCZOS)
+    background=Image.new("RGBA",(516,204),(238,238,238,255))
+    background.alpha_composite(artwork,((516-artwork.width)//2,(204-artwork.height)//2))
+    output=BytesIO()
+    background.convert("RGB").save(output,format="PNG")
+    return output.getvalue()
 
 
 def _logo(pdf, offset):
-    """Place the MTESS reference artwork in the source model's exact slot."""
-    pdf.drawImage(
-        ImageReader(BytesIO(_reference_logo_bytes())),
-        40, HEIGHT - offset - 88, width=129.04, height=51, mask="auto"
-    )
+    pdf.drawImage(ImageReader(BytesIO(_digit_logo_bytes())),
+        40, HEIGHT - offset - 88, width=129.04, height=51, mask="auto")
+
+
+def _issue_datetime(value):
+    if value is None:
+        return "Sin fecha de emisión registrada"
+    instant=value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return instant.astimezone(ZoneInfo("America/Asuncion")).strftime("%d/%m/%Y %H:%M")
 
 
 def _money(value):
@@ -97,16 +106,9 @@ def _copy(pdf, model, offset: int, name: str):
     _draw_rect(pdf, 410, offset + 40, 180, 53, fill=RED)
     _draw_rect(pdf, 400, offset + 46, 190, 34, fill=NAVY)
     _logo(pdf, offset)
-    # Contact block restored to the exact wording, font size and baseline of
-    # the supplied official-form reference. The footer identifies Digit as issuer.
-    _text(pdf, "MINISTERIO DE TRABAJO, EMPLEO Y SEGURIDAD SOCIAL",
-          180, offset + 53, 220, size=5)
-    _text(pdf, "Dirección: Luis A. de Herrera e/ Paraguarí",
-          180, offset + 59, 220, size=5)
-    _text(pdf, "Teléfono: (+595 21) 729 - 0100",
-          180, offset + 65, 220, size=5)
-    _text(pdf, "Horario de atención: de 07:00hs a 15:00hs",
-          180, offset + 71, 220, size=5)
+    _text(pdf, "DIGIT-LABORAL", 180, offset + 55, 220,
+          font="Helvetica-Bold", size=10)
+    _text(pdf, "Liquidación emitida por el empleador", 180, offset + 69, 220, size=6.5)
     _text(pdf, "LIQUIDACIÓN DE AGUINALDO", 410, offset + 51, 174,
           size=11, color=WHITE)
     _text(pdf, f"N° {model['code']}", 410, offset + 67, 175, size=8,
@@ -126,12 +128,11 @@ def _copy(pdf, model, offset: int, name: str):
         _value(pdf, right_value, 450, offset + top + 10, 130)
 
     _heading(pdf, "FORMA DE PAGO", 30, offset + 134, 280)
-    _heading(pdf, "FECHA DE PAGO", 310, offset + 134, 270)
+    _heading(pdf, "FECHA Y HORA DE EMISIÓN", 310, offset + 134, 270)
     payment_method = model["payment_method"] or "NO REGISTRADA"
-    payment_date = (model["payment_date"].strftime("%d/%m/%Y")
-                    if model["payment_date"] else "NO REGISTRADA")
+    issued = _issue_datetime(model.get("created_at"))
     _value(pdf, payment_method, 30, offset + 144, 280)
-    _value(pdf, payment_date, 310, offset + 144, 270)
+    _value(pdf, issued, 310, offset + 144, 270)
 
     _heading(pdf, "CONCEPTO", 30, offset + 154, 280)
     _heading(pdf, "MONTO EN GS.", 310, offset + 154, 270)
@@ -154,11 +155,10 @@ def _copy(pdf, model, offset: int, name: str):
         _text(pdf, title, x + 2, offset + 276, width - 4,
               font="Helvetica-Bold", size=6, color=WHITE)
 
-    # The legal attribution is internal, not a simulated REOP issuance.
-    _text(pdf, "Este recibo fue generado electrónicamente por DIGIT-LABORAL con datos proveídos por el Empleador.",
-          30, offset + 295, 550, size=8)
-    _text(pdf, "DOCUMENTO INTERNO. No emitido por el MTESS ni presentado ante REOP.",
-          30, offset + 303, 550, size=6.7)
+    # Keep only actual payment information, when documented.
+    if model.get("payment_date"):
+        _text(pdf, "Fecha efectiva de pago: "+model["payment_date"].strftime("%d/%m/%Y"),
+              310, offset + 300, 270, size=7)
     _text(pdf, "Original: Empleador." if name == "ORIGINAL" else "Duplicado: Trabajador",
           30, offset + 311, 300, font="Helvetica-Bold", size=8)
 
