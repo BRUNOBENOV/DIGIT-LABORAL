@@ -89,7 +89,9 @@ def aguinaldo_reop_prepare(
     groups={}
     for row in rows:
         groups.setdefault(row["patronal"],[]).append(row)
+    from .reop_assistant import REOP_ASSISTANT_ID, REOP_ASSISTANT_VERSION
     response=core.render(request,"aguinaldo_reop_prepare.html",db,user,
+        reop_assistant_id=REOP_ASSISTANT_ID,reop_assistant_version=REOP_ASSISTANT_VERSION,
         company=company,year=year,employee_id=employee_id,groups=groups,
         ready_count=sum(row["ready"] for row in rows), total=len(rows),
         ready_amount=sum(row["amount"] for row in rows if row["ready"]))
@@ -102,6 +104,7 @@ def aguinaldo_reop_excel(
     company_id: Annotated[int, Form()], year: Annotated[int, Form()],
     patronal: Annotated[str, Form()], template: UploadFile = File(...),
     employee_id: Annotated[int | None, Form()] = None,
+    handoff: Annotated[str, Form()] = "",
     user: User = Depends(core.require_roles("administrador","contador")),
     db: Session = Depends(core.get_db),
 ):
@@ -126,6 +129,13 @@ def aguinaldo_reop_excel(
     core.write_audit(db,user,"preparar_excel_reop_aguinaldo","aguinaldo",str(company.id),
         json.dumps({"year":year,"patronal":patronal,"records":[r["code"] for r in rows]},ensure_ascii=False))
     db.commit()
+    if handoff == "reop":
+        import base64
+        from hashlib import sha256
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"patronal":patronal,"year":year,"rows":len(rows),
+            "filename":f"Aguinaldo-{patronal}-{year}.xlsx","base64":base64.b64encode(payload).decode("ascii"),
+            "sha256":sha256(payload).hexdigest()},headers={"Cache-Control":"private, no-store"})
     return Response(payload,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition":f'attachment; filename="Aguinaldo-{patronal}-{year}.xlsx"',"Cache-Control":"private, no-store"})
 
