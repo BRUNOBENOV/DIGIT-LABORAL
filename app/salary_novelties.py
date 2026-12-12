@@ -54,7 +54,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     operations = db.scalars(select(LaborOperation).where(
         LaborOperation.company_id == company_id,
         LaborOperation.employee_id == employee_id,
-        LaborOperation.operation_type.in_(("discipline", "hours")),
+        LaborOperation.operation_type.in_(("discipline", "hours", "reposo")),
         LaborOperation.effective_date <= last,
         # Without an end date the movement lasts one day, so old undated
         # records cannot intersect this month. Filter before loading payloads.
@@ -107,6 +107,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             "ips": "Reposo/subsidio IPS; verificar obligación patronal",
             "review": "Tratamiento salarial pendiente",
         }.get(treatment, "Tratamiento salarial pendiente")
+        if op.operation_type == "reposo":
+            detail += " · REI: " + str(data.get("rei_status") or "Pendiente de verificar")
         if not authorized or treatment in {"ips", "review"} or partial_hours:
             unresolved = True
             if partial_hours:
