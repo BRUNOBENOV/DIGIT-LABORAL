@@ -6172,6 +6172,8 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
             advance_proposal = verify_advance_proposal(db, item.company_id, item.employee_id, saved_inputs, lock=True)
             from .vacation_payment_offset import salary_offsets
             worker=db.get(Employee,item.employee_id)
+            if saved_results.get("vacation_separate_pending"):
+                raise CalculationError("Este borrador separa vacaciones todavía pendientes de conciliación. Confirmá el pago e IPS y volvé a calcular antes de aprobar.","days_paid")
             if worker:
                 db.scalar(select(Employee).where(Employee.id==worker.id).with_for_update())
                 rows=salary_offsets(db,worker,saved_inputs.get("month",""))
