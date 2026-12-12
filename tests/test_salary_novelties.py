@@ -213,3 +213,29 @@ def test_pending_or_future_advance_is_not_automatically_deducted(web_case,monkey
     assert not salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,10,2))
     assert salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
+
+
+def test_dedicated_reposo_workspace_detects_month_and_blocks_duplicate(web_case):
+    client, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2024, 1, 1)
+    db.commit()
+    url = f"/app/calculation-operations?tipo=reposo&company_id={company.id}&employee_id={employee.id}"
+    page = client.get(url)
+    assert page.status_code == 200
+    assert 'name="rei_status"' in page.text
+    values = dict(csrf_token=token(client,url), operation_type="reposo",
+        company_id=company.id, employee_id=employee.id, title="Reposo de prueba",
+        effective_date="2026-11-10", end_date="2026-11-29",
+        rei_status="PROCESADO BCP", rei_checked_on="2026-11-29",
+        pay_treatment="ips")
+    response = client.post("/app/calculation-operations", data=values, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    assert client.post("/app/calculation-operations", data=values, follow_redirects=False).status_code == 409
+    op = db.scalar(select(LaborOperation).where(LaborOperation.operation_type=="reposo"))
+    assert json.loads(op.payload_json)["days"] == 20
+    novelties = salary_novelties(db,company.id,employee.id,"2026-11")
+    assert any(r["type"]=="Reposo" and r["days"]==20 and "PROCESADO BCP" in r["detail"]
+               for r in novelties["events"])
+    assert novelties["requires_review"]
+    assert novelties["suggested_paid_days"] is None
+    assert salary_novelties(db,company.id,employee.id,"2026-12")["events"] == []
