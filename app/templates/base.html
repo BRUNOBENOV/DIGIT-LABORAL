@@ -208,7 +208,7 @@
 <script src="{{ url_for('static', path='v22-dashboard.js') }}?v={{ app_version }}"></script>
 <script src="{{ url_for('static', path='v23.js') }}?v={{ app_version }}"></script>
 <script src="{{ url_for('static', path='v24.js') }}?v={{ app_version }}-vac-anniversary1"></script>
-{% if active_path.startswith('/app/vacations') %}<script src="{{ url_for('static', path='vacations-workspace-2693.js') }}?v={{ app_version }}-vac-anniversary1" defer></script>{% endif %}
+{% if active_path.startswith('/app/vacations') %}<script src="{{ url_for('static', path='vacations-workspace-2693.js') }}?v={{ app_version }}-vac-used-days2" defer></script>{% endif %}
 <script src="{{ url_for('static', path='labor-suite.js') }}?v={{ app_version }}-salary-context2" defer></script>
 {% if kind == 'settlement' %}<script src="{{ url_for('static', path='settlement-presets.js') }}?v={{ app_version }}" defer></script><script src="{{ url_for('static', path='settlement-preview.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' and private %}<script src="{{ url_for('static', path='payroll-average.js') }}?v={{ app_version }}" defer></script>{% endif %}

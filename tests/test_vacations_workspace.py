@@ -239,3 +239,23 @@ def test_cancel_unused_vacation_from_page_preserves_audit_and_reop(web_case):
     cancelled=client.get("/app/vacations",params=params|{"status":"Cancelada"})
     assert f'/app/vacations/{record_id}"' in cancelled.text
     assert client.post(route,data={"csrf_token":csrf}).status_code==409
+
+
+def test_used_days_auto_recomputed_on_save(web_case, monkeypatch):
+    client, db, _, company, worker, _ = web_case
+    worker.admission_date=date(2021,2,1)
+    db.commit()
+    monkeypatch.setattr("app.ux_v24.current_paraguay_date",lambda:date(2026,12,11))
+    csrf=token(client,"/app/vacations")
+    data={"csrf_token":csrf,"employee_id":str(worker.id),"period_year":"2026",
+          "entitled_days":"12","used_days":"0","used_days_auto":"on",
+          "start_date":"2026-07-06","end_date":"2026-07-18","status":"Completada"}
+    response=client.post("/app/vacations",data=data,follow_redirects=False)
+    assert response.status_code==303,response.text
+    assert "form_error" not in response.headers["location"]
+    db.expire_all()
+    item=db.scalar(select(Vacation).where(Vacation.employee_id==worker.id))
+    assert item.used_days==12 and item.entitled_days==12
+    future=client.post("/app/vacations",data=data|{"start_date":"2026-12-21","end_date":"2027-01-05"},follow_redirects=False)
+    assert "form_error" in future.headers["location"]
+    assert len(db.scalars(select(Vacation).where(Vacation.employee_id==worker.id)).all())==1

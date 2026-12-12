@@ -104,6 +104,7 @@ def proposal(db, employee, year, today, *, start=None, end=None, quantity=None,
                 acquired=period["acquired"].isoformat() if period and period["acquired"] else None,
                 deadline=period["deadline"].isoformat() if period and period["deadline"] else None,
                 days=days,end=reference["end"], factor=factor, amount=amount,
+                completed_days=(days if reference["end"] and date.fromisoformat(reference["end"]) <= today else None),
                 daily_base=str(base.quantize(Decimal("0.01"))) if base is not None else None,
                 warnings=warnings)
 
