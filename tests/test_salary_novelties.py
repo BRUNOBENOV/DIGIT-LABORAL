@@ -259,3 +259,4 @@ def test_reposo_split_auto_proration_across_months(web_case):
     assert march["unpaid_days"] == 4
     assert not feb.get("reposo_requires_review")
     assert march["suggested_paid_days"] is None
+    assert march["reposo_requires_review"]
