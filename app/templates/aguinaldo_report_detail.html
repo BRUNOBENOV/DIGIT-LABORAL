@@ -32,6 +32,7 @@
   <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo">← Historial de aguinaldos</a>
   <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
   <button class="btn primary" type="button" id="aguPrintPdf">Imprimir</button>
+  {% if model.exercise and not model.annulled %}<a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ model.company_id }}&year={{ model.exercise }}&employee_id={{ model.employee_id }}">Preparar para REOP</a>{% endif %}
   <a class="btn primary" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf">Descargar PDF · Original y Copia</a>
 </div>
 {% if request.query_params.get('datos_guardados') %}<p class="agu-note" role="status">Datos de pago guardados en el recibo sin modificar el cálculo de aguinaldo.</p>{% endif %}
