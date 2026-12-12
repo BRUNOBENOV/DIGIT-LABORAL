@@ -185,7 +185,7 @@ def salary_display_summary(result, data, db, employee):
             or data.get("rectifies_record_id") or data.get("attendance_source_id")):
         return summary
     from .salary_data import approved_salary
-    from .vacation_payment_offset import planned_salary_offsets
+    from .vacation_payment_offset import planned_salary_offsets, salary_proration_state
     month = data.get("month")
     if not month or approved_salary(db, employee.company_id, employee.id, month):
         return summary
@@ -193,6 +193,22 @@ def salary_display_summary(result, data, db, employee):
         result.get("vacation_payment_provenance", []))
     planned = sum(row["amount"] for row in rows)
     if planned and not summary.get("partial"):
+        # The server has already validated an applied absence proposal in
+        # calculate_scoped. For an ordinary reduced salary, do not guess why
+        # its days were reduced or subtract the same vacation a second time.
+        absence_days = None
+        if data.get("novelties_applied") == "on" and db is not None:
+            novelties = salary_novelties(db, employee.company_id, employee.id, month, "monthly")
+            if novelties.get("can_apply_paid_days") and data.get("novelties_fingerprint") == novelties.get("fingerprint"):
+                absence_days = novelties.get("suggested_paid_days")
+        state = salary_proration_state(data, planned, verified_absence_days=absence_days)
+        if state in {"already_prorated", "review"}:
+            summary["vacation_proration_notice"] = (
+                "Vacaciones ya reflejadas en los días remunerados; sin segundo descuento. Confirmá el pago vacacional y su IPS por separado."
+                if state == "already_prorated" else
+                "El salario tiene días reducidos. Revisá si ya incluyen vacaciones u otras novedades; no se resta una segunda vez automáticamente.")
+            summary["warnings"] = [*summary["warnings"], summary["vacation_proration_notice"]]
+            return summary
         summary["vacation_planned_offset"] = planned
         summary["net_current"] = summary["net"]
         summary["net_projected"] = summary["net"] - planned
@@ -451,7 +467,13 @@ def calculate_scoped(data, db, scoped):
         if vacation_offsets:
             if data.get("pay_basis","monthly")!="monthly":
                 raise CalculationError("La imputación vacacional requiere salario mensual.","advances")
-            data["vacation_paid_offset"]=str(sum(r["amount"] for r in vacation_offsets))
+            from .vacation_payment_offset import salary_proration_state
+            ordinary = sum(r["amount"] for r in vacation_offsets)
+            verified_days = (novelties.get("suggested_paid_days")
+                if novelties and novelties.get("can_apply_paid_days") and data.get("novelties_applied") == "on" else None)
+            if salary_proration_state(data, ordinary, verified_absence_days=verified_days) in {"already_prorated", "review"}:
+                raise CalculationError("Las vacaciones conciliadas ya pueden estar incluidas en los días reducidos. Para evitar un segundo descuento, liquidá con base mensual completa (30 días), o revisá la liquidación separada y su IPS.", "days_paid")
+            data["vacation_paid_offset"]=str(ordinary)
             credit = sum(r.get("ips_withheld",0) for r in vacation_offsets)
             if credit:
                 data["vacation_ips_withheld"] = str(credit)
