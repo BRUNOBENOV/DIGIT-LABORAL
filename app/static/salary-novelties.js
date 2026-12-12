@@ -18,10 +18,12 @@
   const advancesComplete = panel.querySelector("[data-advances-complete]");
   const applyAdvances = panel.querySelector("[data-apply-advances]");
   const refreshButton = panel.querySelector("[data-refresh-novelties]");
+  const vacationStatus = panel.querySelector("[data-vacation-offset-status]");
   let current = null, sequence = 0, controller = null;
   const validId = value => /^[1-9]\d*$/.test(value || "");
 
   function clearAdvances() {
+    if (input("advances_auto")) input("advances_auto").value = "";
     input("advances_confirmed").value = "";
     input("advances_fingerprint").value = "";
   }
@@ -80,12 +82,28 @@
       const data = await response.json();
       if (id !== sequence) return;
       current = data;
+      refreshButton.hidden = true;
       const proposal = data.advance_proposal;
+      const auto = data.auto_new_salary && !input("attendance_source_id")?.value && !input("rectifies_record_id")?.value;
+      if (auto && data.can_apply_paid_days && !input("novelties_attendance_confirmed")?.value) {
+        input("days_paid").value = String(data.suggested_paid_days);
+        input("novelties_applied").value = "on";
+        input("novelties_fingerprint").value = data.fingerprint;
+      }
+      if (vacationStatus) vacationStatus.textContent = data.vacation_offset_total ? "Vacaciones abonadas imputadas al mes: Gs. " + data.vacation_offset_total.toLocaleString("es-PY") : "Sin pagos vacacionales conciliados para descontar en este mes.";
+      if (auto && proposal?.can_auto_apply && (!input("advances").value || Number(input("advances").value) === 0 || Number(input("advances").value) === proposal.total)) {
+        input("advances").value = String(proposal.total);
+        if (!input("discount_reason").value.trim()) input("discount_reason").value = "Anticipos entregados: " + proposal.rows.map(e=>"#"+e.id).join(", ");
+        input("advances_confirmed").value = "on";
+        if(input("advances_auto")) input("advances_auto").value = "on";
+        input("advances_fingerprint").value = proposal.fingerprint;
+      }
       if (proposal) {
         rows(advancesEvents, [...(proposal.rows || []).map(e =>
           "#" + e.id + " · " + e.date + " · Gs. " + e.amount.toLocaleString("es-PY")), ...(proposal.warnings || [])], String);
-        advancesStatus.textContent = proposal.can_apply
-          ? "Total pendiente de confirmar: Gs. " + proposal.total.toLocaleString("es-PY")
+        advancesStatus.textContent = auto && proposal.can_auto_apply && input("advances_auto")?.value === "on"
+          ? "Descuento automático: Gs. " + proposal.total.toLocaleString("es-PY")
+          : proposal.can_apply ? "Anticipos pendientes de acreditar: Gs. " + proposal.total.toLocaleString("es-PY")
           : "No hay anticipos aptos para aplicación automática. Revisá los registros.";
         if (input("advances_confirmed").value === "on" &&
             input("advances_fingerprint").value !== proposal.fingerprint) {
@@ -105,10 +123,12 @@
       status.textContent = stale ? "Las fuentes cambiaron. Revisá y reaplicá los datos antes de guardar."
         : (data.events?.length || advanceCount) ? (data.events?.length || 0) + " novedades · " + advanceCount + " anticipos" + (data.requires_review ? " · Requiere revisión" : "")
         : "Sin novedades ni anticipos pendientes registrados.";
-      if (stale || data.requires_review || proposal?.can_apply || data.can_apply_paid_days) panel.open = true;
+      if (stale || data.requires_review) panel.open = true;
       controls();
+      if (auto && (data.can_apply_paid_days || proposal?.can_auto_apply || data.vacation_offset_total)) form.dispatchEvent(new Event("input", {bubbles:true}));
     } catch (error) {
       if (id !== sequence || error.name === "AbortError") return;
+      refreshButton.hidden = false;
       status.textContent = "No se pudo consultar. Abrí el panel para reintentar.";
       advancesStatus.textContent = "Consulta no disponible; no se aplicaron anticipos.";
     } finally {
