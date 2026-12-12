@@ -50,6 +50,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     unpaid = set()
     regular = {}
     unresolved = False
+    reposo_review = False
 
     operations = db.scalars(select(LaborOperation).where(
         LaborOperation.company_id == company_id,
@@ -110,9 +111,23 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         if op.operation_type == "reposo":
             detail += " · REI: " + str(data.get("rei_status") or "Pendiente de verificar")
         if not authorized or treatment in {"ips", "review"} or partial_hours:
+            if op.operation_type == "reposo":
+                reposo_review = True
             unresolved = True
             if partial_hours:
                 detail += " · Horas parciales: no convertir a días completos"
+        elif treatment == "split" and op.operation_type == "reposo":
+            try:
+                a = date.fromisoformat(data["reposo_unpaid_start"])
+                b = date.fromisoformat(data["reposo_unpaid_end"])
+                if not op.effective_date <= a <= b <= op.end_date or not data.get("reason"):
+                    raise ValueError
+                excluded = _days(a,b,first,last)
+                unpaid.update(excluded)
+                paid.update(when-excluded)
+                detail += f" · {len(excluded)} días sin remuneración patronal; {len(when-excluded)} a cargo del empleador"
+            except (ValueError, TypeError, KeyError):
+                unresolved = reposo_review = True
         elif treatment == "paid":
             paid.update(when)
         elif treatment == "unpaid":
@@ -226,6 +241,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         "requires_review": unresolved or bool(conflict) or month31 or partial_employment,
         "warnings": warnings,
     }
+    if reposo_review:
+        result["reposo_requires_review"] = True
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
