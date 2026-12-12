@@ -73,4 +73,32 @@ def salary_month_defaults(db, employee, month):
                           vacation_days_in_schedule=leave_days,vacation_hours_in_schedule=leave_hours)
         except (ValueError, TypeError):
             pass
+    # Prepare the separate salary draft directly from the verified ordinary
+    # vacation projection. Keep calendar attendance and paid leave distinct.
+    # Confirmed allocations retain the existing full-month reconciliation
+    # path until separate-receipt approval is fully supported.
+    if monthly and not partial and not mixed_month_context(links, first, last):
+        from .salary_data import approved_salary
+        from .vacation_payment_offset import (salary_offsets, planned_salary_offsets,
+            suggested_separate_salary_days)
+        if not approved_salary(db, employee.company_id, employee.id, month):
+            try:
+                confirmed = salary_offsets(db, employee, month)
+                planned = planned_salary_offsets(db, employee, month, confirmed) if not confirmed else []
+                ordinary = sum(row["amount"] for row in planned)
+                remaining = suggested_separate_salary_days(salary or 0, ordinary)
+                if remaining is not None:
+                    from .salary_novelties import salary_novelties
+                    from .models import Payroll, PayrollLine
+                    novelties = salary_novelties(db, employee.company_id, employee.id, month, "monthly")
+                    closed = db.scalar(select(PayrollLine.id).join(Payroll).where(
+                        Payroll.company_id == employee.company_id, Payroll.period == month,
+                        Payroll.status == "Cerrada", PayrollLine.employee_id == employee.id))
+                    if not closed and not novelties["unpaid_days"] and not novelties["requires_review"]:
+                        values.update(days_paid=str(remaining), vacation_salary_days=30-remaining,
+                            vacation_salary_draft=True)
+            except (ValueError, TypeError, ArithmeticError):
+                # Ordinary defaults remain available; reconciliation reports
+                # the detailed problem without blanking the entire form.
+                pass
     return values
