@@ -39,7 +39,13 @@ def allocate(amount, start, end):
     return result
 
 
-def payment_snapshot(db, item, payload, today):
+def ordinary_ips_credit(amount):
+    """General regime 9%, commercial rounding to integer guaraníes."""
+    return int((Decimal(amount) * Decimal("0.09")).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def payment_snapshot(db, item, payload, today, *, ordinary_ips_withheld=0, ips_evidence=""):
     employee = item.employee
     profile = db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==employee.id))
     if (item.status not in {"Aprobada","Completada"} or not item.payment_date or item.payment_date>today
@@ -54,9 +60,18 @@ def payment_snapshot(db, item, payload, today):
             or not p["amount"] or item.paid_amount!=p["amount"]):
         raise ValueError("El pago no coincide con la remuneración calculada o el derecho no está verificado: requiere conciliación individual.")
     ordinary = int((Decimal(item.paid_amount)/p["factor"]).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
-    return {"vacation_id":item.id,"ordinary_amount":ordinary,"factor":p["factor"],"start":item.start_date.isoformat(),"end":item.end_date.isoformat(),
+    if ordinary_ips_withheld:
+        if (not employee.ips_contributor or ordinary_ips_withheld != ordinary_ips_credit(ordinary)
+                or len(str(ips_evidence).strip()) < 3):
+            raise ValueError("Registrá el aporte obrero ordinario del 9% ya retenido y la referencia del comprobante; otros regímenes requieren revisión.")
+    snapshot = {"vacation_id":item.id,"ordinary_amount":ordinary,"factor":p["factor"],"start":item.start_date.isoformat(),"end":item.end_date.isoformat(),
             "paid_amount":item.paid_amount,"payment_date":item.payment_date.isoformat(),
             "allocation":allocate(ordinary,item.start_date,item.end_date)}
+    if ordinary_ips_withheld:
+        snapshot.update(ordinary_ips_withheld=ordinary_ips_withheld,
+            ips_evidence=str(ips_evidence).strip()[:200],
+            ips_allocation=allocate(ordinary_ips_withheld,item.start_date,item.end_date))
+    return snapshot
 
 
 def salary_offsets(db, employee, month):
@@ -94,7 +109,16 @@ def salary_offsets(db, employee, month):
         if item.payment_date > current_date():
             continue
         if expected:
-            result.append({"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]})
+            row = {"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]}
+            withheld = snapshot.get("ordinary_ips_withheld", 0)
+            if withheld:
+                if (not employee.ips_contributor
+                        or withheld != ordinary_ips_credit(snapshot["ordinary_amount"])
+                        or not snapshot.get("ips_evidence")
+                        or snapshot.get("ips_allocation") != allocate(withheld,item.start_date,item.end_date)):
+                    raise ValueError("Cambió el respaldo del IPS retenido en vacaciones; conciliá antes de liquidar.")
+                row["ips_withheld"] = snapshot["ips_allocation"].get(month, 0)
+            result.append(row)
     return sorted(result,key=lambda row:row["vacation_id"])
 
 
