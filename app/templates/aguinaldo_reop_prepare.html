@@ -1,9 +1,43 @@
 {% extends "base.html" %}
-{% block title %}Preparar aguinaldos para REOP | Digit Laboral{% endblock %}
+{% block title %}Preparar aguinaldos para REOP | Digit Laboral<script>
+(() => {
+  const extensionId = {{ reop_assistant_id|tojson }};
+  function send(message) {
+    return new Promise((resolve,reject)=>{
+      if (!window.chrome?.runtime?.sendMessage) return reject(Error("Instalá o actualizá el asistente REOP."));
+      chrome.runtime.sendMessage(extensionId,message,result=>{
+        if(chrome.runtime.lastError || !result?.ok) reject(Error(result?.message || "Instalá o actualizá el asistente REOP."));
+        else resolve(result);
+      });
+    });
+  }
+  for(const button of document.querySelectorAll("[data-bonus-handoff]")) {
+    button.addEventListener("click",async ()=>{
+      const form=button.closest("form"), status=form.querySelector("[data-bonus-status]");
+      if(!form.reportValidity()) return;
+      button.disabled=true;status.textContent="Preparando planilla...";
+      try{
+        const ping=await send({type:"bonus-ping"});
+        if(!ping.bonus) throw Error("Actualizá el asistente REOP.");
+        const body=new FormData(form);body.set("handoff","reop");
+        const response=await fetch(form.action,{method:"POST",body,credentials:"same-origin",headers:{Accept:"application/json"}});
+        const data=await response.json();
+        if(!response.ok) throw Error(typeof data.detail==="string"?data.detail:"No se pudo preparar el lote.");
+        await send({...data,type:"bonus-stage",protocol:1});
+        status.textContent="Lote preparado. Abrí Comunicaciones → Aguinaldo → Importar planilla en la patronal correcta y pulsá el icono del asistente. Revisá la validación y confirmá en REOP.";
+      }catch(error){status.textContent=error.message;}
+      finally{button.disabled=false;}
+    });
+  }
+})();
+</script>
+{% endblock %}
 {% block page_name %}Informes{% endblock %}
 {% block content %}
 <div class="panel">
-  <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo?company_id={{ company.id }}&year={{ year }}">← Aguinaldos</a>
+  <a class="btn ghost" href="/app/compliance?company_id={{ company.id }}">← Cumplimiento REI/REOP</a>
+  <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo?company_id={{ company.id }}&year={{ year }}">Recibos de aguinaldo</a>
+  <form method="get" action="/app/compliance/aguinaldo-import"><input type="hidden" name="company_id" value="{{ company.id }}"><label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ year }}" required></label><button class="btn ghost">Consultar</button></form>
   <h1>Preparar aguinaldos para REOP</h1>
   <p>{{ company.legal_name }} · Ejercicio {{ year }}</p>
   <p><strong>{{ ready_count }} de {{ total }} registros listos para revisión</strong> · Total preparado: Gs. {{ ready_amount|gs }}</p>
@@ -12,6 +46,7 @@
     <a class="btn primary" href="https://regobpat.mtess.gov.py/" target="_blank" rel="noopener noreferrer">Abrir REOP · Comunicaciones → Aguinaldo</a>
     <a class="btn ghost" href="https://www.mtess.gov.py/wp-content/uploads/2025/12/plantilla_aguinaldo_2025_12.xlsx" target="_blank" rel="noopener noreferrer">Modelo oficial Excel</a>
   </div>
+  <p><a href="/app/compliance/reop-assistant.zip">Instalar o actualizar asistente REOP {{ reop_assistant_version }}</a></p>
   <p>Preparación local: la comunicación aún no fue presentada ni cotejada con el portal. Verificá la patronal y los registros ya comunicados antes de cargar.</p>
 </div>
 {% for patronal,rows in groups.items() %}
