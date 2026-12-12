@@ -1376,11 +1376,16 @@ def payroll_result(payroll, line, detail=None):
         if line.ips_base < 0 or line.ips_rate < 0 or line.ips_rate > 100:
             raise HTTPException(409, "La nómina contiene una base o tasa IPS inválida.")
         expected_ips = round_gs(Decimal(str(line.ips_base)) * Decimal(str(line.ips_rate)) / Decimal("100"))
-        if line.ips_employee != expected_ips:
+        from .payroll_automatic_adjustments import vacation_ips_credit, vacation_discount
+        credit = vacation_ips_credit(line)
+        if credit and (not vacation_discount(line) or Decimal(str(line.ips_rate)) != Decimal("9")
+                       or credit > expected_ips or credit > round_gs(Decimal(vacation_discount(line)) * Decimal("0.09")) + 1):
+            raise HTTPException(409, "El respaldo IPS vacacional guardado es inconsistente.")
+        if line.ips_employee != expected_ips - credit:
             raise HTTPException(409, "El aporte IPS guardado no coincide con la base y la tasa registradas. Revisá la línea antes de emitir.")
         for row in deductions:
             if row["label"] == "Aporte IPS":
-                row["formula"] = f"Base guardada Gs. {line.ips_base:,} × {line.ips_rate}%"
+                row["formula"] = f"Base guardada Gs. {line.ips_base:,} × {line.ips_rate}%" + (f" menos Gs. {credit:,} ya retenidos" if credit else "")
     if line.other_discount_note:
         from .payroll_automatic_adjustments import marker
         automatic=marker(line)
