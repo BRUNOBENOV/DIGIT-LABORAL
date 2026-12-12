@@ -29,6 +29,7 @@ def test_payment_offset_does_not_change_gross_or_ips():
 def test_vacation_receipt_and_confirmed_payment_allocation(web_case,monkeypatch):
     client,db,_,company,worker,other=web_case
     monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,11))
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,11))
     worker.admission_date=date(2025,7,1)
     worker.payment_frequency="Mensual"
     worker.base_salary=3044000
@@ -71,3 +72,42 @@ def test_vacation_receipt_and_confirmed_payment_allocation(web_case,monkeypatch)
     event=db.query(ComplianceEvent).filter_by(employee_id=worker.id,event_type="Vacaciones").one()
     assert event.status=="Borrador"
     assert json.loads(event.payload_json)["salary_payment_allocation"]["paid_amount"]==1217600
+
+
+def test_double_vacation_only_ordinary_portion_and_no_future_payment(web_case,monkeypatch):
+    from app.vacation_payment_offset import payment_snapshot
+    _,db,_,company,worker,_=web_case
+    worker.payment_frequency="Mensual"
+    profile=db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile=EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift="Diurno"
+    profile.salary_type="Mensual"
+    profile.daily_hours=8
+    profile.weekly_hours=48
+    profile.work_schedule=""
+    item=Vacation(employee_id=worker.id,period_year=2026,entitled_days=12,used_days=0,
+        start_date=date(2026,12,21),end_date=date(2027,1,5),status="Aprobada",
+        paid_amount=2435200,payment_date=date(2026,12,19))
+    db.add(item)
+    db.commit()
+    monkeypatch.setattr("app.vacation_payment_offset.proposal",lambda *a,**kw:
+        {"factor":2,"legal_days":12,"days":12,"amount":2435200})
+    import pytest
+    with pytest.raises(ValueError):
+        payment_snapshot(db,item,{},date(2026,12,12))
+    snapshot=payment_snapshot(db,item,{},date(2026,12,19))
+    assert snapshot["ordinary_amount"]==1217600
+    assert sum(snapshot["allocation"].values())==1217600
+    event=ComplianceEvent(company_id=company.id,employee_id=worker.id,authority="REOP",
+        event_type="Vacaciones",event_date=item.start_date,status="Borrador",
+        source_key=f"vacation:{item.id}:reop",
+        payload_json=json.dumps({"salary_payment_allocation":snapshot}))
+    db.add(event)
+    db.commit()
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,12))
+    assert salary_offsets(db,worker,"2026-12")==[]
+    monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,12,19))
+    assert salary_offsets(db,worker,"2026-12")[0]["amount"]==913200
+    assert salary_offsets(db,worker,"2027-01")[0]["amount"]==304400
