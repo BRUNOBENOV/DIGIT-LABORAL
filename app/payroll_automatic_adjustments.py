@@ -22,7 +22,7 @@ PREFIX="DL-AUTO:"
 PATTERN=re.compile(r"^DL-AUTO:([a-f0-9]{64}):(\d+):(\d+):(\d+)$")
 
 def marker(line):
-    match=PATTERN.fullmatch(str(line.other_discount_note or ""))
+    match=PATTERN.fullmatch(str(getattr(line,"other_discount_note","") or ""))
     return (match[1],*(int(x) for x in match.groups()[1:])) if match else None
 
 def vacation_discount(line):
@@ -69,7 +69,7 @@ def proposal(db,payroll,line):
         raise ValueError("Hay descuentos o base IPS manuales; no se sustituyen automáticamente.")
     if saved and (line.other_discount,line.advances,line.absences_discount)!=saved[1:]:
         raise ValueError("Los descuentos automáticos fueron modificados; conciliá la línea.")
-    if not saved and official_salary_period_submitted(db,payroll.company_id,payroll.period):
+    if official_salary_period_submitted(db,payroll.company_id,payroll.period):
         raise ValueError("El período ya tiene presentación oficial.")
     gross=sum(getattr(line,key) for key in ("base_salary","overtime","commissions","bonuses","other_income"))
     base=gross-absence if worker.ips_contributor else 0
