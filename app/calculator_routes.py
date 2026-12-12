@@ -479,6 +479,17 @@ def calculate_scoped(data, db, scoped):
                 data["vacation_ips_withheld"] = str(credit)
     recognized_start=date.fromisoformat(seniority_evidence["recognized_start"]) if seniority_evidence else None
     result = annotate_judicial_document(annotate_annual(annotate_average(calculate(data, judicial_evidence_verified=judicial is not None, recognized_start=recognized_start), proposal), annual), judicial)
+    if (data.get("kind") == "salary" and scoped.get("employee")
+            and not vacation_offsets and data.get("pay_basis", "monthly") == "monthly"
+            and not data.get("attendance_source_id") and not data.get("rectifies_record_id")
+            and not partial_evidence and not (novelties and novelties.get("unpaid_days"))):
+        from .vacation_payment_offset import planned_salary_offsets, salary_proration_state
+        planned_rows = planned_salary_offsets(db, scoped["employee"], data["month"])
+        ordinary = sum(row["amount"] for row in planned_rows)
+        if ordinary and salary_proration_state(data, ordinary) == "already_prorated":
+            result["vacation_separate_pending"] = planned_rows
+            result["notes"].append("Borrador de salario separado: las vacaciones ordinarias ya se reflejan en los días salariales. El pago vacacional y el IPS deben conciliarse antes de aprobar.")
+            result["warnings"].append("Pago vacacional separado pendiente de conciliación; no aprobar aún.")
     if vacation_offsets:
         result["vacation_payment_provenance"]=vacation_offsets
         result["notes"].append("Imputación interna de vacaciones ya abonadas; conserva la base IPS mensual. El aporte obrero previamente retenido solo se acredita con respaldo. Conciliar comunicación separada de vacaciones y salario antes de exportar.")
