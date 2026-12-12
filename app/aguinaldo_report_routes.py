@@ -5,7 +5,7 @@ import json
 from datetime import UTC, date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -94,6 +94,39 @@ def aguinaldo_reop_prepare(
         ready_amount=sum(row["amount"] for row in rows if row["ready"]))
     response.headers["Cache-Control"]="private, no-store"
     return response
+
+
+@router.post(BASE + "/reop/excel")
+def aguinaldo_reop_excel(
+    company_id: Annotated[int, Form()], year: Annotated[int, Form()],
+    patronal: Annotated[str, Form()], template: UploadFile = File(...),
+    employee_id: Annotated[int | None, Form()] = None,
+    user: User = Depends(core.require_roles("administrador","contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .aguinaldo_reop import prepare_rows, fill_template
+    company = db.get(Company,company_id)
+    if not company or company.id not in core.company_ids_for_user(db,user):
+        raise HTTPException(404,"Empresa no encontrada.")
+    if not 1900 <= year <= core.current_paraguay_date().year:
+        raise HTTPException(422,"Revisá el ejercicio.")
+    if employee_id is not None:
+        worker=db.get(Employee,employee_id)
+        if not worker or worker.company_id!=company.id:
+            raise HTTPException(404,"Funcionario no encontrado.")
+    rows=[r for r in prepare_rows(db,company,year,core.current_paraguay_date(),employee_id)
+          if r["ready"] and r["patronal"]==patronal]
+    try:
+        if not (template.filename or "").lower().endswith(".xlsx"):
+            raise ValueError("Seleccioná el modelo oficial XLSX vacío.")
+        payload=fill_template(template.file.read(2_000_001),rows,patronal,year)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    core.write_audit(db,user,"preparar_excel_reop_aguinaldo","aguinaldo",str(company.id),
+        json.dumps({"year":year,"patronal":patronal,"records":[r["code"] for r in rows]},ensure_ascii=False))
+    db.commit()
+    return Response(payload,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":f'attachment; filename="Aguinaldo-{patronal}-{year}.xlsx"',"Cache-Control":"private, no-store"})
 
 
 @router.get(BASE + "/{source_kind}/{record_id}")
