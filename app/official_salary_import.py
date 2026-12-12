@@ -235,6 +235,10 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         net = _number(line.net, "Neto", err)
         amounts = [line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income]
         deductions = [line.absences_discount, line.advances, line.other_discount, line.ips_employee]
+        if effective_source=="payroll" and authority=="REOP":
+            from .payroll_automatic_adjustments import vacation_discount
+            if vacation_discount(line):
+                err.append("Conciliá por separado vacaciones y salario antes de la comunicación REOP; la imputación interna no es un descuento oficial.")
         for val in [*amounts, *deductions]:
             _number(val, "Concepto de nómina", err)
         if all(isinstance(v, int) and v >= 0 for v in [*amounts, *deductions]):
