@@ -44,6 +44,7 @@
     <label>Por página<select name="page_size">{% for size in [25,50,100] %}<option value="{{ size }}" {{ 'selected' if records.page_size == size }}>{{ size }}</option>{% endfor %}</select></label>
     <button class="btn primary" type="submit">Filtrar</button>
   </form>
+  {% if filters.company_id and filters.year %}<div class="agu-r-actions"><a class="btn primary" href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ filters.company_id }}&year={{ filters.year }}{% if filters.employee_id %}&employee_id={{ filters.employee_id }}{% endif %}">Preparar aguinaldos para REOP</a></div>{% else %}<p class="agu-r-summary">Seleccioná empresa y ejercicio para preparar la comunicación REOP.</p>{% endif %}
   <p class="agu-r-summary">{{ records.total }} registros encontrados · página {{ records.page }} de {{ records.pages }}</p>
   <section class="agu-r-table trace-workspace"><table class="trace-data-table" id="aguinaldoReportsTable" data-server-paginated><thead><tr><th>Número interno</th><th>Empresa</th><th>Funcionario</th><th>Ejercicio</th><th>Estado</th><th>Aguinaldo</th><th>Acciones</th></tr></thead><tbody>
   {% for item in records['items'] %}

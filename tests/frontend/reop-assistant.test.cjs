@@ -35,7 +35,7 @@ const stage = {
   sha256: createHash('sha256').update(bytes).digest('hex'),
 };
 
-function extension({beforeList = async () => {}, account = '000123'} = {}) {
+function extension({beforeList = async () => {}, account = '000123', bonusAttach = false} = {}) {
   const listeners = {};
   const event = name => ({addListener: handler => { listeners[name] = handler; }});
   const data = {};
@@ -54,6 +54,7 @@ function extension({beforeList = async () => {}, account = '000123'} = {}) {
     action: {onClicked: event('click'), setBadgeText: async () => {}, setTitle: async () => {}},
     scripting: {executeScript: async ({target, args, func}) => {
       injected.push(target.tabId);
+      if (func && args?.length === 1 && args[0]?.filename?.startsWith('Aguinaldo-')) return [{result:{attached:bonusAttach}}];
       if (args?.length === 2) {
         const [patronal, period] = args;
         await beforeList();
@@ -346,4 +347,22 @@ test('mantiene la huella de una planilla anterior al entregar una rectificación
   const duplicate=await bridge.external({...stage,batchId:'9'});
   assert.equal(duplicate.ok,false);
   assert.match(duplicate.message,/misma planilla ya fue entregada/);
+});
+
+
+test('aguinaldo handoff uses only its own source and portal, rejects altered bytes and duplicate handoff', async () => {
+  const bridge = extension({bonusAttach:true});
+  const bonusSource = {...source,url:'https://digit-laboral-app.onrender.com/app/compliance/aguinaldo-import?year=2026'};
+  const bonusPortal = {...portal,url:'https://regobpat.mtess.gov.py/aguinaldo_list.php'};
+  const batch={type:'bonus-stage',protocol:1,patronal:'000123',year:2026,rows:2,
+    filename:'Aguinaldo-000123-2026.xlsx',base64:stage.base64,sha256:stage.sha256};
+  assert.equal((await bridge.external({type:'bonus-ping'},bonusSource)).bonus,true);
+  assert.equal((await bridge.external(batch,source)).ok,false);
+  assert.equal((await bridge.external({...batch,sha256:'0'.repeat(64)},bonusSource)).ok,false);
+  assert.equal((await bridge.external(batch,bonusSource)).staged,true);
+  assert.equal((await bridge.external(batch,bonusSource)).ok,false);
+  await bridge.click(portal);
+  assert.equal((await bridge.external(batch,bonusSource)).ok,false);
+  await bridge.click(bonusPortal);
+  assert.equal((await bridge.external(batch,bonusSource)).ok,false);
 });
