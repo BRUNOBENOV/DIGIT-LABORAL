@@ -23,6 +23,7 @@ def test_calculation_sidebar_has_one_global_entry_for_each_work_area():
         'href="/app/calculations">Calculadoras laborales</a>',
         'href="/app/aguinaldo">Aguinaldo</a>',
         'href="/app/vacations">Vacaciones</a>',
+        'href="/app/calculation-operations?tipo=reposo">Reposos</a>',
         'href="/app/calculation-operations?tipo=advance">Anticipos</a>',
         'href="/app/calculation-operations?tipo=discipline">Amonestaciones / Suspensión / Permisos</a>',
         'href="/app/calculation-operations?tipo=telegram">Telegrama colacionado</a>',

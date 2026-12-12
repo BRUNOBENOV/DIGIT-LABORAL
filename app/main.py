@@ -6206,6 +6206,20 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except (CalculationError,ValueError,TypeError) as exc:
             raise HTTPException(409, str(exc)) from None
+        if item.source == "Centro laboral":
+            from .salary_novelties import salary_novelties
+            try:
+                reposo_current = salary_novelties(db,item.company_id,item.employee_id,
+                    saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from None
+            if reposo_current.get("reposo_requires_review"):
+                raise HTTPException(409,"El reposo requiere conciliación salarial antes de aprobar.")
+            if reposo_current.get("reposo_present") and reposo_current["can_apply_paid_days"] and (
+                    saved_inputs.get("novelties_applied") != "on" or
+                    saved_inputs.get("novelties_fingerprint") != reposo_current["fingerprint"] or
+                    str(saved_inputs.get("days_paid")) != str(reposo_current["suggested_paid_days"])):
+                raise HTTPException(409,"Los días del reposo cambiaron o no fueron aplicados. Volvé a calcular.")
         if saved_inputs.get("auto_novelties_checked") == "on":
             from .salary_novelties import salary_novelties
             try:
@@ -10726,7 +10740,12 @@ def _labor_operation_query(
 ):
     company_ids = company_ids_for_user(db, user)
     query = select(LaborOperation).where(LaborOperation.company_id.in_(company_ids)) if company_ids else select(LaborOperation).where(False)
-    if operation_type:
+    if operation_type == "reposo":
+        # Reuse the old discipline records without copying medical leave.
+        query = query.where(or_(LaborOperation.operation_type == "reposo",
+            (LaborOperation.operation_type == "discipline") &
+            LaborOperation.payload_json.like('%"subtype":"Reposo"%')))
+    elif operation_type:
         query = query.where(LaborOperation.operation_type == operation_type)
     if company_id:
         if company_id not in company_ids:
@@ -10774,9 +10793,22 @@ def _save_labor_operation(
             operation_type=values["operation_type"],
             created_by=user.email,
         )
-        db.add(item)
     elif item.company_id != company.id:
         raise HTTPException(400, "No se puede mover un registro entre empresas.")
+    if values["operation_type"] == "reposo" and values["status"] == "Aprobado" and user.role not in {"administrador","contador"}:
+        raise HTTPException(403, "Solo administración o contabilidad puede aprobar un reposo.")
+    if values["operation_type"] == "reposo" and values["status"] != "Anulado":
+        db.scalar(select(Employee).where(Employee.id == employee.id).with_for_update())
+        overlaps = db.scalars(select(LaborOperation).where(
+            LaborOperation.company_id == company.id, LaborOperation.employee_id == employee.id,
+            LaborOperation.operation_type.in_(("reposo", "discipline")),
+            LaborOperation.status != "Anulado",
+            LaborOperation.effective_date <= values["end_date"],
+            LaborOperation.end_date >= values["effective_date"])).all()
+        if any(other.id != item.id and (other.operation_type == "reposo" or
+               (operation_to_dict(other).get("payload") or {}).get("subtype") == "Reposo")
+               for other in overlaps):
+            raise HTTPException(409, "Ya existe un reposo que coincide con esas fechas. Editá el registro existente.")
     item.employee_id = employee.id
     item.operation_type = values["operation_type"]
     item.reference_code = values["reference_code"]
@@ -10788,6 +10820,7 @@ def _save_labor_operation(
     item.status = values["status"]
     item.payload_json = values["payload_json"]
     item.notes = values["notes"]
+    db.add(item)
     db.flush()
     return item
 
@@ -10847,7 +10880,9 @@ def calculation_operations_page(
         )
     items = list(db.scalars(query.order_by(LaborOperation.effective_date.desc(), LaborOperation.created_at.desc()).limit(300)))
     if editing and editing.operation_type != tipo:
-        raise HTTPException(400, "El registro no pertenece al submódulo seleccionado.")
+        if not (tipo == "reposo" and editing.operation_type == "discipline"
+                and (operation_to_dict(editing).get("payload") or {}).get("subtype") == "Reposo"):
+            raise HTTPException(400, "El registro no pertenece al submódulo seleccionado.")
     editing_payload = _operation_payload_from_model(editing) if editing else {}
     selected_employee_obj = next((employee for employee in employees if employee.id == selected_employee), None)
     selected_company_obj = next((company for company in companies if company.id == selected_company), None)
@@ -10858,6 +10893,7 @@ def calculation_operations_page(
         selected_company=selected_company, selected_employee=selected_employee,
         selected_type=tipo, type_label=OPERATION_LABELS[tipo], status_options=OPERATION_STATUSES[tipo],
         editing=editing, editing_payload=editing_payload, search_term=term,
+        reposo_details={item.id: operation_to_dict(item).get("payload", {}) for item in items} if tipo == "reposo" else {},
         reop_permission_ids={item.id for item in items if reop_permission_data(item)} if tipo == "discipline" else set(),
         today=current_paraguay_date(), format_gs=format_gs,
     )
@@ -10885,6 +10921,11 @@ def save_calculation_operation(
     deduction_period: Annotated[str, Form()] = "",
     payment_method: Annotated[str, Form()] = "",
     subtype: Annotated[str, Form()] = "",
+    reposo_kind: Annotated[str, Form()] = "",
+    rei_status: Annotated[str, Form()] = "",
+    rei_checked_on: Annotated[str, Form()] = "",
+    reposo_unpaid_start: Annotated[str, Form()] = "",
+    reposo_unpaid_end: Annotated[str, Form()] = "",
     pay_treatment: Annotated[str, Form()] = "review",
     reason: Annotated[str, Form()] = "",
     authorized_by: Annotated[str, Form()] = "",
@@ -10905,14 +10946,18 @@ def save_calculation_operation(
         "regular_hours": regular_hours, "overtime_hours": overtime_hours,
         "salary_reference": salary_reference, "monthly_hours": monthly_hours, "multiplier": multiplier,
         "amount": amount, "deduction_period": deduction_period, "payment_method": payment_method,
-        "subtype": subtype, "pay_treatment": pay_treatment, "reason": reason, "authorized_by": authorized_by, "quantity": quantity,
+        "subtype": subtype, "reposo_kind": reposo_kind, "rei_status": rei_status, "rei_checked_on": rei_checked_on,
+        "reposo_unpaid_start": reposo_unpaid_start, "reposo_unpaid_end": reposo_unpaid_end,
+        "pay_treatment": pay_treatment, "reason": reason, "authorized_by": authorized_by, "quantity": quantity,
         "recipient": recipient, "recipient_document": recipient_document,
         "recipient_address": recipient_address, "sender": sender, "body": body, "legal_review": legal_review,
     }
     company, employee, values = _validated_operation_context(db, user, payload)
     item = _visible_labor_operation(db, user, operation_id) if operation_id else None
     if item and item.operation_type != operation_type:
-        raise HTTPException(400, "No se puede cambiar el tipo de un registro existente.")
+        if not (operation_type == "reposo" and item.operation_type == "discipline"
+                and (operation_to_dict(item).get("payload") or {}).get("subtype") == "Reposo"):
+            raise HTTPException(400, "No se puede cambiar el tipo de un registro existente.")
     item = _save_labor_operation(db, user, company, employee, values, item)
     write_audit(db, user, "actualizar" if operation_id else "crear", "operacion_laboral", str(item.id),
                 f"{OPERATION_LABELS[operation_type]} · {employee.full_name}")

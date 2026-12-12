@@ -10,17 +10,19 @@ from datetime import date
 from typing import Any
 
 
-OPERATION_TYPES = ("hours", "advance", "discipline", "telegram")
+OPERATION_TYPES = ("hours", "advance", "discipline", "reposo", "telegram")
 OPERATION_LABELS = {
     "hours": "Carga de horas",
     "advance": "Anticipos",
     "discipline": "Amonestaciones, suspensiones y permisos",
+    "reposo": "Reposos",
     "telegram": "Telegrama colacionado",
 }
 OPERATION_STATUSES = {
     "hours": ("Registrado", "Aprobado", "Anulado"),
     "advance": ("Pendiente", "Entregado", "Descontado", "Anulado"),
     "discipline": ("Registrado", "Aprobado", "Anulado"),
+    "reposo": ("Registrado", "Aprobado", "Anulado"),
     "telegram": ("Borrador", "Listo para imprimir", "Enviado", "Anulado"),
 }
 DISCIPLINE_TYPES = ("Amonestación", "Suspensión", "Permiso", "Reposo", "Ausencia", "Licencia")
@@ -163,6 +165,40 @@ def validate_labor_operation(payload: dict[str, Any], *, today: date | None = No
             "quantity": quantity,
         }
 
+    elif kind == "reposo":
+        end = values["end_date"]
+        if not end:
+            raise ValueError("Registrá la fecha final del reposo.")
+        days = (end - values["effective_date"]).days + 1
+        if not 1 <= days <= 730:
+            raise ValueError("Revisá el intervalo de reposo.")
+        category = _text(payload.get("reposo_kind"), "El tipo de reposo", 40) or "Por verificar"
+        if category not in {"Por verificar", "Enfermedad común", "Accidente laboral", "Maternidad", "Otro"}:
+            raise ValueError("Tipo de reposo inválido.")
+        treatment = _text(payload.get("pay_treatment"), "Tratamiento salarial", 20) or "ips"
+        if treatment not in {"ips", "paid", "unpaid", "review", "split"}:
+            raise ValueError("Tratamiento salarial inválido.")
+        rei_status = _text(payload.get("rei_status"), "Estado observado en REI", 80) or "Pendiente de verificar"
+        checked_on = _date(payload.get("rei_checked_on"), "Fecha de consulta REI")
+        if checked_on and checked_on > (today or date.today()):
+            raise ValueError("La fecha de consulta no puede ser futura.")
+        if rei_status != "Pendiente de verificar" and not checked_on:
+            raise ValueError("Registrá la fecha de consulta del estado REI.")
+        evidence = _text(payload.get("reason"), "Respaldo administrativo", 1000)
+        if treatment in {"paid", "unpaid", "split"} and not evidence:
+            raise ValueError("Documentá el tratamiento salarial antes de aplicarlo.")
+        excluded_start = _date(payload.get("reposo_unpaid_start"), "Inicio del tramo no remunerado")
+        excluded_end = _date(payload.get("reposo_unpaid_end"), "Fin del tramo no remunerado")
+        if treatment == "split":
+            if not excluded_start or not excluded_end or not values["effective_date"] <= excluded_start <= excluded_end <= end:
+                raise ValueError("Indicá el tramo sin remuneración patronal dentro del reposo.")
+        else:
+            excluded_start = excluded_end = None
+        custom = {"subtype": "Reposo", "reposo_kind": category, "days": days,
+                  "rei_status": rei_status, "rei_checked_on": checked_on.isoformat() if checked_on else "",
+                  "pay_treatment": treatment, "reason": evidence,
+                  "quantity": None, "reposo_unpaid_start": excluded_start.isoformat() if excluded_start else "",
+                  "reposo_unpaid_end": excluded_end.isoformat() if excluded_end else ""}
     elif kind == "telegram":
         amount = None
         custom = {

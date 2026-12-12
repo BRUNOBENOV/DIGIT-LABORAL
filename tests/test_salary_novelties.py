@@ -213,3 +213,75 @@ def test_pending_or_future_advance_is_not_automatically_deducted(web_case,monkey
     assert not salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
     monkeypatch.setattr("app.salary_month_defaults.current_date",lambda:date(2026,10,2))
     assert salary_novelties(db,company.id,employee.id,"2026-10")["advance_proposal"]["can_auto_apply"]
+
+
+def test_dedicated_reposo_workspace_detects_month_and_blocks_duplicate(web_case):
+    client, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2024, 1, 1)
+    db.commit()
+    url = f"/app/calculation-operations?tipo=reposo&company_id={company.id}&employee_id={employee.id}"
+    page = client.get(url)
+    assert page.status_code == 200
+    assert 'name="rei_status"' in page.text
+    values = dict(csrf_token=token(client,url), operation_type="reposo",
+        company_id=company.id, employee_id=employee.id, title="Reposo de prueba",
+        effective_date="2026-11-10", end_date="2026-11-29",
+        rei_status="PROCESADO BCP", rei_checked_on="2026-11-29",
+        pay_treatment="ips")
+    response = client.post("/app/calculation-operations", data=values, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    assert client.post("/app/calculation-operations", data=values, follow_redirects=False).status_code == 409
+    op = db.scalar(select(LaborOperation).where(LaborOperation.operation_type=="reposo"))
+    assert json.loads(op.payload_json)["days"] == 20
+    novelties = salary_novelties(db,company.id,employee.id,"2026-11")
+    assert any(r["type"]=="Reposo" and r["days"]==20 and "PROCESADO BCP" in r["detail"]
+               for r in novelties["events"])
+    assert novelties["requires_review"]
+    assert novelties["suggested_paid_days"] is None
+    assert salary_novelties(db,company.id,employee.id,"2026-12")["events"] == []
+
+
+def test_reposo_split_auto_proration_across_months(web_case):
+    from app.labor_operation_service import validate_labor_operation
+    _, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2024,1,1)
+    values = validate_labor_operation(dict(operation_type="reposo", title="Reposo de prueba",
+        effective_date="2026-02-26", end_date="2026-03-04", status="Aprobado",
+        pay_treatment="split", reposo_unpaid_start="2026-02-27",
+        reposo_unpaid_end="2026-03-04", reason="Constancia revisada"))
+    db.add(LaborOperation(company_id=company.id, employee_id=employee.id,
+        **{k:v for k,v in values.items() if k!="payload"}))
+    db.commit()
+    feb = salary_novelties(db,company.id,employee.id,"2026-02")
+    march = salary_novelties(db,company.id,employee.id,"2026-03")
+    assert feb["unpaid_days"] == 2
+    assert feb["suggested_paid_days"] == 28
+    assert march["unpaid_days"] == 4
+    assert not feb.get("reposo_requires_review")
+    assert march["suggested_paid_days"] is None
+    assert march["reposo_requires_review"]
+
+
+def test_two_separate_reposos_accumulate_only_days_in_each_salary_month(web_case):
+    from app.labor_operation_service import validate_labor_operation
+    _, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2024, 1, 1)
+    for start, end in (("2026-10-28", "2026-11-06"), ("2026-11-10", "2026-11-29")):
+        values = validate_labor_operation(dict(operation_type="reposo",
+            title="Reposo de prueba", effective_date=start, end_date=end,
+            status="Aprobado", pay_treatment="unpaid",
+            reason="Tratamiento patronal verificado para esta prueba sintética"))
+        db.add(LaborOperation(company_id=company.id, employee_id=worker.id,
+            **{k:v for k,v in values.items() if k!="payload"}))
+    db.commit()
+    oct = salary_novelties(db, company.id, worker.id, "2026-10")
+    nov = salary_novelties(db, company.id, worker.id, "2026-11")
+    dec = salary_novelties(db, company.id, worker.id, "2026-12")
+    assert oct["unpaid_days"] == 4
+    assert oct["reposo_requires_review"]  # Existing 31-day safeguard.
+    assert nov["unpaid_days"] == 26
+    assert nov["suggested_paid_days"] == 4
+    assert sorted(r["days"] for r in nov["events"] if r["type"] == "Reposo") == [6,20]
+    assert not nov.get("reposo_requires_review")
+    assert dec["unpaid_days"] == 0
+    assert not dec.get("reposo_present")

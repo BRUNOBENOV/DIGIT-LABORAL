@@ -62,6 +62,8 @@ def proposal(db,payroll,line):
     vac=salary_offsets(db,worker,payroll.period)
     advances=data["advance_proposal"]
     advance_rows=advances["rows"] if advances["can_auto_apply"] else []
+    if data.get("reposo_requires_review"):
+        raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")
     unpaid=data["suggested_paid_days"]
     absence=line.base_salary-int(Decimal(line.base_salary)*unpaid/30) if unpaid is not None else 0
     vacation=sum(r["amount"] for r in vac)

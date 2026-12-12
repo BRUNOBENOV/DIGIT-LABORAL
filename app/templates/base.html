@@ -138,6 +138,7 @@
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculations') and not request.query_params.get('tipo') else '' }}" href="/app/calculations">Calculadoras laborales</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/aguinaldo') else '' }}" href="/app/aguinaldo">Aguinaldo</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/vacations') else '' }}" href="/app/vacations">Vacaciones</a>
+            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'reposo' else '' }}" href="/app/calculation-operations?tipo=reposo">Reposos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'advance' else '' }}" href="/app/calculation-operations?tipo=advance">Anticipos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'discipline' else '' }}" href="/app/calculation-operations?tipo=discipline">Amonestaciones / Suspensión / Permisos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'telegram' else '' }}" href="/app/calculation-operations?tipo=telegram">Telegrama colacionado</a>
