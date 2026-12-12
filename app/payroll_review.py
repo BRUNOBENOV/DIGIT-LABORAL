@@ -43,7 +43,7 @@ def review_payroll(db, payroll, lines, details):
                 not payload.get("deduction_period") and op.effective_date >= start
             ):
                 continue
-            if op.status != "Pendiente":
+            if op.status not in {"Pendiente","Entregado"}:
                 continue
         counts[op.employee_id] += 1
         if op.operation_type != 'advance':
@@ -77,12 +77,17 @@ def review_payroll(db, payroll, lines, details):
             messages.append("Sin datos complementarios de asistencia y pago registrados.")
         if counts[employee.id] or employee.id in vacation_ids:
             messages.append("Hay novedades, anticipos o vacaciones del período. Revisar las fuentes antes del cierre.")
-        if payroll.status!="Cerrada" and employee.id in vacation_ids:
+        if payroll.status!="Cerrada" and (employee.id in vacation_ids or counts[employee.id] or str(line.other_discount_note or "").startswith("DL-AUTO:")):
             from .vacation_payment_offset import salary_offsets
+            from .payroll_automatic_adjustments import verify_line, vacation_discount, marker
             try:
-                if salary_offsets(db,employee,payroll.period):
+                verify_line(db,payroll,line)
+                offsets=salary_offsets(db,employee,payroll.period) if employee.id in vacation_ids else []
+                if offsets and sum(x["amount"] for x in offsets)!=vacation_discount(line):
                     conflicts.add(line.id)
-                    messages.append("Pago vacacional a cuenta registrado: usar liquidación individual o conciliar la nómina antes del cierre para evitar duplicación.")
+                    messages.append("Pago vacacional a cuenta pendiente de conciliación de nómina.")
+                elif marker(line):
+                    messages.append("Descuentos conciliados automáticamente con los movimientos de origen.")
             except (ValueError,TypeError) as exc:
                 conflicts.add(line.id)
                 messages.append(str(exc))
