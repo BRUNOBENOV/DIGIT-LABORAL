@@ -77,7 +77,8 @@ def salary_month_defaults(db, employee, month):
     # vacation projection. Keep calendar attendance and paid leave distinct.
     # Confirmed allocations retain the existing full-month reconciliation
     # path until separate-receipt approval is fully supported.
-    if monthly and not partial and not mixed_month_context(links, first, last):
+    if (monthly and not partial and values.get("vacation_days_in_schedule", 0) > 0
+            and not mixed_month_context(links, first, last)):
         from .salary_data import approved_salary
         from .vacation_payment_offset import (salary_offsets, planned_salary_offsets,
             suggested_separate_salary_days)
