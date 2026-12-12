@@ -96,3 +96,65 @@ def salary_offsets(db, employee, month):
         if expected:
             result.append({"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]})
     return sorted(result,key=lambda row:row["vacation_id"])
+
+
+def planned_salary_offsets(db, employee, month, confirmed=()):
+    """Read-only ordinary vacation projection, never used in payroll deductions.
+
+    A proposal is conditional on later payment reconciliation, not proof of
+    payment or permission to alter an approved salary.
+    """
+    from calendar import monthrange
+    from .salary_month_defaults import current_date
+    from .vacation_planning import event_for_vacation
+    if not employee or not month:
+        return []
+    first = date.fromisoformat(month + "-01")
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    today = current_date()
+    profile = db.scalar(select(EmployeeComplianceProfile).where(
+        EmployeeComplianceProfile.employee_id == employee.id))
+    if (not profile or not monthly_profile_candidate(employee, profile)
+            or not daytime_shift(profile.shift) or has_night_schedule(profile.work_schedule)
+            or profile.daily_hours != 8 or profile.weekly_hours != 48):
+        return []
+    confirmed_ids = {row["vacation_id"] for row in confirmed}
+    items = db.scalars(select(Vacation).where(
+        Vacation.employee_id == employee.id,
+        Vacation.status.in_(("Aprobada", "Completada")),
+        Vacation.start_date <= last, Vacation.end_date >= first,
+    ).order_by(Vacation.id)).all()
+    result = []
+    for item in items:
+        if item.id in confirmed_ids:
+            continue
+        # Overlapping grants are not safe to project cumulatively.
+        if any(other.id != item.id and other.start_date <= item.end_date
+               and other.end_date >= item.start_date for other in items):
+            continue
+        event = event_for_vacation(db, item)
+        if not event or event.status == "Anulado":
+            continue
+        try:
+            payload = json.loads(event.payload_json or "{}")
+            p = proposal(db, employee, item.period_year, today,
+                start=item.start_date, end=item.end_date,
+                category=payload.get("wage_category", "general_day"),
+                minimum_manual=payload.get("minimum_manual", 0),
+                daily_rate=payload.get("daily_rate", 0))
+            if (p["factor"] not in {1, 2} or p["legal_days"] <= 0
+                    or p["days"] != item.entitled_days or not p["amount"]
+                    or p.get("entitlement_pending")
+                    or (item.paid_amount not in (None, 0) and item.paid_amount != p["amount"])):
+                continue
+            ordinary = int((Decimal(p["amount"]) / p["factor"]).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP))
+            amount = allocate(ordinary, item.start_date, item.end_date).get(month, 0)
+            if amount:
+                result.append({"vacation_id": item.id, "amount": amount,
+                    "factor": p["factor"], "payment_date": (
+                        item.payment_date.isoformat() if item.payment_date else None),
+                    "future_payment": bool(item.payment_date and item.payment_date > today)})
+        except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+            continue
+    return result
