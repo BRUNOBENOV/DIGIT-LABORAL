@@ -129,7 +129,7 @@
         if (partialPanel) { partialPanel.hidden = !suggestion.partial; partialPanel.open = Boolean(suggestion.partial); }
         const hint = form.querySelector('[data-month-suggestion]');
         if (hint) {
-          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días remunerados sugeridos' + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + (field('forecast_prefilled')?.value === 'on' ? '. Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.' : '. Revisá las novedades y ajustá si corresponde.'));
+          hint.textContent = suggestion.error || (suggestion.period_start + ' a ' + suggestion.period_end + ' · ' + (suggestion.days_paid || '—') + ' días salariales sugeridos' + (suggestion.vacation_salary_draft ? ' · ' + suggestion.vacation_salary_days + ' días vacacionales separados (borrador)' : '') + (suggestion.expected_hours == null ? '' : ' · ' + suggestion.expected_days + ' jornadas / ' + suggestion.expected_hours + ' h previstas') + (field('forecast_prefilled')?.value === 'on' ? '. Datos de calendario precargados y editables; revisá la asistencia antes de aprobar.' : '. Revisá las novedades y ajustá si corresponde.'));
           hint.hidden = false;
         }
         const salaryHint = document.getElementById('salary-history-hint');
