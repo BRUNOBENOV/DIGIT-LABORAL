@@ -239,7 +239,18 @@ def test_salary_defaults_prepare_separate_vacation_draft(web_case, monkeypatch):
     _, db, _, company, worker, _ = web_case
     worker.admission_date = date(2021, 2, 1)
     worker.payment_frequency = "Mensual"
-    worker.salary = 3044000
+    worker.base_salary = 3044000
+    profile = db.query(EmployeeComplianceProfile).filter_by(employee_id=worker.id).one_or_none()
+    if not profile:
+        profile = EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    profile.shift = "Diurno"
+    profile.salary_type = "Mensual"
+    profile.daily_hours = 8
+    profile.weekly_hours = 48
+    profile.work_schedule = ""
+    db.add(Vacation(employee_id=worker.id, period_year=2026, entitled_days=7, used_days=0,
+        status="Aprobada", start_date=date(2026,12,21), end_date=date(2026,12,29)))
     db.commit()
     monkeypatch.setattr("app.salary_month_defaults.salary_for_period", lambda *a: (3044000, None))
     monkeypatch.setattr("app.vacation_payment_offset.salary_offsets", lambda *a: [])
