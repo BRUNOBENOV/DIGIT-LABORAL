@@ -6191,6 +6191,20 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except (CalculationError,ValueError,TypeError) as exc:
             raise HTTPException(409, str(exc)) from None
+        if item.source == "Centro laboral":
+            from .salary_novelties import salary_novelties
+            try:
+                reposo_current = salary_novelties(db,item.company_id,item.employee_id,
+                    saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from None
+            if reposo_current.get("reposo_requires_review"):
+                raise HTTPException(409,"El reposo requiere conciliación salarial antes de aprobar.")
+            if reposo_current.get("reposo_present") and reposo_current["can_apply_paid_days"] and (
+                    saved_inputs.get("novelties_applied") != "on" or
+                    saved_inputs.get("novelties_fingerprint") != reposo_current["fingerprint"] or
+                    str(saved_inputs.get("days_paid")) != str(reposo_current["suggested_paid_days"])):
+                raise HTTPException(409,"Los días del reposo cambiaron o no fueron aplicados. Volvé a calcular.")
         if saved_inputs.get("auto_novelties_checked") == "on":
             from .salary_novelties import salary_novelties
             try:
