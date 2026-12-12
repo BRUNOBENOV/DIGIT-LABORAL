@@ -6187,6 +6187,16 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                 raise CalculationError("La evidencia de anticipos no coincide con el cálculo guardado.", "advances")
         except (CalculationError,ValueError,TypeError) as exc:
             raise HTTPException(409, str(exc)) from None
+        if saved_inputs.get("auto_novelties_checked") == "on":
+            from .salary_novelties import salary_novelties
+            try:
+                current = salary_novelties(db,item.company_id,item.employee_id,saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from None
+            if current["can_apply_paid_days"] and saved_inputs.get("novelties_applied") != "on" and saved_inputs.get("novelties_attendance_confirmed") != "on":
+                raise HTTPException(409,"Hay nuevas ausencias sin goce aprobadas. Volvé a calcular antes de aprobar.")
+            if current["advance_proposal"]["can_auto_apply"] and saved_inputs.get("advances_confirmed") != "on":
+                raise HTTPException(409,"Hay nuevos anticipos entregados. Volvé a calcular antes de aprobar.")
         if saved_inputs.get("novelties_applied") == "on" or saved_inputs.get("novelties_attendance_confirmed") == "on":
             from .salary_novelties import salary_novelties
             employee = db.get(Employee, item.employee_id)
