@@ -176,7 +176,7 @@ def validate_labor_operation(payload: dict[str, Any], *, today: date | None = No
         if category not in {"Por verificar", "Enfermedad común", "Accidente laboral", "Maternidad", "Otro"}:
             raise ValueError("Tipo de reposo inválido.")
         treatment = _text(payload.get("pay_treatment"), "Tratamiento salarial", 20) or "ips"
-        if treatment not in {"ips", "paid", "unpaid", "review"}:
+        if treatment not in {"ips", "paid", "unpaid", "review", "split"}:
             raise ValueError("Tratamiento salarial inválido.")
         rei_status = _text(payload.get("rei_status"), "Estado observado en REI", 80) or "Pendiente de verificar"
         checked_on = _date(payload.get("rei_checked_on"), "Fecha de consulta REI")
@@ -185,12 +185,20 @@ def validate_labor_operation(payload: dict[str, Any], *, today: date | None = No
         if rei_status != "Pendiente de verificar" and not checked_on:
             raise ValueError("Registrá la fecha de consulta del estado REI.")
         evidence = _text(payload.get("reason"), "Respaldo administrativo", 1000)
-        if treatment in {"paid", "unpaid"} and not evidence:
+        if treatment in {"paid", "unpaid", "split"} and not evidence:
             raise ValueError("Documentá el tratamiento salarial antes de aplicarlo.")
+        excluded_start = _date(payload.get("reposo_unpaid_start"), "Inicio del tramo no remunerado")
+        excluded_end = _date(payload.get("reposo_unpaid_end"), "Fin del tramo no remunerado")
+        if treatment == "split":
+            if not excluded_start or not excluded_end or not values["effective_date"] <= excluded_start <= excluded_end <= end:
+                raise ValueError("Indicá el tramo sin remuneración patronal dentro del reposo.")
+        else:
+            excluded_start = excluded_end = None
         custom = {"subtype": "Reposo", "reposo_kind": category, "days": days,
                   "rei_status": rei_status, "rei_checked_on": checked_on.isoformat() if checked_on else "",
                   "pay_treatment": treatment, "reason": evidence,
-                  "quantity": None}
+                  "quantity": None, "reposo_unpaid_start": excluded_start.isoformat() if excluded_start else "",
+                  "reposo_unpaid_end": excluded_end.isoformat() if excluded_end else ""}
     elif kind == "telegram":
         amount = None
         custom = {
