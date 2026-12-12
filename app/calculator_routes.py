@@ -177,6 +177,28 @@ def add_salary_period_warnings(result, db, scoped, data):
     return result
 
 
+def salary_display_summary(result, data, db, employee):
+    """Only presentation: never persist an expected deduction as paid."""
+    summary = calculation_summary(result)
+    if (not employee or data.get("kind") != "salary"
+            or data.get("pay_basis", "monthly") != "monthly"
+            or data.get("rectifies_record_id") or data.get("attendance_source_id")):
+        return summary
+    from .salary_data import approved_salary
+    from .vacation_payment_offset import planned_salary_offsets
+    month = data.get("month")
+    if not month or approved_salary(db, employee.company_id, employee.id, month):
+        return summary
+    rows = planned_salary_offsets(db, employee, month,
+        result.get("vacation_payment_provenance", []))
+    planned = sum(row["amount"] for row in rows)
+    if planned and not summary.get("partial"):
+        summary["vacation_planned_offset"] = planned
+        summary["net_current"] = summary["net"]
+        summary["net_projected"] = summary["net"] - planned
+    return summary
+
+
 def page(request, kind, data=None, result=None, error=None, db=None, user=None, copied_from=None):
     values = dict(data) if data is not None else None
     # Fast navigation is opt-in from the salary menu. Explicit history links,
@@ -305,7 +327,7 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
                show_superseded_salary=show_superseded_salary)
     ctx.update(private, fast_salary=fast_salary, salary_history_data=salary_history_data, result=result,
                average_suggestion_label=suggestion_label,
-               live_summary=calculation_summary(result) if result else None, error=str(error or ""),
+               live_summary=salary_display_summary(result, values or {}, db, private.get("employee")) if result else None, error=str(error or ""),
                error_field=getattr(error, "field", ""), copied_from=copied_from)
     response = core.render(request, "labor_workbench.html", db, user, **ctx)
     response.headers.update(HEADERS)
@@ -776,7 +798,7 @@ async def professional_calculate(request: Request, user: User = Depends(core.req
             return JSONResponse({"error": str(exc), "field": exc.field}, status_code=422, headers=HEADERS)
         return page(request, data["kind"], data, error=exc, db=db, user=user)
     if "application/json" in request.headers.get("accept", ""):
-        return JSONResponse(calculation_summary(result), headers=HEADERS)
+        return JSONResponse(salary_display_summary(result, data, db, scoped.get("employee")), headers=HEADERS)
     return page(request, data["kind"], data, result=result, db=db, user=user)
 
 
