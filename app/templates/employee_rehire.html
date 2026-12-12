@@ -5,18 +5,41 @@
 <a class="back-link dark" href="/app/employees/{{ employee.id }}">← Volver al expediente</a>
 <section class="panel">
   <div class="panel-head"><div><span>NUEVA RELACIÓN LABORAL</span><h2>{{ employee.full_name }}</h2><p>{{ employee.company.legal_name }} · Legajo {{ employee.employee_code }}</p></div></div>
+  {% if error %}<div class="alert danger" role="alert">{{ error }} <a href="/app/employees/{{ employee.id }}/period-review">Revisar vínculos y pendientes</a></div>{% endif %}
+  {% if not proposal and prepared_periods|length <= 1 %}
+  {% set saved = prepared_periods[0] if prepared_periods else none %}
+  <p>{{ 'Continuá con la propuesta guardada.' if saved else 'Completá los datos y registrá el nuevo vínculo.' }} Se conserva el legajo y su historial.</p>
+  <p><strong>Último egreso:</strong> {{ employee.termination_date|fecha }} · <strong>IPS:</strong> {{ 'Sí' if employee.ips_contributor else 'No' }} · <strong>Contrato:</strong> {{ employee.contract_type or 'Sin informar' }} · <strong>Pago:</strong> {{ employee.payment_frequency or 'Sin informar' }}</p>
+  {% if patronales is defined %}<p>{% for authority, number in patronales.items() %}<strong>Patronal {{ authority }}:</strong> {{ number or 'Sin informar' }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  <form method="post" action="/app/employees/{{ employee.id }}/rehire/register" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="period_id" value="{{ saved.id if saved else 0 }}">
+    <input type="hidden" name="expected_admission" value="{{ employee.admission_date.isoformat() if employee.admission_date else '' }}">
+    <input type="hidden" name="expected_termination" value="{{ employee.termination_date.isoformat() if employee.termination_date else '' }}">
+    <label>Nuevo ingreso<input name="new_admission" type="date" required value="{{ saved.admission.isoformat() if saved else new_admission }}" {% if saved %}readonly{% endif %}></label>
+    <label>Salario inicial (Gs.)<input name="initial_salary" type="number" min="1" max="2147483647" step="1" required value="{{ saved.salary if saved else (initial_salary or employee.base_salary or '') }}" {% if saved %}readonly{% endif %}></label>
+    <label>Cargo<input name="position" maxlength="140" required value="{{ saved.position if saved else (direct_position|default(employee.position or '')) }}" {% if saved %}readonly{% endif %}></label>
+    <label>Antigüedad reconocida<input name="seniority_from" type="date" required value="{{ saved.seniority_from.isoformat() if saved and saved.seniority_from else direct_seniority|default('') }}" {% if saved and saved.seniority_from %}readonly{% endif %}><small>Fecha conforme al respaldo del vínculo, sin reinicio automático.</small></label>
+    <label class="span-2">Fundamento documental<textarea name="reason" minlength="12" maxlength="500" rows="2" required>{{ direct_reason|default('') }}</textarea></label>
+    <label class="span-2" style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="acknowledgment" value="activate" required> Confirmo los datos del vínculo, la antigüedad, el régimen y los datos patronales.</label>
+    <div class="form-actions span-2"><button class="btn primary" type="submit">Registrar reingreso</button></div>
+  </form>
+  <small>Se validará el alta interna y se prepararán las comunicaciones que correspondan. No se presentarán automáticamente en REOP ni IPS.</small>
+  {% endif %}
+  {% if not prepared_periods %}
+  <details {% if proposal %}open{% endif %}><summary>Prevalidar sin activar (opcional)</summary>
   <p>Esta vista previa no modifica el legajo, no registra el alta ni altera la liquidación anterior.</p>
-  {% if error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
   <form method="post" action="/app/employees/{{ employee.id }}/rehire/preview" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Nuevo ingreso<input name="new_admission" type="date" value="{{ new_admission }}" required></label>
     <label>Salario inicial (Gs.)<input name="initial_salary" type="number" min="1" max="2147483647" step="1" value="{{ initial_salary }}" required></label>
     <div class="form-actions span-2"><button class="btn primary" type="submit">Prevalidar reingreso</button></div>
-  </form>
+  </form></details>
+  {% endif %}
 </section>
 {% if prepared_periods %}
-<section class="panel">
-  <div class="panel-head"><div><span>PROPUESTAS GUARDADAS · SIN ALTA</span><h2>Reingresos preparados</h2></div></div>
+<details class="panel" {% if prepared_periods|length > 1 %}open{% endif %}>
+  <summary>Reingresos preparados · gestionar propuesta</summary>
   {% for row in prepared_periods %}
     <p>Ingreso propuesto {{ row.admission|fecha }} · {{ row.position }} · Gs. {{ row.salary|gs }}</p>
     <form method="post" action="/app/employees/{{ employee.id }}/rehire/{{ row.id }}/cancel">
@@ -25,8 +48,9 @@
       <button class="btn outline" type="submit" onclick="return confirm('¿Cancelar solamente esta propuesta?')">Cancelar propuesta</button>
     </form>
   {% endfor %}
-  <p>Estas propuestas no incorporan al funcionario a la nómina ni generan comunicaciones oficiales. <a href="/app/employees/{{ employee.id }}/period-review">Revisar requisitos y activar si corresponde</a>.</p>
-</section>
+  <p>Estas propuestas no incorporan al funcionario a la nómina ni generan comunicaciones oficiales.</p>
+  <a class="btn outline" href="/app/employees/{{ employee.id }}/period-review">Revisar requisitos y activar si corresponde</a>
+</details>
 {% endif %}
 {% if proposal %}
 <section class="panel">
