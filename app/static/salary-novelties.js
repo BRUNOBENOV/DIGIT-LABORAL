@@ -90,7 +90,7 @@
         input("novelties_applied").value = "on";
         input("novelties_fingerprint").value = data.fingerprint;
       }
-      if (vacationStatus) vacationStatus.textContent = data.vacation_offset_total ? "Vacaciones abonadas imputadas al mes: Gs. " + data.vacation_offset_total.toLocaleString("es-PY") : "Sin pagos vacacionales conciliados para descontar en este mes.";
+      if (vacationStatus) vacationStatus.textContent = data.vacation_offset_total ? "Vacaciones abonadas imputadas al mes: Gs. " + data.vacation_offset_total.toLocaleString("es-PY") : (data.vacation_payment_warning || "Sin pagos vacacionales conciliados para descontar en este mes.");
       if (auto && proposal?.can_auto_apply && (!input("advances").value || Number(input("advances").value) === 0 || Number(input("advances").value) === proposal.total)) {
         input("advances").value = String(proposal.total);
         if (!input("discount_reason").value.trim()) input("discount_reason").value = "Anticipos entregados: " + proposal.rows.map(e=>"#"+e.id).join(", ");
@@ -195,6 +195,7 @@
         input("advances").value = "";
         clearAdvances();
       }
+      clearApproval();
       refresh();
     });
   }
