@@ -34,7 +34,9 @@ def test_prepare_and_export_approved_paid_aguinaldo(web_case, monkeypatch):
     ready=[r for r in rows if r["ready"]]
     assert len(ready)==1 and ready[0]["amount"]==3000000
     params={"company_id":company.id,"year":2026}
-    response=client.get(ROOT+"/reop",params=params)
+    compliance=client.get("/app/compliance",params={"company_id":company.id})
+    assert "/app/compliance/aguinaldo-import" in compliance.text
+    response=client.get("/app/compliance/aguinaldo-import",params=params)
     assert response.status_code==200,response.text
     assert "1 de 2 registros" in response.text
     assert client.get(ROOT+"/reop",params=params|{"employee_id":other.id}).status_code==404
@@ -46,6 +48,13 @@ def test_prepare_and_export_approved_paid_aguinaldo(web_case, monkeypatch):
     assert sheet["A2"].value=="1234567"
     assert sheet["B2"].value.date()==date(2026,12,11)
     assert sheet["C2"].value==3000000
+    import base64
+    from hashlib import sha256
+    direct=client.post(ROOT+"/reop/excel",data=form|{"handoff":"reop"},files=file)
+    assert direct.status_code==200,direct.text
+    data=direct.json()
+    assert data["rows"]==1 and data["patronal"]=="12345"
+    assert sha256(base64.b64decode(data["base64"])).hexdigest()==data["sha256"]
     assert client.post(ROOT+"/reop/excel",data=form|{"patronal":"999"},files=file).status_code==422
     calc.status="Aprobado"
     db.commit()
