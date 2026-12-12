@@ -235,6 +235,10 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         net = _number(line.net, "Neto", err)
         amounts = [line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income]
         deductions = [line.absences_discount, line.advances, line.other_discount, line.ips_employee]
+        if effective_source=="payroll":
+            from .payroll_automatic_adjustments import vacation_ips_credit
+            if vacation_ips_credit(line):
+                err.append("Existe IPS obrero retenido en recibo vacacional separado. Conciliá la declaración mensual completa antes de exportar.")
         if effective_source=="payroll" and authority=="REOP":
             from .payroll_automatic_adjustments import vacation_discount
             if vacation_discount(line):
