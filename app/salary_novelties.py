@@ -197,6 +197,9 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             # El movimiento de la solicitud puede actualizar un registro de Vacation;
             # union por día, sin sumar dos veces el mismo descanso.
             when = _days(item.start_date, item.end_date, first, last)
+            if reposo_calendar & when:
+                unresolved = reposo_review = True
+                warnings.append("Un reposo coincide con una solicitud de vacaciones aplicada; conciliá ambos movimientos.")
             paid.update(when)
             entries.append({"type": "Vacaciones", "title": f"Solicitud #{item.id}",
                             "status": item.status, "days": len(when),
@@ -223,6 +226,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     attendance_conflict = any(hours > 24 for hours in regular.values()) or bool(set(regular) & (paid | unpaid | reposo_calendar))
     if attendance_conflict:
         unresolved = True
+        if set(regular) & reposo_calendar:
+            reposo_review = True
         warnings.append("La asistencia coincide con descansos/ausencias o supera 24 horas en una fecha. Revisá los registros antes de usarla.")
     employee = db.get(Employee, employee_id)
     if not employee or employee.company_id != company_id:
@@ -237,8 +242,22 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     effective_unpaid = unpaid - paid
     full_unpaid = len(effective_unpaid) == monthrange(year, month)[1]
     month31 = monthrange(year, month)[1] == 31 and bool(effective_unpaid) and not full_unpaid
+    month31_reconciliation = None
     if month31:
         warnings.append("Mes de 31 días: revisar personalmente la correspondencia con la base mensual de 30 antes de descontar.")
+        if pay_basis == "monthly" and not unresolved and not conflict and not partial_employment:
+            # Two arithmetic references only. Neither proves the official day
+            # convention, actual attendance, or the amount owed by the employer.
+            month31_reconciliation = {
+                "calendar_days": 31,
+                "unpaid_calendar_days": len(effective_unpaid),
+                "remaining_calendar_days": 31 - len(effective_unpaid),
+                "monthly_base": 30,
+                "candidate_paid_days": sorted({max(0, 30 - len(effective_unpaid)),
+                                               min(30, 31 - len(effective_unpaid))}),
+                "requires_verified_evidence": True,
+            }
+            warnings.append("Contrastá los días y el salario real con la planilla REI y el tratamiento aprobado; no se aplica ninguna de las referencias automáticamente.")
     if unresolved:
         warnings.append("Hay movimientos sin aprobación, pago definido o fechas completas. No se aplican descuentos sobre ellos.")
     if not regular:
@@ -265,6 +284,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         result["reposo_present"] = True
         if reposo_review or result["requires_review"] or (effective_unpaid and suggested is None):
             result["reposo_requires_review"] = True
+    if month31_reconciliation is not None:
+        result["month31_reconciliation"] = month31_reconciliation
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
