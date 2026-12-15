@@ -1,0 +1,78 @@
+from datetime import date
+import fitz
+import pytest
+from sqlalchemy import select
+from app.rei_pdf_salary import parse_rei_pdf, parse_rei_text
+from app.portal_reconciliation import SnapshotError
+from tests.test_labor_suite import web_case, token  # noqa: F401
+
+HEADER = """INSTITUTO DE PREVISION SOCIAL   Detalle de Planilla
+Declaracion Jurada de Salarios     Ide : 12345
+RUC : 80000001-0
+Nro Patronal: 0101-01-00001
+Periodo : 1006 - NOVIEMBRE/2026
+Can.Asegur: 2
+Imponible : 3.449.866
+"""
+ROWS = """123456 1000001 PERSONA SINTETICA 3.044.000 30 3.044.000 NORMAL
+123457 1000002 OTRO EJEMPLO 405.866 4 405.866 REPOSO
+"""
+
+def pdf(text):
+    with fitz.open() as doc:
+        page=doc.new_page(width=850,height=800)
+        page.insert_text((30,30),text,fontsize=10)
+        return doc.tobytes()
+
+def test_parse_official_rei_pdf_and_preserve_declared_values():
+    plan=parse_rei_pdf(pdf(HEADER+ROWS))
+    assert plan["period"]=="2026-11"
+    assert plan["total"]==3449866
+    assert plan["rows"][1]["days_ips"]==4
+    assert plan["rows"][1]["salary_real_ips"]==405866
+    assert plan["rows"][1]["movement"]=="REPOSO"
+    assert "hours_worked" not in plan["rows"][1]
+    assert len(plan["sha256"])==64
+
+def test_malformed_incomplete_or_duplicate_plan_rejected():
+    for text in [HEADER+ROWS.splitlines()[0],
+        (HEADER+ROWS).replace("3.449.866","3.449.865"),
+        (HEADER+ROWS).replace("1000002","1000001"),
+        (HEADER+ROWS).replace("NOVIEMBRE","DESCONOCIDO")]:
+        with pytest.raises(SnapshotError):
+            parse_rei_text(text)
+
+def test_upload_matches_company_and_saves_ordinary_drafts_only_once(web_case,monkeypatch):
+    from app.models import EmployeeComplianceProfile, CalculationRecord
+    client,db,_,company,employee,_=web_case
+    company.ips_employer_number="0101-01-00001"
+    employee.admission_date=date(2020,1,1)
+    employee.base_salary=3044000
+    employee.payment_frequency="Mensual"
+    employee.ips_contributor=True
+    db.add(EmployeeComplianceProfile(employee_id=employee.id,salary_type="Mensual",
+        shift="Diurno",daily_hours=8,weekly_hours=48))
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    raw=pdf(HEADER+ROWS)
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    csrf=token(client,url)
+    def send(**data):
+        return client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},
+                           data={"csrf_token":csrf,**data},headers={"X-CSRF-Token":csrf})
+    response=send()
+    assert response.status_code==200,response.text
+    preview=response.json()
+    assert preview["ready"]==1,preview
+    assert preview["rows"][0]["net"]==2770040
+    assert preview["rows"][1]["issues"]
+    assert not list(db.scalars(select(CalculationRecord)))
+    assert send(confirm="yes",fingerprint="incorrect").status_code==409
+    saved=send(confirm="yes",fingerprint=preview["fingerprint"])
+    assert saved.status_code==200,saved.text
+    assert len(saved.json()["created"])==1
+    records=list(db.scalars(select(CalculationRecord)))
+    assert len(records)==1
+    assert records[0].status=="Borrador" and records[0].source=="Centro laboral"
+    assert records[0].amount==2770040
+    assert send(confirm="yes",fingerprint=preview["fingerprint"]).status_code==409
