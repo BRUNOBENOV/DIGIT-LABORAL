@@ -6166,6 +6166,19 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
         return
 
     if item.calculation_type == "suite_salary" and item.status not in {"Aprobado", "Validado"}:
+        rei_review = saved_results.get("rei_pdf_review_pending")
+        if rei_review:
+            if rei_review.get("monthly_proposed"):
+                from .payroll_calendar import monthly_salary_type, monthly_profile_candidate
+                employee = db.get(Employee,item.employee_id)
+                profile = db.scalar(select(EmployeeComplianceProfile).where(
+                    EmployeeComplianceProfile.employee_id==item.employee_id))
+                if (not employee or not monthly_profile_candidate(employee,profile)
+                        or not (monthly_salary_type(employee.payment_frequency)
+                            or monthly_salary_type(getattr(profile,"salary_type",None)))):
+                    raise HTTPException(409,"Confirmá la modalidad mensual en el legajo antes de aprobar.")
+            if rei_review.get("reposo_pending"):
+                raise HTTPException(409,"Conciliá los reposos existentes y recalculá el borrador antes de aprobar.")
         from .salary_data import verify_attendance_inheritance
         from .labor_calculator import CalculationError
         try:

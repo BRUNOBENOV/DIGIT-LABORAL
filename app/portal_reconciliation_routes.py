@@ -279,11 +279,16 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     for row in plan["rows"]:
         item = dict(row, issues=[], data=None, result=None, employee_id=None,
                     expected_days=None, expected_hours=None, observed_days=None, observed_hours=None,
-                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False)
+                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False, review_notes=[], legajo_action=None, legajo_fields={})
         out.append(item)
         matches = by_doc.get(row["document"],[])
         if len(matches)!=1:
-            item["issues"].append("Legajo no identificado de forma única.")
+            item["issues"].append("Cédula duplicada; revisar legajos." if matches else "Funcionario sin legajo en esta empresa.")
+            if not matches:
+                item["legajo_action"]="create"
+                item["legajo_fields"]={"full_name":row["name"],"position":"","admission_date":"",
+                    "base_salary":row["salary_real_ips"] if row["days_ips"]==30 and row["movement"]=="NORMAL" else "",
+                    "contract_type":"","payment_frequency":"","shift":"","daily_hours":"","weekly_hours":""}
             continue
         worker=matches[0]
         item["employee_id"]=worker.id
@@ -296,6 +301,25 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
+            missing={}
+            if unknown_profile_value(worker.payment_frequency):
+                missing["payment_frequency"]=""
+            if not profile or unknown_profile_value(profile.salary_type):
+                if "payment_frequency" not in missing:
+                    missing["salary_type"]=""
+            if not profile or unknown_profile_value(profile.shift):
+                missing["shift"]=""
+            if not profile or not profile.daily_hours:
+                missing["daily_hours"]=""
+            if not profile or not profile.weekly_hours:
+                missing["weekly_hours"]=""
+            if missing:
+                item["legajo_action"]="complete"
+                item["legajo_fields"]=missing
+                item["legajo_context"]={"payment_frequency":worker.payment_frequency,
+                    "salary_type":getattr(profile,"salary_type",None),
+                    "shift":getattr(profile,"shift",None),"daily_hours":getattr(profile,"daily_hours",None),
+                    "weekly_hours":getattr(profile,"weekly_hours",None)}
             first = date.fromisoformat(period+"-01")
             last = first.replace(day=monthrange(first.year,first.month)[1])
             item["reposo_days"] = len(reposo_dates(db,worker.id,first,last))
@@ -342,22 +366,27 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
                         pass
             if not worker.ips_contributor:
                 raise ValueError("El REI incluye al funcionario, pero el legajo no está marcado como aportante IPS.")
-            if item["reposo_days"] and nov.get("reposo_requires_review") and (not monthly_candidate or not monthly_verified):
-                item["issues"].append(f'{item["reposo_days"]} días de reposo registrados; revisar su tratamiento salarial sin volver a cargarlos.')
-            if not monthly_candidate or not monthly_verified:
-                raise ValueError("Modalidad pendiente: legajo " + str(worker.payment_frequency or "sin dato")
-                    + " / perfil " + str(getattr(profile,"salary_type",None) or "sin dato")
-                    + ". Confirmá la modalidad; los importes visibles son referencias del REI.")
+            if not monthly_candidate:
+                raise ValueError("Modalidad no mensual o contradictoria; revisar legajo.")
             if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0 or "parcial" in str(worker.contract_type or "").casefold():
                 raise ValueError("Vínculo parcial o salario base pendiente.")
             if row["movement"] not in {"NORMAL","REPOSO"} or not 1<=row["days_ips"]<=30:
                 raise ValueError("Movimiento o días requieren revisión individual.")
-            if row["movement"]=="REPOSO" and item["reposo_days"]:
-                if nov["requires_review"] and item["reposo_days"] == 30-row["days_ips"]:
-                    raise ValueError(f'{item["reposo_days"]} días de reposo registrados coinciden con REI; falta aprobar el tratamiento salarial en Reposos. No se requiere otra carga.')
-            if nov["requires_review"] or defaults.get("vacation_salary_draft"):
+            if not monthly_verified:
+                item["review_notes"].append("Modalidad mensual propuesta; confirmar en el legajo antes de aprobar.")
+            pending_reposo = (
+                row["movement"] == "REPOSO" and last.day == 30
+                and item["reposo_days"] == 30-row["days_ips"] and nov.get("reposo_present")
+                and nov.get("reposo_requires_review") and nov["unpaid_days"] == 0
+                and nov["paid_leave_days"] == 0 and not nov["daily_attendance"]
+                and bool(nov["events"]) and all(e["type"] == "Reposo" and
+                    e["status"] == "Registrado" for e in nov["events"])
+                and not nov.get("can_apply_paid_days"))
+            if pending_reposo:
+                item["review_notes"].append("Reposos coinciden con REI; confirmar su tratamiento antes de aprobar.")
+            if (nov["requires_review"] and not pending_reposo) or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
-            if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
+            if row["movement"]=="REPOSO" and not pending_reposo and (not nov.get("reposo_present") or
                     not nov["can_apply_paid_days"] or str(nov["suggested_paid_days"])!=str(row["days_ips"])):
                 raise ValueError("Conciliá los reposos existentes con los días declarados al IPS.")
             if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
@@ -379,24 +408,154 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             result["rei_pdf_evidence"]={"plan_id":plan["plan_id"],"sha256":plan["sha256"],
                 "period":period,"patronal":plan["patronal"],"days_ips":row["days_ips"],
                 "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
+            if item["review_notes"]:
+                result["rei_pdf_review_pending"] = {"monthly_proposed": not monthly_verified,
+                    "reposo_pending": pending_reposo}
+                result["warnings"].extend(item["review_notes"])
             result["notes"].append("Planilla REI conciliada. Días IPS no equivalen a jornadas efectivas; verificar asistencia y pagos antes de aprobar.")
             item.update(data=data,result=result)
         except (ValueError,CalculationError,ArithmeticError) as exc:
             item["issues"].append(str(exc))
     return company,out
 
+
+def _rei_save_legajo(db,user,company,plan,row,fields):
+    """Only explicit operator-confirmed fields, never overwrite known data."""
+    from datetime import date
+    from calendar import monthrange
+    from sqlalchemy.exc import IntegrityError
+    from .models import EmployeeComplianceProfile
+    from .payroll_calendar import unknown_profile_value
+    action=row.get("legajo_action")
+    expected=row.get("legajo_fields") or {}
+    if action not in {"create","complete"} or not isinstance(fields,dict) or set(fields)!=set(expected):
+        raise HTTPException(409,"Los datos pendientes cambiaron. Analizá nuevamente la planilla.")
+    if any(not isinstance(v,str) for v in fields.values()):
+        raise HTTPException(422,"Datos de legajo inválidos.")
+    fields={k:v.strip() for k,v in fields.items()}
+    def invalid():
+        raise HTTPException(422,"Confirmá los datos reales de modalidad, horario y legajo.")
+    for key in ("payment_frequency","salary_type"):
+        if key in fields and fields[key] not in {"Mensual","Jornal","Quincenal","Semanal","Por hora"}:
+            invalid()
+    if "shift" in fields and fields["shift"] not in {"Diurno","Nocturno","Mixto"}:
+        invalid()
+    for key,maximum in (("daily_hours",8),("weekly_hours",48)):
+        if key in fields:
+            try:
+                fields[key]=int(fields[key])
+            except ValueError:
+                invalid()
+            if not 1<=fields[key]<=maximum:
+                invalid()
+    if action=="create":
+        if fields["contract_type"] not in {"Tiempo indefinido","Plazo determinado","Obra o servicio"}:
+            invalid()
+        try:
+            admission=date.fromisoformat(fields["admission_date"])
+            first=date.fromisoformat(plan["period"]+"-01")
+            last=first.replace(day=monthrange(first.year,first.month)[1])
+            base=int(fields["base_salary"])
+        except (ValueError,TypeError):
+            invalid()
+        if (not fields["full_name"] or len(fields["full_name"])>180 or not fields["position"]
+                or len(fields["position"])>140 or not 0<base<=2147483647
+                or admission>last or admission>core.current_paraguay_date()):
+            invalid()
+        if not row["document"].isascii() or not row["document"].isdigit() or len(row["document"])>40:
+            invalid()
+        if db.scalar(select(Employee.id).where(Employee.company_id==company.id,_normalized_expr()==row["document"])):
+            raise HTTPException(409,"Ya existe un legajo para esta cédula.")
+        _,numbers=_rei_company_match(db,user,plan)
+        target=_rei_patronal_key(plan["patronal"])
+        branches=[bid for (cid,bid),num in numbers.items() if cid==company.id and _rei_patronal_key(num)==target]
+        if _rei_patronal_key(company.ips_employer_number)==target and not branches:
+            branch_id=None
+        elif _rei_patronal_key(company.ips_employer_number)!=target and len(branches)==1:
+            branch_id=branches[0]
+        else:
+            raise HTTPException(409,"La sucursal no es única; completá el alta en Mantenimientos.")
+        code=core._next_employee_code(db,company.id)
+        if not 1<=code<=2147483647:
+            raise HTTPException(409,"No hay código de legajo disponible.")
+        worker=Employee(company_id=company.id,branch_id=branch_id,employee_code=code,
+            document_number=row["document"],full_name=fields["full_name"],position=fields["position"],
+            admission_date=admission,base_salary=base,contract_type=fields["contract_type"],
+            payment_frequency=fields["payment_frequency"],ips_contributor=True,status="Activo",updated_by=user.email)
+        db.add(worker)
+        try:
+            db.flush()
+            db.add(EmployeeComplianceProfile(employee_id=worker.id,salary_type=fields["payment_frequency"],
+                shift=fields["shift"],daily_hours=fields["daily_hours"],weekly_hours=fields["weekly_hours"]))
+            core.add_employee_event(db,worker,user,"Alta","Incorporación de legajo",
+                "Datos confirmados por el operador; sin alta oficial.",admission,base)
+            core.write_audit(db,user,"crear","funcionario",str(worker.id),"Legajo desde REI · SHA-256 "+plan["sha256"])
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409,"La cédula o el código ya existe. Analizá nuevamente.") from exc
+        return worker.id
+    worker=db.scalar(select(Employee).where(Employee.id==row["employee_id"],Employee.company_id==company.id).with_for_update())
+    if not worker:
+        raise HTTPException(409,"Legajo no disponible.")
+    profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id).with_for_update())
+    if "payment_frequency" in fields and (not profile or unknown_profile_value(profile.salary_type)):
+        # Same confirmed modality fills both missing representations.
+        fields["salary_type"]=fields["payment_frequency"]
+    if "payment_frequency" in fields:
+        if not unknown_profile_value(worker.payment_frequency):
+            raise HTTPException(409,"La modalidad ya fue completada.")
+        worker.payment_frequency=fields.pop("payment_frequency")
+    if profile is None:
+        profile=EmployeeComplianceProfile(employee_id=worker.id)
+        db.add(profile)
+    else:
+        for key in fields:
+            old=getattr(profile,key)
+            if (old not in (None,0,"") if key in {"daily_hours","weekly_hours"} else not unknown_profile_value(old)):
+                raise HTTPException(409,"El dato ya fue completado. Revisá el legajo.")
+    for key,value in fields.items():
+        setattr(profile,key,value)
+    worker.updated_by=user.email
+    core.write_audit(db,user,"actualizar","funcionario",str(worker.id),"Completar datos faltantes desde REI · SHA-256 "+plan["sha256"])
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409,"El legajo cambió. Analizá nuevamente.") from exc
+    return worker.id
+
+
 @router.post(REI_PDF_PATH)
 async def rei_pdf_import(request: Request, user: Operator, db: Database,
                          upload: UploadFile=File(...), confirm: str=Form(""),
-                         fingerprint: str=Form("")):
+                         fingerprint: str=Form(""), legajo_document: str=Form(""), legajo_data: str=Form("")):
     from .calculator_routes import SOURCE
     try:
         plan=parse_rei_pdf(await upload.read(MAX_BYTES+1))
     except SnapshotError as exc:
         raise HTTPException(422,str(exc)) from None
-    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes")
+    if legajo_document:
+        selected,_=_rei_company_match(db,user,plan)
+        db.scalar(select(Company).where(Company.id==selected.id).with_for_update())
+    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes" or bool(legajo_document))
     ready=[r for r in rows if r["result"] is not None]
     digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
+    legajo_saved=None
+    if legajo_document:
+        if confirm or fingerprint!=digest:
+            raise HTTPException(409,"La vista previa cambió. Analizá nuevamente.")
+        row=next((r for r in rows if r["document"]==legajo_document),None)
+        if not row:
+            raise HTTPException(422,"La cédula no figura en esta planilla.")
+        try:
+            fields=json.loads(legajo_data)
+        except (ValueError,TypeError):
+            raise HTTPException(422,"No se pudieron leer los datos del legajo.") from None
+        legajo_saved=_rei_save_legajo(db,user,company,plan,row,fields)
+        company,rows=_rei_pdf_proposals(db,user,plan)
+        ready=[r for r in rows if r["result"] is not None]
+        digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
     created=[]
     if confirm=="yes":
         if fingerprint!=digest:
@@ -414,6 +573,6 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
             created.append(record.id)
         db.commit()
     return {"company":company.legal_name,"period":plan["period"],"total":plan["total"],
-            "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,
+            "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,"legajo_saved":legajo_saved,"company_id":company.id,
             "rows":[{**{k:v for k,v in row.items() if k not in {"data","result"}},
                      "net":row["result"]["net"] if row["result"] else None} for row in rows]}
