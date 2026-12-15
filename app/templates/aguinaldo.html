@@ -98,7 +98,7 @@
           {% endfor %}
         </select>
       </label>
-      <label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ suggested_year }}" required></label>
+      <label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ history_year if history_year is not none else '' }}" placeholder="Todos"></label>
       <button class="btn primary" type="submit">Consultar</button>
     </form>
     <p class="agu-context-help">Elegí solamente la empresa para calcular en conjunto, o seleccioná un funcionario para consultar su detalle.</p>
@@ -224,7 +224,7 @@
   <p class="agu-caption">Seleccioná una empresa para comenzar. El funcionario es opcional.</p>
   {% endif %}
   <section class="agu-panel trace-workspace" aria-labelledby="agu-records-title">
-    <div class="agu-history-head"><h2 id="agu-records-title">Historial de aguinaldos guardados · {{ suggested_year }}</h2>
+    <div class="agu-history-head"><h2 id="agu-records-title">Historial de aguinaldos guardados · {{ history_year if history_year is not none else "Todos los ejercicios" }}</h2>
       <label>Estado <select form="aguinaldoFilters" name="status" onchange="this.form.submit()"><option value="">Todos</option>{% for opt in ['Borrador','Revisar','Aprobado','Pagado','Anulado'] %}<option value="{{ opt }}" {{ 'selected' if selected_status == opt }}>{{ opt }}</option>{% endfor %}</select></label></div>
     <div class="agu-company-summary">
       <div class="agu-metric"><small>Registros vigentes</small><strong>{{ history_count }}</strong></div>
