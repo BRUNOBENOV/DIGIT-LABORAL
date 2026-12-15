@@ -44,28 +44,29 @@ def proposal(db,payroll,line):
     saved=marker(line)
     start=date.fromisoformat(payroll.period+"-01")
     end=start.replace(day=monthrange(start.year,start.month)[1])
+    data=salary_novelties(db,payroll.company_id,worker.id,payroll.period)
+    if data.get("reposo_requires_review"):
+        raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")
     if approved_salary(db,payroll.company_id,worker.id,payroll.period):
         if saved:
             raise ValueError("Existe un salario individual aprobado; conciliar nómina.")
         return None
     if worker.admission_date>start or (worker.termination_date and worker.termination_date<end) or len(payroll_period_intersections(periods_for_employee(db,worker.id),start,end))>1:
-        if saved:
-            raise ValueError("Cambió el vínculo de la nómina automática.")
+        if saved or data.get("reposo_present"):
+            raise ValueError("Vínculo parcial o mixto con reposo: conciliá el salario antes de cerrar.")
         return None
     profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
     monthly=monthly_profile_candidate(worker,profile) and (monthly_salary_type(worker.payment_frequency) or monthly_salary_type(getattr(profile,"salary_type",None)))
     if not monthly or "parcial" in str(worker.contract_type or "").casefold():
-        if saved:
-            raise ValueError("Cambió la modalidad de la nómina automática.")
+        if saved or data.get("reposo_present"):
+            raise ValueError("Modalidad sin homologar con reposo: conciliá el salario antes de cerrar.")
         return None
-    data=salary_novelties(db,payroll.company_id,worker.id,payroll.period)
     vac=salary_offsets(db,worker,payroll.period)
     advances=data["advance_proposal"]
     advance_rows=advances["rows"] if advances["can_auto_apply"] else []
-    if data.get("reposo_requires_review"):
-        raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")
     unpaid=data["suggested_paid_days"]
-    absence=line.base_salary-int(Decimal(line.base_salary)*unpaid/30) if unpaid is not None else 0
+    from .labor_calculator import monthly_salary_amount
+    absence=line.base_salary-monthly_salary_amount(line.base_salary,unpaid,"ips_truncate") if unpaid is not None else 0
     vacation=sum(r["amount"] for r in vac)
     advance=sum(r["amount"] for r in advance_rows)
     if not (saved or vacation or advance or absence):

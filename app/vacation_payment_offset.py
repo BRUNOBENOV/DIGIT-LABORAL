@@ -86,6 +86,7 @@ def salary_offsets(db, employee, month):
         ComplianceEvent.employee_id==employee.id, ComplianceEvent.authority=="REOP",
         ComplianceEvent.event_type=="Vacaciones", ComplianceEvent.status!="Anulado"))
     result = []
+    seen = set()
     for event in events:
         data = json.loads(event.payload_json or "{}")
         snapshot = data.get("salary_payment_allocation")
@@ -109,6 +110,9 @@ def salary_offsets(db, employee, month):
         if item.payment_date > current_date():
             continue
         if expected:
+            if item.id in seen:
+                raise ValueError("Hay más de un respaldo de pago para la misma vacación; conciliá antes de liquidar.")
+            seen.add(item.id)
             row = {"vacation_id":item.id,"amount":expected,"payment_date":snapshot["payment_date"]}
             withheld = snapshot.get("ordinary_ips_withheld", 0)
             if withheld:

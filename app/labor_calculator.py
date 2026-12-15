@@ -42,6 +42,16 @@ def amount(value):
     return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def monthly_salary_amount(salary, days, rounding="commercial"):
+    """Shared proration; round only the final proportional salary."""
+    base, count = Decimal(str(salary)), Decimal(str(days))
+    if (not base.is_finite() or not count.is_finite() or base < 0 or not 0 <= count <= 30
+            or rounding not in {"commercial", "ips_truncate"}):
+        raise CalculationError("Base, días o criterio de redondeo salarial inválidos.", "days_paid")
+    raw = base * count / Decimal("30")
+    return amount(raw) if rounding == "commercial" else int(raw.to_integral_value(rounding=ROUND_DOWN))
+
+
 def aguinaldo_accrual(annual):
     return amount(Decimal(annual) / 12)
 
@@ -306,7 +316,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             # matemática de como máximo 1 Gs.) y únicamente en salario
             # mensual. No se alteran otros haberes, egresos ni jornaleros.
             raw_salary = (salary * days) / Decimal("30")
-            rounded_salary = amount(raw_salary)
+            rounded_salary = monthly_salary_amount(salary, days)
             salary_to_pay = rounded_salary
             rounding_method = str(data.get("monthly_proration_rounding") or "commercial").strip()
             if kind == "salary" and rounding_method not in {"commercial", "ips_truncate"}:
@@ -315,7 +325,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                     "monthly_proration_rounding",
                 )
             if kind == "salary" and rounding_method == "ips_truncate":
-                salary_to_pay = int(raw_salary.to_integral_value(rounding=ROUND_DOWN))
+                salary_to_pay = monthly_salary_amount(salary, days, "ips_truncate")
                 if salary_to_pay != rounded_salary:
                     fact("Diferencia por truncamiento del salario mensual",
                          f"Gs. {salary_to_pay - rounded_salary:+d}")
@@ -332,7 +342,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
                              if kind == "salary" and rounding_method == "commercial" else "")
             if ips_reference:
                 ips_salary = int(number(data, "ips_salary_reference", "salario real declarado en IPS"))
-                truncated_salary = int(raw_salary.to_integral_value(rounding=ROUND_DOWN))
+                truncated_salary = monthly_salary_amount(salary, days, "ips_truncate")
                 if ips_salary not in {rounded_salary, truncated_salary}:
                     raise CalculationError(
                         "El salario real de IPS no coincide con el redondeo comercial ni con el "
