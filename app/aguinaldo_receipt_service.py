@@ -56,6 +56,25 @@ def _json_dict(value):
     return parsed if isinstance(parsed, dict) else {}
 
 
+def operational_aguinaldo_notes(notes):
+    """Technical LSAGU provenance stays in the saved record, not in the work list.
+
+    Only suppress the known generated import envelope. Preserve actual
+    operator observations and unrelated text, including ordinary uses of 'copia'.
+    """
+    raw = str(notes or "").strip()
+    folded = raw.casefold()
+    if (folded.startswith(("lsagu actualizado ", "lsagu importado ", "importación lsagu "))
+            and ".xlsx" in folded and "fila " in folded
+            and "codemp" in folded and "codtra" in folded):
+        # Original import metadata is retained verbatim in the database.
+        # Any later operator notes after the known closing sentence remain visible.
+        import re
+        end = re.search(r"(?:no acredita pago|base anual no informada)\.", raw, flags=re.I)
+        return raw[end.end():].strip(" \n;·") if end else ""
+    return raw
+
+
 def receipt_model(item, employee, company, source_kind, detail=None):
     if source_kind == "registro":
         exercise = item.year
@@ -95,7 +114,7 @@ def receipt_model(item, employee, company, source_kind, detail=None):
         "payment_method": detail.payment_method if detail else "",
         "payment_date": detail.payment_date if detail else None,
         "has_payment_data": bool(detail and detail.payment_date and detail.payment_method),
-        "notes": item.notes or "",
+        "notes": operational_aguinaldo_notes(item.notes),
     }
 
 
