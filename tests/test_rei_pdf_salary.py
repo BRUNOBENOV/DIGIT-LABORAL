@@ -258,3 +258,72 @@ def test_unknown_monthly_mode_can_save_exact_draft_but_not_approve(web_case,monk
     # Existing drafts are still protected; the importer never changes a known modality.
     with pytest.raises(HTTPException,match="modalidad mensual"):
         _revalidate_calculation_before_approval(record,db)
+
+
+def test_rei_create_legajo_and_refresh_without_second_pdf_selection(web_case,monkeypatch):
+    from app.models import Employee, EmployeeComplianceProfile, CalculationRecord
+    client,db,_,company,worker,_=web_case
+    company.ips_employer_number="0101-01-00001"
+    worker.admission_date=date(2020,1,1)
+    worker.base_salary=3044000
+    worker.payment_frequency="Mensual"
+    worker.ips_contributor=True
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    raw=pdf(HEADER+ROWS)
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    def send(**data):
+        return client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},data=data,headers=headers)
+    before=send().json()
+    row=before["rows"][1]
+    assert row["legajo_action"]=="create"
+    assert row["legajo_fields"]["base_salary"]==""  # Reposo amount is not the contractual salary.
+    fields=dict(full_name=row["name"],position="Auxiliar",admission_date="2025-01-01",
+        base_salary="3044000",contract_type="Tiempo indefinido",payment_frequency="Mensual",
+        shift="Diurno",daily_hours="8",weekly_hours="48")
+    args=dict(legajo_document=row["document"],legajo_data=__import__("json").dumps(fields))
+    assert send(fingerprint="stale",**args).status_code==409
+    response=send(fingerprint=before["fingerprint"],**args)
+    assert response.status_code==200,response.text
+    after=response.json()
+    created=db.get(Employee,after["legajo_saved"])
+    assert created.company_id==company.id and created.document_number=="1000002"
+    assert created.base_salary==3044000 and created.ips_contributor
+    assert after["rows"][1]["employee_id"]==created.id
+    assert after["rows"][1]["legajo_action"] is None
+    assert db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==created.id)).weekly_hours==48
+    assert send(fingerprint=before["fingerprint"],**args).status_code==409
+    assert not list(db.scalars(select(CalculationRecord)))
+
+
+def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
+    import json
+    from app.models import EmployeeComplianceProfile
+    client,db,_,company,worker,_=web_case
+    company.ips_employer_number="0101-01-00001"
+    worker.admission_date=date(2020,1,1)
+    worker.base_salary=3044000
+    worker.payment_frequency="No especificado"
+    worker.ips_contributor=True
+    db.add(EmployeeComplianceProfile(employee_id=worker.id,salary_type="No especificado",
+        shift="Diurno",daily_hours=8,weekly_hours=48))
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    def send(**data):
+        return client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},data=data,headers=headers)
+    before=send().json()
+    assert before["rows"][0]["legajo_action"]=="complete"
+    assert set(before["rows"][0]["legajo_fields"])=={"payment_frequency","salary_type"}
+    args=dict(fingerprint=before["fingerprint"],legajo_document="1000001")
+    fields={"payment_frequency":"Mensual","salary_type":"Mensual"}
+    assert send(**args,legajo_data=json.dumps(dict(fields,daily_hours="4"))).status_code==409
+    response=send(**args,legajo_data=json.dumps(fields))
+    assert response.status_code==200,response.text
+    assert response.json()["rows"][0]["net"]==2770040
+    assert response.json()["rows"][0]["legajo_action"] is None
+    db.refresh(worker)
+    assert worker.payment_frequency=="Mensual" and worker.base_salary==3044000
+    assert db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id)).daily_hours==8
