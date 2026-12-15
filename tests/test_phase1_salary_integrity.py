@@ -131,3 +131,51 @@ def test_payroll_matches_rei_for_two_approved_reposos(web_case):
     october=salary_novelties(db,company.id,worker.id,"2026-10")
     assert october["unpaid_days"]==4
     assert october["reposo_requires_review"]
+
+
+@pytest.mark.parametrize("start,end,expected",[
+    (date(2026,10,10),date(2026,10,14),[25,26]),
+    (date(2026,10,31),date(2026,10,31),[29,30]),
+    (date(2026,10,1),date(2026,10,30),[0,1]),
+])
+def test_partial_31_day_reposo_exposes_candidates_without_automatic_deduction(web_case,start,end,expected):
+    _,db,_,company,worker,_=web_case
+    worker.admission_date=date(2024,1,1)
+    worker.payment_frequency="Mensual"
+    db.commit()
+    add_reposo(db,company,worker,start,end)
+    result=salary_novelties(db,company.id,worker.id,"2026-10")
+    assert result["reposo_requires_review"]
+    assert not result["can_apply_paid_days"]
+    assert result["suggested_paid_days"] is None
+    evidence=result["month31_reconciliation"]
+    assert evidence["candidate_paid_days"]==expected
+    assert evidence["calendar_days"]==31 and evidence["monthly_base"]==30
+    assert evidence["requires_verified_evidence"] is True
+    daily=salary_novelties(db,company.id,worker.id,"2026-10","daily")
+    assert not daily["can_apply_paid_days"]
+    assert "month31_reconciliation" not in daily
+
+
+def test_partial_31_day_reposo_with_pending_treatment_has_no_candidate(web_case):
+    _,db,_,company,worker,_=web_case
+    worker.admission_date=date(2024,1,1)
+    db.commit()
+    add_reposo(db,company,worker,date(2026,10,1),date(2026,10,5))
+    add_reposo(db,company,worker,date(2026,10,10),date(2026,10,11),status="Registrado")
+    result=salary_novelties(db,company.id,worker.id,"2026-10")
+    assert result["reposo_requires_review"] and not result["can_apply_paid_days"]
+    assert "month31_reconciliation" not in result
+
+
+def test_daily_repo_never_converts_calendar_absence_into_jornales(web_case):
+    _,db,_,company,worker,_=web_case
+    worker.admission_date=date(2024,1,1)
+    worker.payment_frequency="Jornal"
+    db.commit()
+    add_reposo(db,company,worker,date(2026,11,10),date(2026,11,15))
+    result=salary_novelties(db,company.id,worker.id,"2026-11","daily")
+    assert result["unpaid_days"]==6
+    assert result["suggested_paid_days"] is None
+    assert result["reposo_requires_review"]
+    assert not result["can_apply_paid_days"]
