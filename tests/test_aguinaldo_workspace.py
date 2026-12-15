@@ -206,3 +206,13 @@ def test_company_aguinaldo_batch_scope_and_duplicate_guard(monkeypatch):
             assert len(records) == 2
             assert {item.calculated_amount for item in records} == {3_000_000, 2_000_000}
             assert {item.status for item in records} == {"Borrador"}
+
+
+def test_import_provenance_is_not_an_operational_observation():
+    from app.aguinaldo_receipt_service import operational_aguinaldo_notes
+    raw = ("LSAGU actualizado 09/12/2026 · Copia de lsagu.xlsx · fila 16765 · "
+           "CODEMP 2055 · CODTRA 055024 · AGUINA original 287488.89 · "
+           "periodo 2026-11-27 a 2026-12-31 · Base anual no informada; no acredita pago.")
+    assert operational_aguinaldo_notes(raw) == ""
+    assert operational_aguinaldo_notes(raw + " Revisado por contabilidad.") == "Revisado por contabilidad."
+    assert operational_aguinaldo_notes("Copia de comprobante entregada al funcionario.") == "Copia de comprobante entregada al funcionario."
