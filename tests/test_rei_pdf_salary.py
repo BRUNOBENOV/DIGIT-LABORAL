@@ -190,8 +190,8 @@ def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypa
     assert row["reposo_days"]==26
     assert (row["expected_days"],row["expected_hours"])==(3,24)
     assert row["preview_net"]==369338
-    assert row["net"] is None and preview["ready"]==0
-    assert "26 días de reposo registrados" in row["issues"][0]
+    assert row["net"]==369338 and preview["ready"]==1
+    assert "Reposos coinciden con REI" in row["review_notes"][0]
     assert not list(db.scalars(select(CalculationRecord)))
     ops=list(db.scalars(select(LaborOperation).where(LaborOperation.operation_type=="reposo")))
     for op in ops:
@@ -221,3 +221,40 @@ def test_rei_missing_profile_does_not_hide_known_monthly_calendar(web_case,monke
     assert (row["expected_days"],row["expected_hours"])==(25,200)
     assert row["schedule_reference"]
     assert row["preview_net"]==2770040
+
+
+def test_unknown_monthly_mode_can_save_exact_draft_but_not_approve(web_case,monkeypatch):
+    import json
+    from fastapi import HTTPException
+    from app.main import _revalidate_calculation_before_approval
+    from app.models import CalculationRecord
+    client,db,_,company,worker,_=web_case
+    company.ips_employer_number="0101-01-00001"
+    worker.admission_date=date(2020,1,1)
+    worker.base_salary=3044000
+    worker.payment_frequency="No especificado"
+    worker.ips_contributor=True
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    def send(**data):
+        return client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},
+            data=data,headers=headers)
+    preview=send().json()
+    assert preview["ready"]==1,preview
+    assert preview["rows"][0]["net"]==2770040
+    assert preview["rows"][0]["review_notes"]
+    saved=send(confirm="yes",fingerprint=preview["fingerprint"])
+    assert saved.status_code==200,saved.text
+    record=db.scalar(select(CalculationRecord))
+    assert record.status=="Borrador"
+    assert json.loads(record.result_json)["rei_pdf_review_pending"]["monthly_proposed"]
+    assert worker.payment_frequency=="No especificado"
+    with pytest.raises(HTTPException,match="modalidad mensual"):
+        _revalidate_calculation_before_approval(record,db)
+    worker.payment_frequency="Jornal"
+    db.commit()
+    # Existing drafts are still protected; the importer never changes a known modality.
+    with pytest.raises(HTTPException,match="modalidad mensual"):
+        _revalidate_calculation_before_approval(record,db)
