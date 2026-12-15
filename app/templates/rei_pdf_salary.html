@@ -2,39 +2,126 @@
 {% block title %}Importar planilla REI | DIGIT LABORAL{% endblock %}
 {% block page_name %}Importar planilla REI{% endblock %}
 {% block content %}
-<section class="panel" style="max-width:1200px;margin:auto">
+<style>
+.rei-work{max-width:1250px;margin:auto;display:grid;gap:16px}
+.rei-work [hidden]{display:none!important}
+.rei-work h1,.rei-work h2{margin:0}
+.rei-upload{border:2px dashed #b9c9df;border-radius:12px;padding:22px;background:#f7faff;display:grid;gap:10px;justify-items:start}
+.rei-upload:focus-within{border-color:#2454af}
+.rei-upload input{max-width:100%}
+.rei-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rei-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.rei-metrics>div{padding:12px;border:1px solid #dbe4ef;border-radius:9px;display:grid;gap:5px}
+.rei-metrics strong{font-size:1.15rem;color:#173b73}
+.rei-notice{padding:12px;border-radius:8px;background:#eef4ff;color:#214579;overflow-wrap:anywhere}
+.rei-notice[data-state="error"]{background:#fff2ed;color:#923b23}
+.rei-notice[data-state="success"]{background:#edf7f0;color:#1b633e}
+.rei-table{overflow-x:auto}
+.rei-table table{width:100%;min-width:860px}
+.rei-table td{vertical-align:middle}
+.rei-table th:nth-child(n+3):nth-child(-n+7),.rei-table td:nth-child(n+3):nth-child(-n+7){text-align:right;white-space:nowrap}
+.rei-table td:last-child{max-width:280px;overflow-wrap:anywhere}
+.rei-state{font-weight:600;color:#226447}
+.rei-state.review{color:#936318}
+.rei-caption{font-size:.85rem;color:#63768d;margin:8px 0}
+</style>
+<div class="rei-work">
+<section class="panel">
 <h1>Importar planilla REI</h1>
-<p>Seleccioná el PDF Detalle de Planilla del IPS. Se identifica la empresa y el mes, se concilian los legajos y se preparan las liquidaciones compatibles.</p>
-<form id="reiPdfForm" enctype="multipart/form-data" action="/app/compliance/portal-reconciliation/importar-pdf">
+<p>Subí el PDF Detalle de Planilla del IPS. DIGIT identifica la empresa y calcula los salarios compatibles.</p>
+<form id="reiPdfForm" method="post" enctype="multipart/form-data" action="/app/compliance/portal-reconciliation/importar-pdf" data-no-inline-validation>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label>Planilla IPS (PDF)<input type="file" name="upload" accept="application/pdf,.pdf" required></label>
-<button class="btn primary" type="submit">Analizar planilla</button>
-<button class="btn" type="button" id="reiSave" disabled>Guardar borradores compatibles</button>
+<div class="rei-upload">
+<label for="reiFile"><strong>Seleccionar planilla del IPS</strong></label>
+<input id="reiFile" type="file" name="upload" accept="application/pdf,.pdf" required>
+<span class="rei-caption">PDF con texto seleccionable · hasta 5 MB. El análisis comienza al seleccionar el archivo.</span>
+<div class="rei-actions">
+<button class="btn outline" type="submit" data-keep-enabled="true" id="reiAnalyze">Analizar nuevamente</button>
+<a href="/app/liquidaciones?tipo=salary" class="btn outline">Volver a Salarios</a>
+</div>
+</div>
 </form>
-<p id="reiNotice" role="status" aria-live="polite"></p>
-<div style="overflow:auto"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Salario imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
-<p>Las jornadas y horas no constan en este formato REI. Se distinguen previsiones del calendario y registros disponibles; no se afirma asistencia efectiva ni pago. No se reemplazan liquidaciones existentes.</p>
+<p class="rei-notice" id="reiNotice" role="status" aria-live="polite" hidden></p>
 </section>
+<section class="panel" id="reiResults" hidden>
+<h2 id="reiCompany">Resultado de la planilla</h2>
+<p id="reiPeriod" class="rei-caption"></p>
+<div class="rei-metrics">
+<div><small>Asegurados</small><strong id="reiCount">—</strong></div>
+<div><small>Total imponible IPS</small><strong id="reiTotal">—</strong></div>
+<div><small>Listos para guardar</small><strong id="reiReady">—</strong></div>
+<div><small>Requieren revisión</small><strong id="reiReview">—</strong></div>
+</div>
+<div class="rei-actions">
+<button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores compatibles</button>
+<label><input type="checkbox" id="reiOnlyReview"> Mostrar solo pendientes</label>
+</div>
+<div class="rei-table"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
+<p class="rei-caption">Las jornadas previstas se calculan a partir del calendario y las novedades registradas. No prueban asistencia efectiva ni pago. No se sobrescriben liquidaciones existentes.</p>
+<div id="reiSaved" class="rei-actions" hidden></div>
+</section>
+</div>
 <script>
 (()=>{
-const form=document.getElementById("reiPdfForm"),save=document.getElementById("reiSave"),notice=document.getElementById("reiNotice"),body=document.getElementById("reiRows");
-let fingerprint="",busy=false;
+const $=id=>document.getElementById(id);
+const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),review=$("reiOnlyReview"),saved=$("reiSaved");
+let fingerprint="",busy=false,rows=[],completed=false;
 const gs=x=>x==null?"—":"Gs. "+Number(x).toLocaleString("es-PY");
-form.elements.upload.addEventListener("change",()=>{fingerprint="";save.disabled=true;body.replaceChildren();notice.textContent="";});
-async function run(confirm){
- if(busy||!form.reportValidity())return;
- busy=true;save.disabled=true;form.querySelector('[type="submit"]').disabled=true;
- const data=new FormData(form);if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);}
- try{
- const res=await fetch(form.action,{method:"POST",body:data,headers:{"X-CSRF-Token":form.elements.csrf_token.value}});
- const result=await res.json();if(!res.ok)throw new Error(typeof result.detail==="string"?result.detail:"No se pudo procesar la planilla.");
- fingerprint=result.fingerprint;body.replaceChildren();
- for(const row of result.rows){const tr=document.createElement("tr");for(const val of [row.name,row.movement,row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / "),[row.observed_days??"—",row.observed_hours??"—"].join(" / "),gs(row.net),row.issues.join(" · ")||"Compatible"]){const td=document.createElement("td");td.textContent=val;tr.append(td);}body.append(tr);}
- notice.textContent=result.company+" · "+result.period+" · "+gs(result.total)+" · "+(confirm?result.created.length+" borradores guardados":result.ready+" borradores compatibles de "+result.rows.length);
- save.disabled=confirm||!result.ready;
- }catch(e){notice.textContent=e.message;fingerprint="";}finally{busy=false;form.querySelector('[type="submit"]').disabled=false;}
+const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;};
+function reset(){
+ fingerprint="";rows=[];completed=false;save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;review.checked=false;
 }
-form.addEventListener("submit",e=>{e.preventDefault();run(false);});save.addEventListener("click",()=>run(true));
+function renderRows(){
+ body.replaceChildren();
+ for(const row of rows){
+  if(review.checked&&!row.issues.length)continue;
+  const tr=document.createElement("tr");
+  const values=[row.name,row.movement||"—",row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / "),[row.observed_days??"—",row.observed_hours??"—"].join(" / "),gs(row.net),row.issues.join(" · ")||(completed?"Borrador guardado":"Compatible")];
+  values.forEach((val,i)=>{const td=document.createElement("td");td.textContent=val;if(i===7)td.className="rei-state"+(row.issues.length?" review":"");tr.append(td);});body.append(tr);
+ }
+}
+async function responseData(res){
+ const type=res.headers.get("content-type")||"";
+ if(res.redirected)throw new Error("La sesión pudo haber vencido. Volvé a ingresar y seleccioná la planilla.");
+ if(!type.toLowerCase().includes("application/json")){
+  const messages={401:"Volvé a iniciar sesión.",403:"La sesión o los permisos no permiten la carga. Actualizá la página.",413:"El archivo supera el tamaño permitido (5 MB).",422:"La planilla no pudo validarse.",429:"Demasiadas solicitudes. Reintentá.",502:"Render no respondió correctamente. Reintentá.",503:"El servicio no está disponible en este momento.",504:"El servidor tardó demasiado en responder. Reintentá."};
+  throw new Error(messages[res.status]||"El servidor devolvió una respuesta inesperada (HTTP "+res.status+"). Reintentá; no se confirma ningún guardado.");
+ }
+ let result;try{result=await res.json();}catch{throw new Error("La respuesta del servidor está incompleta. Reintentá.");}
+ if(!res.ok)throw new Error((typeof result.detail==="string"?result.detail:"No se pudo validar la planilla.")+(result.request_id?" · Referencia: "+result.request_id:""));
+ if(!result||!Array.isArray(result.rows))throw new Error("La respuesta no contiene el resultado de la planilla.");
+ return result;
+}
+async function run(confirm){
+ if(busy||!form.reportValidity()||(confirm&&!fingerprint))return;
+ if(file.files[0].size>5000000){notify("El archivo supera el límite de 5 MB.","error");return;}
+ if(!confirm)reset();
+ const data=new FormData(form);if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);}
+ busy=true;save.disabled=true;analyze.disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
+ notify(confirm?"Guardando borradores compatibles…":"Leyendo la planilla y conciliando salarios…");
+ try{
+ const res=await fetch(form.action,{method:"POST",body:data,headers:{"Accept":"application/json","X-CSRF-Token":form.elements.csrf_token.value},credentials:"same-origin"});
+ const result=await responseData(res);
+ fingerprint=result.fingerprint;rows=result.rows;completed=confirm;
+ $("reiCompany").textContent=result.company;
+ $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
+ $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?result.created.length:result.ready;$("reiReview").textContent=rows.filter(r=>r.issues.length).length;
+ panel.hidden=false;renderRows();
+ if(confirm){
+  notify(result.created.length+" borradores guardados correctamente.","success");
+  for(const id of result.created){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+id;a.textContent="Abrir liquidación #"+id;saved.append(a);}saved.hidden=!result.created.length;
+ }else{
+  notify(result.ready+" de "+rows.length+" registros compatibles. Revisá únicamente las excepciones.",result.ready?"success":"info");
+  save.disabled=!result.ready;
+ }
+ }catch(e){
+ fingerprint="";save.disabled=true;
+ notify(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message,"error");
+ }finally{busy=false;file.disabled=false;analyze.disabled=false;analyze.textContent="Analizar nuevamente";}
+}
+file.addEventListener("change",()=>{reset();if(file.files.length)run(false);});
+form.addEventListener("submit",e=>{e.preventDefault();run(false);});
+save.addEventListener("click",()=>run(true));review.addEventListener("change",renderRows);
 })();
 </script>
 {% endblock %}
