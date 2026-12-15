@@ -8,7 +8,7 @@ from tests.test_labor_suite import web_case, token  # noqa: F401
 
 HEADER = """INSTITUTO DE PREVISION SOCIAL   Detalle de Planilla
 Declaracion Jurada de Salarios     Ide : 12345
-RUC : 80000001-0
+RUC : 80000001
 Nro Patronal: 0101-01-00001
 Periodo : 1006 - NOVIEMBRE/2026
 Can.Asegur: 2
@@ -76,3 +76,10 @@ def test_upload_matches_company_and_saves_ordinary_drafts_only_once(web_case,mon
     assert records[0].status=="Borrador" and records[0].source=="Centro laboral"
     assert records[0].amount==2770040
     assert send(confirm="yes",fingerprint=preview["fingerprint"]).status_code==409
+
+
+def test_rei_ruc_matches_missing_check_digit_only():
+    from app.portal_reconciliation_routes import _rei_ruc_matches
+    assert _rei_ruc_matches("80000001-0", "80000001")
+    assert not _rei_ruc_matches("80000001-0", "80000001-1")
+    assert not _rei_ruc_matches("80000002-0", "80000001")
