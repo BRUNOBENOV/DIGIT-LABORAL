@@ -238,8 +238,9 @@ def test_unknown_monthly_mode_can_save_exact_draft_but_not_approve(web_case,monk
     monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
     url="/app/compliance/portal-reconciliation/importar-pdf"
     headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    raw=pdf(HEADER+ROWS)
     def send(**data):
-        return client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},
+        return client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},
             data=data,headers=headers)
     preview=send().json()
     assert preview["ready"]==1,preview
@@ -312,8 +313,9 @@ def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
     monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
     url="/app/compliance/portal-reconciliation/importar-pdf"
     headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    raw=pdf(HEADER+ROWS)
     def send(**data):
-        return client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},data=data,headers=headers)
+        return client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},data=data,headers=headers)
     before=send().json()
     assert before["rows"][0]["legajo_action"]=="complete"
     assert set(before["rows"][0]["legajo_fields"])=={"payment_frequency"}
