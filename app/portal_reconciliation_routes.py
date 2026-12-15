@@ -164,3 +164,141 @@ async def portal_reconciliation_preview(
         "patronal_verified_in_digit": True, "counts": counts, "rows": output,
         "notice": "Vista de conciliación en lectura. Los importes IPS son declarados; no prueban pago ni equivalen necesariamente al bruto de Digit. No se guardó ni aprobó ningún salario.",
     }
+
+
+"""Upload REI PDF and prepare ordinary salary drafts using the existing motor."""
+from __future__ import annotations
+import json
+from hashlib import sha256
+from fastapi import File, Form, UploadFile
+from .rei_pdf_salary import parse_rei_pdf, MAX_BYTES
+
+REI_PDF_PATH = "/app/compliance/portal-reconciliation/importar-pdf"
+
+@router.get(REI_PDF_PATH, response_class=HTMLResponse)
+def rei_pdf_page(request: Request, user: Operator, db: Database):
+    return core.render(request, "rei_pdf_salary.html", db, user)
+
+def _rei_pdf_proposals(db, user, plan, lock=False):
+    from .calculator_routes import context, calculate_scoped, private_context
+    from .salary_month_defaults import salary_month_defaults
+    from .salary_novelties import salary_novelties
+    from .salary_data import SALARY_TYPES, official_salary_period_submitted
+    from .labor_calculator import CalculationError
+    from .payroll_calendar import monthly_salary_type
+    from .models import EmployeeComplianceProfile
+    companies = list(db.scalars(select(Company).where(Company.id.in_(core.company_ids_for_user(db,user)))))
+    matches = [c for c in companies if digits(c.ips_employer_number) == digits(plan["patronal"])
+               and digits(c.ruc) == digits(plan["ruc"])]
+    if len(matches) != 1:
+        raise HTTPException(422, "La patronal y el RUC no identifican una única empresa autorizada.")
+    company = matches[0]
+    period = plan["period"]
+    if period >= core.current_paraguay_date().strftime("%Y-%m"):
+        raise HTTPException(422, "La carga automática está habilitada para meses finalizados.")
+    docs = [r["document"] for r in plan["rows"]]
+    query = select(Employee).where(Employee.company_id == company.id,_normalized_expr().in_(docs)).order_by(Employee.id)
+    workers = list(db.scalars(query.with_for_update() if lock else query))
+    by_doc = {}
+    for worker in workers:
+        by_doc.setdefault(digits(worker.document_number), []).append(worker)
+    ids = [w.id for w in workers]
+    existing = set(db.scalars(select(CalculationRecord.employee_id).where(
+        CalculationRecord.company_id==company.id, CalculationRecord.reference_period==period,
+        CalculationRecord.calculation_type.in_(SALARY_TYPES), CalculationRecord.status.notin_(("Anulado","Rectificado")),
+        CalculationRecord.employee_id.in_(ids))))
+    payroll_ids = set(db.scalars(select(PayrollLine.employee_id).join(Payroll).where(
+        Payroll.company_id==company.id,Payroll.period==period,PayrollLine.employee_id.in_(ids))))
+    submitted = official_salary_period_submitted(db,company.id,period)
+    out = []
+    for row in plan["rows"]:
+        item = dict(row, issues=[], data=None, result=None, employee_id=None,
+                    expected_days=None, expected_hours=None, observed_days=None, observed_hours=None)
+        out.append(item)
+        matches = by_doc.get(row["document"],[])
+        if len(matches)!=1:
+            item["issues"].append("Legajo no identificado de forma única.")
+            continue
+        worker=matches[0]
+        item["employee_id"]=worker.id
+        if worker.id in existing or worker.id in payroll_ids or submitted:
+            item["issues"].append("Ya existe liquidación, nómina o presentación oficial; no se reemplaza.")
+            continue
+        try:
+            profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
+            if not worker.ips_contributor or not monthly_salary_type(worker.payment_frequency) or not profile or not monthly_salary_type(profile.salary_type):
+                raise ValueError("Modalidad o régimen no homologado; revisar legajo.")
+            defaults=salary_month_defaults(db,worker,period)
+            if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0:
+                raise ValueError("Vínculo parcial o salario base pendiente.")
+            if row["movement"] not in {"NORMAL","REPOSO"} or not 1<=row["days_ips"]<=30:
+                raise ValueError("Movimiento o días requieren revisión individual.")
+            nov=salary_novelties(db,company.id,worker.id,period,"monthly")
+            # No infer exact dates or invent new absence records from a summary.
+            item["observed_days"]=nov["observed_worked_days"] if nov["can_apply_attendance"] else None
+            item["observed_hours"]=nov["observed_ordinary_hours"] if nov["can_apply_attendance"] else None
+            if row["movement"]=="NORMAL" and row["days_ips"]==30 and not nov["events"]:
+                item["expected_days"]=defaults["expected_days"]
+                item["expected_hours"]=defaults["expected_hours"]
+            if nov["requires_review"] or defaults.get("vacation_salary_draft"):
+                raise ValueError("Novedades o vacaciones pendientes de conciliación.")
+            if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
+                    not nov["can_apply_paid_days"] or nov["suggested_paid_days"]!=row["days_ips"]):
+                raise ValueError("Conciliá el reposo registrado con los días declarados al IPS.")
+            if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
+                raise ValueError("Días reducidos sin respaldo local.")
+            data=context("salary")["values"]
+            data.update(kind="salary",company_id=str(company.id),employee_id=str(worker.id),
+                month=period,salary=defaults["salary"],days_paid=str(row["days_ips"]),
+                pay_basis="monthly",apply_ips="on",ips_rate="9",employer_rate="16.5",
+                monthly_proration_rounding="ips_truncate",days_worked="",hours_worked="",payment_date="")
+            # Even observed hours are not automatically asserted as complete.
+            if item["expected_days"] is not None and item["expected_hours"] is not None:
+                data.update(days_worked=str(item["expected_days"]),hours_worked=str(item["expected_hours"]),
+                            forecast_prefilled="on")
+            result=calculate_scoped(data,db,private_context(db,user,data,include_ui=False))
+            if (str(data["days_paid"])!=str(row["days_ips"]) or result["gross"]!=row["salary_real_ips"]
+                or row["salary_real_ips"]!=row["salary_paid_ips"] or result.get("vacation_payment_provenance")
+                or result.get("vacation_separate_pending")):
+                raise ValueError("El motor no coincide con el salario real/imponible; revisar los conceptos sin inventar diferencias.")
+            result["rei_pdf_evidence"]={"plan_id":plan["plan_id"],"sha256":plan["sha256"],
+                "period":period,"patronal":plan["patronal"],"days_ips":row["days_ips"],
+                "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
+            result["notes"].append("Planilla REI conciliada. Días IPS no equivalen a jornadas efectivas; verificar asistencia y pagos antes de aprobar.")
+            item.update(data=data,result=result)
+        except (ValueError,CalculationError,ArithmeticError) as exc:
+            item["issues"].append(str(exc))
+    return company,out
+
+@router.post(REI_PDF_PATH)
+async def rei_pdf_import(request: Request, user: Operator, db: Database,
+                         upload: UploadFile=File(...), confirm: str=Form(""),
+                         fingerprint: str=Form("")):
+    from .calculator_routes import SOURCE
+    try:
+        plan=parse_rei_pdf(await upload.read(MAX_BYTES+1))
+    except SnapshotError as exc:
+        raise HTTPException(422,str(exc)) from None
+    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes")
+    ready=[r for r in rows if r["result"] is not None]
+    digest=sha256(json.dumps({"plan":plan["sha256"],"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
+    created=[]
+    if confirm=="yes":
+        if fingerprint!=digest:
+            raise HTTPException(409,"Los datos o novedades cambiaron desde la vista previa; consultá nuevamente.")
+        for row in ready:
+            result=row["result"]
+            record=CalculationRecord(company_id=company.id,employee_id=row["employee_id"],
+                calculation_type="suite_salary",reference_period=plan["period"],
+                input_json=json.dumps(row["data"],ensure_ascii=False),result_json=json.dumps(result,ensure_ascii=False),
+                amount=result["net"],status="Borrador",source=SOURCE,notes="",created_by=user.full_name)
+            db.add(record)
+            db.flush()
+            core.write_audit(db,user,"crear","liquidacion",str(record.id),
+                "Conciliación planilla IPS "+plan["plan_id"]+" · "+plan["sha256"])
+            created.append(record.id)
+        db.commit()
+    return {"company":company.legal_name,"period":plan["period"],"total":plan["total"],
+            "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,
+            "rows":[{**{k:v for k,v in row.items() if k not in {"data","result"}},
+                     "net":row["result"]["net"] if row["result"] else None} for row in rows]}
