@@ -105,3 +105,51 @@ def test_upload_errors_return_json_with_actionable_detail(web_case):
     assert 'data-keep-enabled="true"' in html
     assert '"Accept":"application/json"' in html
     assert 'id="reiResults" hidden' in html
+
+
+def test_patronal_formats_keep_all_segments():
+    from app.portal_reconciliation_routes import _rei_patronal_key, _rei_ruc_matches
+    assert _rei_patronal_key("0905-61-00498") == _rei_patronal_key("905-61-498")
+    assert _rei_patronal_key("0905-61-00498") == _rei_patronal_key("9056100498")
+    assert _rei_patronal_key("0905-61-00498") != _rei_patronal_key("498")
+    assert _rei_patronal_key("0905-61-00498") != _rei_patronal_key("0905-62-00498")
+    assert _rei_ruc_matches("80.000.001-0", "80000001")
+    assert not _rei_ruc_matches("80.000.001-0", "80000001-1")
+
+
+def test_rei_identifies_branch_patronal_and_reports_mismatch(web_case, monkeypatch):
+    from app.models import Branch, BranchComplianceProfile, EmployeeComplianceProfile, CalculationRecord
+    client,db,_,company,employee,_=web_case
+    company.ips_employer_number="0999-01-99999"
+    employee.admission_date=date(2020,1,1)
+    employee.base_salary=3044000
+    employee.payment_frequency="Mensual"
+    employee.ips_contributor=True
+    branch=Branch(company_id=company.id,name="Sucursal de prueba")
+    db.add(branch)
+    db.flush()
+    db.add(BranchComplianceProfile(branch_id=branch.id,ips_employer_number="101-1-1"))
+    db.add(EmployeeComplianceProfile(employee_id=employee.id,salary_type="Mensual",
+        shift="Diurno",daily_hours=8,weekly_hours=48))
+    employee.branch_id=branch.id
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    def send(header=HEADER):
+        return client.post(url,files={"upload":("planilla.pdf",pdf(header+ROWS),"application/pdf")},headers=headers)
+    response=send()
+    assert response.status_code==200,response.text
+    assert response.json()["ready"]==1,response.text
+    mismatch=send(HEADER.replace("0101-01-00001","0101-02-00001"))
+    assert mismatch.status_code==422
+    assert "El RUC coincide" in mismatch.json()["detail"]
+    assert "0101-02-00001" in mismatch.json()["detail"]
+    assert "101-1-1" in mismatch.json()["detail"]
+    employee.branch_id=None
+    db.commit()
+    other=send()
+    assert other.status_code==200
+    assert other.json()["ready"]==0
+    assert "otra patronal IPS" in other.json()["rows"][0]["issues"][0]
+    assert not list(db.scalars(select(CalculationRecord)))
