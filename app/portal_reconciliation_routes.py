@@ -240,6 +240,41 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             if row["movement"]=="NORMAL" and row["days_ips"]==30 and not nov["events"]:
                 item["expected_days"]=defaults["expected_days"]
                 item["expected_hours"]=defaults["expected_hours"]
+            if row["movement"]=="REPOSO" and nov.get("reposo_present") and all(e["type"]=="Reposo" for e in nov["events"]):
+                # Subtract the actual dated leave intervals from the schedule,
+                # not 26/30 of the hours. Sundays and holidays are not hours.
+                from datetime import date, timedelta
+                from calendar import monthrange
+                from .models import LaborOperation
+                from .payroll_calendar import standard_schedule_proposal, daytime_shift, has_night_schedule
+                if daytime_shift(profile.shift) and not has_night_schedule(profile.work_schedule):
+                    try:
+                        first=date.fromisoformat(period+"-01")
+                        last=first.replace(day=monthrange(first.year,first.month)[1])
+                        ops=db.scalars(select(LaborOperation).where(
+                            LaborOperation.company_id==company.id,LaborOperation.employee_id==worker.id,
+                            LaborOperation.operation_type=="reposo",LaborOperation.status=="Aprobado",
+                            LaborOperation.effective_date<=last,LaborOperation.end_date>=first)).all()
+                        excluded=set()
+                        for op in ops:
+                            day=max(first,op.effective_date)
+                            while day<=min(last,op.end_date):
+                                excluded.add(day)
+                                day+=timedelta(days=1)
+                        if len(ops)==len(nov["events"]):
+                            schedule,_=standard_schedule_proposal(period,profile,profile.shift,"legajo")
+                            holidays={d for d,_ in schedule["holidays"]}
+                            days=hours=0
+                            day=first
+                            while day<=last:
+                                duration=schedule["daily"] if day.weekday()<5 else schedule["saturday"] if day.weekday()==5 else 0
+                                if duration and day not in excluded and day.isoformat() not in holidays:
+                                    days+=1
+                                    hours+=duration
+                                day+=timedelta(days=1)
+                            item.update(expected_days=days,expected_hours=hours)
+                    except (ValueError,TypeError):
+                        pass
             if nov["requires_review"] or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
             if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
@@ -281,7 +316,7 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         raise HTTPException(422,str(exc)) from None
     company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes")
     ready=[r for r in rows if r["result"] is not None]
-    digest=sha256(json.dumps({"plan":plan["sha256"],"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
+    digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
     created=[]
     if confirm=="yes":
         if fingerprint!=digest:
