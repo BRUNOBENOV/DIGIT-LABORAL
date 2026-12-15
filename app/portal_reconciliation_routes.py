@@ -316,8 +316,34 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
                 or unknown_profile_value(getattr(profile,"salary_type",None))
                 or unknown_profile_value(getattr(profile,"shift",None))
                 or not getattr(profile,"daily_hours",None) or not getattr(profile,"weekly_hours",None))
+            if item["expected_days"] is None and profile and profile.daily_hours and profile.weekly_hours:
+                # A known schedule can be displayed even if the wage modality
+                # is not supported by the importer's monetary motor.
+                from .payroll_calendar import daytime_shift, has_night_schedule, standard_schedule_proposal
+                from .vacation_attendance import vacation_dates
+                if daytime_shift(profile.shift) and not has_night_schedule(profile.work_schedule):
+                    try:
+                        from datetime import timedelta
+                        schedule, reference = standard_schedule_proposal(period,profile,profile.shift,"legajo")
+                        start=date.fromisoformat(defaults["period_start"])
+                        end=date.fromisoformat(defaults["period_end"])
+                        excluded=reposo_dates(db,worker.id,start,end)|vacation_dates(db,worker.id,start,end)
+                        holidays={d for d,_ in schedule["holidays"]}
+                        day=start
+                        days=hours=0
+                        while day<=end:
+                            duration=schedule["daily"] if day.weekday()<5 else schedule["saturday"] if day.weekday()==5 else 0
+                            if duration and day not in excluded and day.isoformat() not in holidays:
+                                days+=1
+                                hours+=duration
+                            day+=timedelta(days=1)
+                        item.update(expected_days=days,expected_hours=hours,schedule_reference=True)
+                    except (ValueError,TypeError):
+                        pass
             if not worker.ips_contributor:
                 raise ValueError("El REI incluye al funcionario, pero el legajo no está marcado como aportante IPS.")
+            if item["reposo_days"] and nov.get("reposo_requires_review") and (not monthly_candidate or not monthly_verified):
+                item["issues"].append(f'{item["reposo_days"]} días de reposo registrados; revisar su tratamiento salarial sin volver a cargarlos.')
             if not monthly_candidate or not monthly_verified:
                 raise ValueError("Modalidad pendiente: legajo " + str(worker.payment_frequency or "sin dato")
                     + " / perfil " + str(getattr(profile,"salary_type",None) or "sin dato")
