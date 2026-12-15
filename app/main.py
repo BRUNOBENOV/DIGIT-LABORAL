@@ -10533,6 +10533,7 @@ def aguinaldo_page(
     page: int = 1,
     page_size: int = 50,
     company_page: int = 1,
+    status: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
@@ -10547,21 +10548,33 @@ def aguinaldo_page(
         aguinaldo_query = aguinaldo_query.where(Employee.company_id == selected_company_id)
     if selected_employee_id:
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.employee_id == selected_employee_id)
-    if year is not None and 1900 <= year <= 2100:
-        aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == year)
+    today = current_paraguay_date()
+    suggested_year = year if year is not None and 1900 <= year <= 2100 else today.year
+    history_year = year if year is not None and 1900 <= year <= 2100 else None
+    if history_year is not None:
+        aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == history_year)
+    status = status.strip()
+    if status and status not in {"Borrador","Revisar","Aprobado","Pagado","Anulado"}:
+        raise HTTPException(422, "Estado de aguinaldo no válido.")
+    if status:
+        aguinaldo_query = aguinaldo_query.where(Aguinaldo.status == status)
+    aggregate = aguinaldo_query.where(Aguinaldo.status != "Anulado").subquery()
+    history_count, history_total, history_missing_base = db.execute(select(
+        func.count(aggregate.c.id),
+        func.coalesce(func.sum(aggregate.c.calculated_amount), 0),
+        func.count(aggregate.c.id)-func.count(aggregate.c.total_remunerations),
+    )).one()
     employees = seed_choices(db, employee_query.order_by(Employee.full_name), Employee, request=request)
     pager = Pagination(
         "/app/aguinaldo", db.scalar(select(func.count()).select_from(aguinaldo_query.subquery())) or 0,
         page, normalize_page_size(page_size, default=50),
-        {"company_id": selected_company_id, "employee_id": selected_employee_id, "year": year},
+        {"company_id": selected_company_id, "employee_id": selected_employee_id, "year": history_year, "status": status},
     )
     items = list(db.scalars(aguinaldo_query.options(selectinload(Aguinaldo.employee).selectinload(Employee.company))
         .order_by(Aguinaldo.year.desc(), Aguinaldo.created_at.desc(), Aguinaldo.id.desc())
         .limit(pager.page_size).offset(pager.offset)))
     suggested_total = None
     suggestion_note = ""
-    today = current_paraguay_date()
-    suggested_year = year if year is not None and 1900 <= year <= 2100 else today.year
     selected_employee = db.get(Employee, selected_employee_id) if selected_employee_id else None
     coverage = None
     salary_reference = None
@@ -10613,8 +10626,12 @@ def aguinaldo_page(
         ).one()
     companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
     filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
+    from .aguinaldo_receipt_service import operational_aguinaldo_notes
     return render(request, "aguinaldo.html", db, user, employees=employees, filter_employees=filter_employees,
-                  companies=companies, items=items, pager=pager, selected_company_id=selected_company_id,
+                  companies=companies, items=items, pager=pager,
+                  operational_notes={item.id: operational_aguinaldo_notes(item.notes) for item in items},
+                  history_count=history_count, history_total=history_total, history_missing_base=history_missing_base,
+                  history_year=history_year, selected_status=status, selected_company_id=selected_company_id,
                   selected_employee_id=selected_employee_id, selected_employee=selected_employee,
                   suggested_total=suggested_total, suggested_amount=suggested_amount,
                   salary_reference=salary_reference, period_from=period_from,
