@@ -98,7 +98,8 @@ def test_upload_errors_return_json_with_actionable_detail(web_case):
     assert "upload" in missing.json()["detail"]
     unknown=client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},headers=headers)
     assert unknown.status_code==422
-    assert "patronal y el RUC" in unknown.json()["detail"]
+    assert "Patronal IPS 0101-01-00001" in unknown.json()["detail"]
+    assert "Mantenimientos" in unknown.json()["detail"]
     from app.models import CalculationRecord
     assert not list(db.scalars(select(CalculationRecord)))
     html=client.get(url).text
