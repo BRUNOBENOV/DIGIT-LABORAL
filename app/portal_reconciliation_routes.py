@@ -178,14 +178,70 @@ def rei_pdf_page(request: Request, user: Operator, db: Database):
     return core.render(request, "rei_pdf_salary.html", db, user)
 
 def _rei_ruc_matches(registered, declared):
-    """REI PDF can omit the verification digit. Require exact RUC base and patronal."""
-    registered = str(registered or "").strip()
-    declared = str(declared or "").strip()
-    if not registered or not declared:
+    """Accept base RUC, formatted RUC, or a validated compact check digit."""
+    def parts(value):
+        value = re.sub(r"[.\s]", "", str(value or ""))
+        match = re.fullmatch(r"(\d+)(?:-(\d))?", value)
+        return match.groups() if match else ("", None)
+    def valid_compact(full, base):
+        if len(full) != len(base) + 1 or not full.startswith(base):
+            return False
+        remainder = sum(int(digit) * (2 + i % 10)
+                        for i, digit in enumerate(reversed(base))) % 11
+        return full[-1] == str(11 - remainder if remainder > 1 else 0)
+    left, ldv = parts(registered)
+    right, rdv = parts(declared)
+    if not left or not right:
         return False
-    if "-" in declared:
-        return digits(registered) == digits(declared)
-    return digits(registered.split("-")[0]) == digits(declared)
+    if left == right:
+        return ldv is None or rdv is None or ldv == rdv
+    if ldv is None and valid_compact(left, right):
+        return rdv is None or left[-1] == rdv
+    if rdv is None and valid_compact(right, left):
+        return ldv is None or right[-1] == ldv
+    return False
+
+
+def _rei_patronal_key(value):
+    """Canonical full IPS identifier (4-2-5); never infer a short suffix."""
+    raw = str(value or "").strip()
+    if not raw or not re.fullmatch(r"[\d.\s-]+", raw):
+        return ""
+    chunks = re.split(r"[-.\s]+", raw)
+    if len(chunks) == 3 and all(x.isdigit() and 1 <= len(x) <= n
+                                for x, n in zip(chunks, (4, 2, 5))):
+        return "".join(x.zfill(n) for x, n in zip(chunks, (4, 2, 5)))
+    compact = digits(raw)
+    return compact.zfill(11) if len(compact) in (10, 11) else compact
+
+
+def _rei_company_match(db, user, plan):
+    from .models import Branch, BranchComplianceProfile
+    companies = list(db.scalars(select(Company).where(
+        Company.id.in_(core.company_ids_for_user(db,user)), Company.status != "Archivada")))
+    profiles = db.execute(select(Branch.company_id, Branch.id, BranchComplianceProfile.ips_employer_number)
+        .join(BranchComplianceProfile, BranchComplianceProfile.branch_id == Branch.id)
+        .where(Branch.company_id.in_([c.id for c in companies]), Branch.active.is_(True))).all()
+    branch_numbers = {(company_id, branch_id): number for company_id, branch_id, number in profiles if number}
+    target = _rei_patronal_key(plan["patronal"])
+    ruc_matches = [c for c in companies if _rei_ruc_matches(c.ruc, plan["ruc"])]
+    matches = [c for c in ruc_matches if target and (
+        _rei_patronal_key(c.ips_employer_number) == target or any(
+            cid == c.id and _rei_patronal_key(number) == target
+            for (cid, _), number in branch_numbers.items()))]
+    if len(matches) == 1:
+        return matches[0], branch_numbers
+    identity = f'RUC {plan["ruc"]} · Patronal IPS {plan["patronal"]}'
+    if len(matches) > 1:
+        raise HTTPException(422, f"{identity}. Coincide con más de una empresa autorizada. Revisá los registros duplicados en Mantenimientos → Empresas.")
+    if ruc_matches:
+        details = []
+        for company in ruc_matches[:5]:
+            numbers = [company.ips_employer_number] + [n for (cid,_),n in branch_numbers.items() if cid == company.id]
+            registered = ", ".join(dict.fromkeys(str(n) for n in numbers if n)) or "sin patronal IPS registrada"
+            details.append(f"{company.legal_name}: {registered}")
+        raise HTTPException(422, f"{identity}. El RUC coincide, pero la patronal no está registrada para esa empresa. En DIGIT: {'; '.join(details)}. Verificá la patronal IPS de la casa matriz o sucursal en Mantenimientos → Empresas; no uses la patronal MTESS.")
+    raise HTTPException(422, f"{identity}. La patronal y el RUC no identifican una empresa autorizada: no se encontró ese RUC en tu estudio. Revisá Mantenimientos → Empresas.")
 
 
 def _rei_pdf_proposals(db, user, plan, lock=False):
@@ -196,12 +252,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     from .labor_calculator import CalculationError
     from .payroll_calendar import monthly_salary_type
     from .models import EmployeeComplianceProfile
-    companies = list(db.scalars(select(Company).where(Company.id.in_(core.company_ids_for_user(db,user)))))
-    matches = [c for c in companies if digits(c.ips_employer_number) == digits(plan["patronal"])
-               and _rei_ruc_matches(c.ruc, plan["ruc"])]
-    if len(matches) != 1:
-        raise HTTPException(422, "La patronal y el RUC no identifican una única empresa autorizada.")
-    company = matches[0]
+    company, branch_numbers = _rei_company_match(db, user, plan)
     period = plan["period"]
     if period >= core.current_paraguay_date().strftime("%Y-%m"):
         raise HTTPException(422, "La carga automática está habilitada para meses finalizados.")
@@ -230,6 +281,10 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             continue
         worker=matches[0]
         item["employee_id"]=worker.id
+        effective_patronal = branch_numbers.get((company.id, worker.branch_id), company.ips_employer_number)
+        if _rei_patronal_key(effective_patronal) != _rei_patronal_key(plan["patronal"]):
+            item["issues"].append("El legajo pertenece a otra patronal IPS o no tiene patronal registrada. Revisá su sucursal antes de guardar.")
+            continue
         if worker.id in existing or worker.id in payroll_ids or submitted:
             item["issues"].append("Ya existe liquidación, nómina o presentación oficial; no se reemplaza.")
             continue
