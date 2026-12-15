@@ -316,9 +316,9 @@ def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
         return client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},data=data,headers=headers)
     before=send().json()
     assert before["rows"][0]["legajo_action"]=="complete"
-    assert set(before["rows"][0]["legajo_fields"])=={"payment_frequency","salary_type"}
+    assert set(before["rows"][0]["legajo_fields"])=={"payment_frequency"}
     args=dict(fingerprint=before["fingerprint"],legajo_document="1000001")
-    fields={"payment_frequency":"Mensual","salary_type":"Mensual"}
+    fields={"payment_frequency":"Mensual"}
     assert send(**args,legajo_data=json.dumps(dict(fields,daily_hours="4"))).status_code==409
     response=send(**args,legajo_data=json.dumps(fields))
     assert response.status_code==200,response.text
@@ -326,4 +326,5 @@ def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
     assert response.json()["rows"][0]["legajo_action"] is None
     db.refresh(worker)
     assert worker.payment_frequency=="Mensual" and worker.base_salary==3044000
-    assert db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id)).daily_hours==8
+    profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
+    assert profile.daily_hours==8 and profile.salary_type=="Mensual"
