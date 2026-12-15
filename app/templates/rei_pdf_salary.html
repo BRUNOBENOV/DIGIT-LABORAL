@@ -20,7 +20,14 @@
 .rei-table table{width:100%;min-width:860px}
 .rei-table td{vertical-align:middle}
 .rei-table th:nth-child(n+3):nth-child(-n+7),.rei-table td:nth-child(n+3):nth-child(-n+7){text-align:right;white-space:nowrap}
-.rei-table td:last-child{max-width:280px;overflow-wrap:anywhere}
+.rei-table .trace-data-table{table-layout:auto!important;min-width:1050px}
+.rei-table .trace-data-table th:first-child,.rei-table .trace-data-table td:first-child{min-width:170px;max-width:250px;white-space:normal;overflow-wrap:normal}
+.rei-table .trace-data-table th:last-child,.rei-table .trace-data-table td:last-child{min-width:180px;max-width:250px;white-space:normal;overflow-wrap:normal}
+.rei-table .trace-data-table td{padding:9px 10px}
+.rei-table details{font-weight:400;margin-top:4px}
+.rei-table details summary{cursor:pointer;font-size:.8rem;color:#526b87}
+.rei-table details p{font-size:.8rem;margin:5px 0;overflow-wrap:break-word}
+.rei-state.provisional{color:#936318}
 .rei-state{font-weight:600;color:#226447}
 .rei-state.review{color:#936318}
 .rei-caption{font-size:.85rem;color:#63768d;margin:8px 0}
@@ -54,11 +61,11 @@
 <div><small>Requieren revisión</small><strong id="reiReview">—</strong></div>
 </div>
 <div class="rei-actions">
-<button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores compatibles</button>
+<button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores</button>
 <label><input type="checkbox" id="reiOnlyReview"> Mostrar solo pendientes</label>
 </div>
 <div class="rei-table"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
-<p class="rei-caption">Las jornadas previstas incluyen los reposos registrados; no son asistencia efectiva. Los importes marcados (ref.) son salario declarado menos IPS general estimado, sin otros descuentos; no son liquidaciones listas para guardar. No acreditan pago. No se sobrescriben liquidaciones existentes.</p>
+<p class="rei-caption">Las jornadas previstas incluyen los reposos registrados; no son asistencia efectiva. Los importes marcados (ref.) son referencias sin otros descuentos. Los borradores pendientes se pueden guardar, pero requieren conciliación antes de aprobar. No acreditan pago. No se sobrescriben liquidaciones existentes.</p>
 <div id="reiSaved" class="rei-actions" hidden></div>
 </section>
 </div>
@@ -76,10 +83,25 @@ function reset(){
 function renderRows(){
  body.replaceChildren();
  for(const row of rows){
-  if(review.checked&&!row.issues.length)continue;
+  if(review.checked&&!row.issues.length&&!row.review_notes?.length)continue;
   const tr=document.createElement("tr");
-  const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días registrados":""),row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / ")+(row.schedule_reference&&row.expected_days!=null?" (ref.)":""),[row.observed_days??"—",row.observed_hours??"—"].join(" / "),(row.net!=null?gs(row.net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"),row.issues.join(" · ")||(completed?"Borrador guardado":"Compatible")];
-  values.forEach((val,i)=>{const td=document.createElement("td");td.textContent=val;if(i===7)td.className="rei-state"+(row.issues.length?" review":"");tr.append(td);});body.append(tr);
+  const pending=row.review_notes||[], blocked=row.issues||[];
+  const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días":""),
+    row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / ")+(row.schedule_reference&&row.expected_days!=null?" (ref.)":""),
+    [row.observed_days??"—",row.observed_hours??"—"].join(" / "),
+    row.net!=null?gs(row.net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"];
+  values.forEach(val=>{const td=document.createElement("td");td.textContent=val;tr.append(td);});
+  const td=document.createElement("td"),state=document.createElement("span");
+  state.className="rei-state"+(blocked.length?" review":pending.length?" provisional":"");
+  state.textContent=blocked.length?"Revisar":pending.length?(completed?"Guardado · pendiente":"Borrador · pendiente"):(completed?"Guardado":"Compatible");
+  td.append(state);
+  if(blocked.length||pending.length){
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    summary.textContent="Ver detalle";details.append(summary);
+    for(const msg of [...blocked,...pending]){const p=document.createElement("p");p.textContent=msg;details.append(p);}
+    td.append(details);
+  }
+  tr.append(td);body.append(tr);
  }
 }
 async function responseData(res){
@@ -107,13 +129,13 @@ async function run(confirm){
  fingerprint=result.fingerprint;rows=result.rows;completed=confirm;
  $("reiCompany").textContent=result.company;
  $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
- $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?result.created.length:result.ready;$("reiReview").textContent=rows.filter(r=>r.issues.length).length;
+ $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?result.created.length:result.ready;$("reiReview").textContent=rows.filter(r=>r.issues.length||r.review_notes?.length).length;
  panel.hidden=false;renderRows();
  if(confirm){
   notify(result.created.length+" borradores guardados correctamente.","success");
   for(const id of result.created){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+id;a.textContent="Abrir liquidación #"+id;saved.append(a);}saved.hidden=!result.created.length;
  }else{
-  notify(result.ready+" de "+rows.length+" registros compatibles. Revisá únicamente las excepciones.",result.ready?"success":"info");
+  notify(result.ready+" de "+rows.length+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready?"success":"info");
   save.disabled=!result.ready;
  }
  }catch(e){
