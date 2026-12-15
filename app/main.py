@@ -341,7 +341,7 @@ class CSRFMiddleware:
         content_type = headers.get("content-type", "")
         if path == "/app/liquidaciones/conciliar-planilla":
             limit = 2 * 1024 * 1024 + 32768
-        elif path == "/app/liquidaciones/salarios/importar-reop/previsualizar":
+        elif path in {"/app/liquidaciones/salarios/importar-reop/previsualizar", "/app/compliance/portal-reconciliation/importar-pdf"}:
             limit = 5 * 1024 * 1024 + 32768
         elif path.startswith("/herramientas/") or path.startswith("/app/liquidaciones/"):
             limit = 64000
@@ -459,7 +459,7 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    if request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"} and "application/json" in request.headers.get("accept", ""):
+    if request.url.path in {"/app/certificates", "/app/compliance/salary-import/export", "/app/compliance/portal-reconciliation/importar-pdf"} and "application/json" in request.headers.get("accept", ""):
         return JSONResponse({"detail": "Revisá los datos del formulario: " + "; ".join(
             " → ".join(str(part) for part in error.get("loc", []) if part != "body") + ": " + error.get("msg", "Valor inválido")
             for error in exc.errors()
@@ -488,7 +488,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if location and 300 <= exc.status_code < 400:
         return RedirectResponse(location, status_code=exc.status_code)
     if request.url.path.startswith(("/health", "/api/certificates/", "/api/calculations/preaviso-proposal", "/api/employees/", "/api/companies/")) or request.url.path in {"/api/employees", "/api/companies"} or (
-        (request.url.path in {"/app/certificates", "/app/compliance/salary-import/export"}
+        (request.url.path in {"/app/certificates", "/app/compliance/salary-import/export", "/app/compliance/portal-reconciliation/importar-pdf"}
          or re.fullmatch(r"/app/calculations/\d+/status", request.url.path))
         and "application/json" in request.headers.get("accept", "")
     ):
@@ -507,6 +507,8 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled application error", exc_info=exc)
     if request.url.path.startswith("/health"):
         return JSONResponse({"detail": "Internal server error"}, status_code=500)
+    if request.url.path == "/app/compliance/portal-reconciliation/importar-pdf" and "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"detail": "No se pudo procesar la planilla. La incidencia quedó registrada.", "request_id": getattr(request.state, "request_id", "")}, status_code=500, headers={"Cache-Control":"no-store"})
     body = templates.get_template("http_error.html").render(
         request=request,
         status_code=500,
