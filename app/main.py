@@ -8889,7 +8889,7 @@ def payrolls_page(
     return render(request, "payrolls.html", db, user, payrolls=payrolls, companies=companies,
                   filter_companies=filter_companies, filter_employees=filter_employees,
                   selected_company_id=selected_company_id, selected_employee_id=selected_employee_id,
-                  pager=pager, line_counts=line_counts, q=q, selected_status=status, selected_sort=sort, sort_direction=direction,
+                  pager=pager, line_counts=line_counts, q=q, selected_status=status, history_year=history_year, selected_sort=sort, sort_direction=direction,
                   selected_period=period, payroll_summary=summary, has_filters=has_filters)
 
 
@@ -10550,7 +10550,9 @@ def aguinaldo_page(
         aguinaldo_query = aguinaldo_query.where(Aguinaldo.employee_id == selected_employee_id)
     today = current_paraguay_date()
     suggested_year = year if year is not None and 1900 <= year <= 2100 else today.year
-    aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == suggested_year)
+    history_year = year if year is not None and 1900 <= year <= 2100 else None
+    if history_year is not None:
+        aguinaldo_query = aguinaldo_query.where(Aguinaldo.year == history_year)
     status = status.strip()
     if status and status not in {"Borrador","Revisar","Aprobado","Pagado","Anulado"}:
         raise HTTPException(422, "Estado de aguinaldo no válido.")
@@ -10566,7 +10568,7 @@ def aguinaldo_page(
     pager = Pagination(
         "/app/aguinaldo", db.scalar(select(func.count()).select_from(aguinaldo_query.subquery())) or 0,
         page, normalize_page_size(page_size, default=50),
-        {"company_id": selected_company_id, "employee_id": selected_employee_id, "year": suggested_year, "status": status},
+        {"company_id": selected_company_id, "employee_id": selected_employee_id, "year": history_year, "status": status},
     )
     items = list(db.scalars(aguinaldo_query.options(selectinload(Aguinaldo.employee).selectinload(Employee.company))
         .order_by(Aguinaldo.year.desc(), Aguinaldo.created_at.desc(), Aguinaldo.id.desc())
