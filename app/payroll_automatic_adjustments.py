@@ -44,13 +44,13 @@ def proposal(db,payroll,line):
     saved=marker(line)
     start=date.fromisoformat(payroll.period+"-01")
     end=start.replace(day=monthrange(start.year,start.month)[1])
+    data=salary_novelties(db,payroll.company_id,worker.id,payroll.period)
+    if data.get("reposo_requires_review"):
+        raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")
     if approved_salary(db,payroll.company_id,worker.id,payroll.period):
         if saved:
             raise ValueError("Existe un salario individual aprobado; conciliar nómina.")
         return None
-    data=salary_novelties(db,payroll.company_id,worker.id,payroll.period)
-    if data.get("reposo_requires_review"):
-        raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")
     if worker.admission_date>start or (worker.termination_date and worker.termination_date<end) or len(payroll_period_intersections(periods_for_employee(db,worker.id),start,end))>1:
         if saved or data.get("reposo_present"):
             raise ValueError("Vínculo parcial o mixto con reposo: conciliá el salario antes de cerrar.")
