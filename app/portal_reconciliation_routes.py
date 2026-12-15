@@ -305,7 +305,8 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             if unknown_profile_value(worker.payment_frequency):
                 missing["payment_frequency"]=""
             if not profile or unknown_profile_value(profile.salary_type):
-                missing["salary_type"]=""
+                if "payment_frequency" not in missing:
+                    missing["salary_type"]=""
             if not profile or unknown_profile_value(profile.shift):
                 missing["shift"]=""
             if not profile or not profile.daily_hours:
@@ -498,6 +499,9 @@ def _rei_save_legajo(db,user,company,plan,row,fields):
     if not worker:
         raise HTTPException(409,"Legajo no disponible.")
     profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id).with_for_update())
+    if "payment_frequency" in fields and (not profile or unknown_profile_value(profile.salary_type)):
+        # Same confirmed modality fills both missing representations.
+        fields["salary_type"]=fields["payment_frequency"]
     if "payment_frequency" in fields:
         if not unknown_profile_value(worker.payment_frequency):
             raise HTTPException(409,"La modalidad ya fue completada.")
