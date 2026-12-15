@@ -166,9 +166,7 @@ async def portal_reconciliation_preview(
     }
 
 
-"""Upload REI PDF and prepare ordinary salary drafts using the existing motor."""
-from __future__ import annotations
-import json
+# Upload REI PDF and prepare ordinary salary drafts using the existing motor.
 from hashlib import sha256
 from fastapi import File, Form, UploadFile
 from .rei_pdf_salary import parse_rei_pdf, MAX_BYTES
@@ -178,6 +176,17 @@ REI_PDF_PATH = "/app/compliance/portal-reconciliation/importar-pdf"
 @router.get(REI_PDF_PATH, response_class=HTMLResponse)
 def rei_pdf_page(request: Request, user: Operator, db: Database):
     return core.render(request, "rei_pdf_salary.html", db, user)
+
+def _rei_ruc_matches(registered, declared):
+    """REI PDF can omit the verification digit. Require exact RUC base and patronal."""
+    registered = str(registered or "").strip()
+    declared = str(declared or "").strip()
+    if not registered or not declared:
+        return False
+    if "-" in declared:
+        return digits(registered) == digits(declared)
+    return digits(registered.split("-")[0]) == digits(declared)
+
 
 def _rei_pdf_proposals(db, user, plan, lock=False):
     from .calculator_routes import context, calculate_scoped, private_context
@@ -189,7 +198,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     from .models import EmployeeComplianceProfile
     companies = list(db.scalars(select(Company).where(Company.id.in_(core.company_ids_for_user(db,user)))))
     matches = [c for c in companies if digits(c.ips_employer_number) == digits(plan["patronal"])
-               and digits(c.ruc) == digits(plan["ruc"])]
+               and _rei_ruc_matches(c.ruc, plan["ruc"])]
     if len(matches) != 1:
         raise HTTPException(422, "La patronal y el RUC no identifican una única empresa autorizada.")
     company = matches[0]
@@ -278,7 +287,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             if nov["requires_review"] or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
             if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
-                    not nov["can_apply_paid_days"] or nov["suggested_paid_days"]!=row["days_ips"]):
+                    not nov["can_apply_paid_days"] or str(nov["suggested_paid_days"])!=str(row["days_ips"])):
                 raise ValueError("Conciliá el reposo registrado con los días declarados al IPS.")
             if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
                 raise ValueError("Días reducidos sin respaldo local.")
