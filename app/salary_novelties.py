@@ -52,6 +52,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     unresolved = False
     reposo_review = False
     reposo_present = False
+    reposo_calendar = set()
 
     operations = db.scalars(select(LaborOperation).where(
         LaborOperation.company_id == company_id,
@@ -92,6 +93,17 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             continue
 
         subtype = str(data.get("subtype") or "").strip()
+        is_reposo = op.operation_type == "reposo" or subtype == "Reposo"
+        if is_reposo:
+            reposo_present = True
+            if reposo_calendar & when:
+                unresolved = reposo_review = True
+                warnings.append("Hay reposos superpuestos. Conciliá sus fechas antes de liquidar.")
+            reposo_calendar.update(when)
+            if subtype != "Reposo" or not op.end_date:
+                unresolved = reposo_review = True
+                warnings.append("Reposo sin clasificación o fechas completas; revisión obligatoria.")
+                continue
         if subtype == "Amonestación":
             entries.append({"type": subtype, "title": op.title, "status": op.status,
                             "days": len(when), "detail": "No genera descuento automático", "id": f"operacion:{op.id}"})
@@ -109,16 +121,16 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             "ips": "Reposo/subsidio IPS; verificar obligación patronal",
             "review": "Tratamiento salarial pendiente",
         }.get(treatment, "Tratamiento salarial pendiente")
-        if op.operation_type == "reposo":
+        if is_reposo:
             reposo_present = True
             detail += " · REI: " + str(data.get("rei_status") or "Pendiente de verificar")
         if not authorized or treatment in {"ips", "review"} or partial_hours:
-            if op.operation_type == "reposo":
+            if is_reposo:
                 reposo_review = True
             unresolved = True
             if partial_hours:
                 detail += " · Horas parciales: no convertir a días completos"
-        elif treatment == "split" and op.operation_type == "reposo":
+        elif treatment == "split" and is_reposo:
             try:
                 a = date.fromisoformat(data["reposo_unpaid_start"])
                 b = date.fromisoformat(data["reposo_unpaid_end"])
@@ -147,6 +159,9 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     ).order_by(Vacation.start_date, Vacation.id)).all()
     for item in vacations:
         when = _days(item.start_date, item.end_date, first, last)
+        if reposo_calendar & when:
+            unresolved = reposo_review = True
+            warnings.append("Un reposo coincide con vacaciones; conciliá ambos movimientos.")
         paid.update(when)
         from .salary_month_defaults import current_date
         payment_note = (
@@ -198,12 +213,14 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         if event.event_type == "Permiso" and "mediante solicitud #" in (event.title or ""):
             continue  # Ya se consultó la solicitud aplicada.
         unresolved = True
+        if event.event_type == "Reposo":
+            reposo_present = reposo_review = True
         entries.append({"type": event.event_type, "title": event.title,
                         "status": "Histórico", "days": None,
                         "detail": "Revisar fechas y respaldo; no se descuenta automáticamente",
                         "id": f"evento:{event.id}"})
 
-    attendance_conflict = any(hours > 24 for hours in regular.values()) or bool(set(regular) & (paid | unpaid))
+    attendance_conflict = any(hours > 24 for hours in regular.values()) or bool(set(regular) & (paid | unpaid | reposo_calendar))
     if attendance_conflict:
         unresolved = True
         warnings.append("La asistencia coincide con descansos/ausencias o supera 24 horas en una fecha. Revisá los registros antes de usarla.")
@@ -218,7 +235,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         unresolved = True
         warnings.append(f"{len(conflict)} fecha(s) figuran a la vez como descanso remunerado y ausencia sin goce. Conciliá los registros.")
     effective_unpaid = unpaid - paid
-    month31 = monthrange(year, month)[1] == 31 and bool(effective_unpaid)
+    full_unpaid = len(effective_unpaid) == monthrange(year, month)[1]
+    month31 = monthrange(year, month)[1] == 31 and bool(effective_unpaid) and not full_unpaid
     if month31:
         warnings.append("Mes de 31 días: revisar personalmente la correspondencia con la base mensual de 30 antes de descontar.")
     if unresolved:
@@ -228,7 +246,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     if regular:
         warnings.append("Las horas registradas pueden ser parciales; confirmá que toda la asistencia del período esté cargada.")
 
-    suggested = (30 - len(effective_unpaid)
+    suggested = ((0 if full_unpaid else 30 - len(effective_unpaid))
                  if pay_basis == "monthly" and effective_unpaid and not unresolved and not month31 and not conflict and not partial_employment
                  else None)
     if suggested is not None:
