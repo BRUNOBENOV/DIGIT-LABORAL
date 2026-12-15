@@ -12,6 +12,7 @@ from app.database import SessionLocal
 from app.labor_calculator import amount as round_gs
 from app.main import app, company_ids_for_user
 from app.models import Employee, User
+from tests.test_labor_suite import web_case  # noqa: F401
 from sqlalchemy import select
 
 
@@ -216,3 +217,38 @@ def test_import_provenance_is_not_an_operational_observation():
     assert operational_aguinaldo_notes(raw) == ""
     assert operational_aguinaldo_notes(raw + " Revisado por contabilidad.") == "Revisado por contabilidad."
     assert operational_aguinaldo_notes("Copia de comprobante entregada al funcionario.") == "Copia de comprobante entregada al funcionario."
+
+
+def test_workspace_unifies_saved_rows_without_changing_amount_status_or_raw_provenance(web_case, monkeypatch):
+    from datetime import date
+    from app.models import Aguinaldo
+    from bs4 import BeautifulSoup
+    client, db, _, company, worker, _ = web_case
+    worker.admission_date = date(2020, 1, 1)
+    monkeypatch.setattr("app.main.current_paraguay_date", lambda: date(2026, 12, 15))
+    raw = ("LSAGU actualizado 09/12/2026 · Copia de lsagu.xlsx · fila 16765 · "
+           "CODEMP 2055 · CODTRA 055024 · AGUINA original 287488.89 · "
+           "Base anual no informada; no acredita pago.")
+    record = Aguinaldo(employee_id=worker.id, year=2026, total_remunerations=None,
+        calculated_amount=287489, status="Borrador", notes=raw)
+    db.add_all([record, Aguinaldo(employee_id=worker.id, year=2025,
+        total_remunerations=12000000, calculated_amount=1000000, status="Aprobado")])
+    db.commit()
+    params = {"company_id": company.id, "employee_id": worker.id}
+    response = client.get("/app/aguinaldo", params=params)
+    assert response.status_code == 200, response.text[:500]
+    soup = BeautifulSoup(response.text, "html.parser")
+    history = soup.select_one("#aguinaldoHistory")
+    assert "287.489" in history.text
+    assert "Borrador" in history.text
+    assert "No informadas" in history.text
+    assert "Copia de lsagu.xlsx" not in response.text
+    assert "LSAGU actualizado" not in response.text
+    assert len(history.select("tbody tr")) == 1
+    assert str(record.id) in history.select_one("a")["href"]
+    assert "287.489" in soup.select_one('[aria-labelledby="agu-records-title"] .agu-company-summary').text
+    filtered = client.get("/app/aguinaldo", params={**params, "status":"Aprobado"})
+    assert filtered.status_code == 200
+    assert "287.489" not in BeautifulSoup(filtered.text, "html.parser").select_one("#aguinaldoHistory").text
+    db.refresh(record)
+    assert (record.notes, record.total_remunerations, record.calculated_amount, record.status) == (raw, None, 287489, "Borrador")
