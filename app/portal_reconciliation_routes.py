@@ -279,11 +279,16 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     for row in plan["rows"]:
         item = dict(row, issues=[], data=None, result=None, employee_id=None,
                     expected_days=None, expected_hours=None, observed_days=None, observed_hours=None,
-                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False, review_notes=[])
+                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False, review_notes=[], legajo_action=None, legajo_fields={})
         out.append(item)
         matches = by_doc.get(row["document"],[])
         if len(matches)!=1:
-            item["issues"].append("Legajo no identificado de forma única.")
+            item["issues"].append("Cédula duplicada; revisar legajos." if matches else "Funcionario sin legajo en esta empresa.")
+            if not matches:
+                item["legajo_action"]="create"
+                item["legajo_fields"]={"full_name":row["name"],"position":"","admission_date":"",
+                    "base_salary":row["salary_real_ips"] if row["days_ips"]==30 and row["movement"]=="NORMAL" else "",
+                    "contract_type":"","payment_frequency":"","shift":"","daily_hours":"","weekly_hours":""}
             continue
         worker=matches[0]
         item["employee_id"]=worker.id
@@ -296,6 +301,24 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
+            missing={}
+            if unknown_profile_value(worker.payment_frequency):
+                missing["payment_frequency"]=""
+            if not profile or unknown_profile_value(profile.salary_type):
+                missing["salary_type"]=""
+            if not profile or unknown_profile_value(profile.shift):
+                missing["shift"]=""
+            if not profile or not profile.daily_hours:
+                missing["daily_hours"]=""
+            if not profile or not profile.weekly_hours:
+                missing["weekly_hours"]=""
+            if missing:
+                item["legajo_action"]="complete"
+                item["legajo_fields"]=missing
+                item["legajo_context"]={"payment_frequency":worker.payment_frequency,
+                    "salary_type":getattr(profile,"salary_type",None),
+                    "shift":getattr(profile,"shift",None),"daily_hours":getattr(profile,"daily_hours",None),
+                    "weekly_hours":getattr(profile,"weekly_hours",None)}
             first = date.fromisoformat(period+"-01")
             last = first.replace(day=monthrange(first.year,first.month)[1])
             item["reposo_days"] = len(reposo_dates(db,worker.id,first,last))
