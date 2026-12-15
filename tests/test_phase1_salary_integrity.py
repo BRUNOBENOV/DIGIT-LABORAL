@@ -106,3 +106,28 @@ def test_duplicate_vacation_payment_evidence_cannot_be_applied_twice(web_case,mo
     db.commit()
     with pytest.raises(ValueError,match="más de un respaldo"):
         salary_offsets(db,worker,"2026-12")
+
+
+def test_payroll_matches_rei_for_two_approved_reposos(web_case):
+    _,db,_,company,worker,_=web_case
+    worker.admission_date=date(2024,1,1)
+    worker.payment_frequency="Mensual"
+    worker.ips_contributor=True
+    db.commit()
+    add_reposo(db,company,worker,date(2026,10,28),date(2026,11,6))
+    add_reposo(db,company,worker,date(2026,11,10),date(2026,11,29))
+    payroll=Payroll(company_id=company.id,period="2026-11")
+    db.add(payroll)
+    db.flush()
+    line=PayrollLine(payroll_id=payroll.id,employee_id=worker.id,base_salary=3044000,
+        gross=3044000,ips_base=3044000,ips_rate=9,ips_employee=273960,total_discounts=273960,net=2770040)
+    db.add(line)
+    db.flush()
+    values=proposal(db,payroll,line)
+    assert values["absences_discount"]==2638134
+    assert values["ips_base"]==405866
+    assert values["ips_employee"]==36528
+    assert values["net"]==369338
+    october=salary_novelties(db,company.id,worker.id,"2026-10")
+    assert october["unpaid_days"]==4
+    assert october["reposo_requires_review"]
