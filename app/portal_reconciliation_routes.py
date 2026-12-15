@@ -250,7 +250,12 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     from .salary_novelties import salary_novelties
     from .salary_data import SALARY_TYPES, official_salary_period_submitted
     from .labor_calculator import CalculationError
-    from .payroll_calendar import monthly_salary_type
+    from .payroll_calendar import monthly_salary_type, monthly_profile_candidate, unknown_profile_value
+    from .labor_calculator import amount
+    from decimal import Decimal
+    from datetime import date
+    from calendar import monthrange
+    from .vacation_attendance import reposo_dates
     from .models import EmployeeComplianceProfile
     company, branch_numbers = _rei_company_match(db, user, plan)
     period = plan["period"]
@@ -273,7 +278,8 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     out = []
     for row in plan["rows"]:
         item = dict(row, issues=[], data=None, result=None, employee_id=None,
-                    expected_days=None, expected_hours=None, observed_days=None, observed_hours=None)
+                    expected_days=None, expected_hours=None, observed_days=None, observed_hours=None,
+                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False)
         out.append(item)
         matches = by_doc.get(row["document"],[])
         if len(matches)!=1:
@@ -290,60 +296,44 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
-            if not worker.ips_contributor or not monthly_salary_type(worker.payment_frequency) or not profile or not monthly_salary_type(profile.salary_type):
-                raise ValueError("Modalidad o régimen no homologado; revisar legajo.")
+            first = date.fromisoformat(period+"-01")
+            last = first.replace(day=monthrange(first.year,first.month)[1])
+            item["reposo_days"] = len(reposo_dates(db,worker.id,first,last))
+            monthly_candidate = monthly_profile_candidate(worker,profile)
+            monthly_verified = monthly_salary_type(worker.payment_frequency) or monthly_salary_type(getattr(profile,"salary_type",None))
+            if worker.ips_contributor:
+                item["preview_ips"] = amount(Decimal(row["salary_paid_ips"])*Decimal("0.09"))
+                item["preview_employer_ips"] = amount(Decimal(row["salary_paid_ips"])*Decimal("0.165"))
+                if row["salary_real_ips"] == row["salary_paid_ips"]:
+                    item["preview_net"] = row["salary_real_ips"]-item["preview_ips"]
             defaults=salary_month_defaults(db,worker,period)
-            if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0:
+            nov=salary_novelties(db,company.id,worker.id,period,"monthly")
+            item["observed_days"]=nov["observed_worked_days"] if nov["can_apply_attendance"] else None
+            item["observed_hours"]=nov["observed_ordinary_hours"] if nov["can_apply_attendance"] else None
+            item["expected_days"]=defaults["expected_days"]
+            item["expected_hours"]=defaults["expected_hours"]
+            item["schedule_reference"]=bool(not profile or unknown_profile_value(worker.payment_frequency)
+                or unknown_profile_value(getattr(profile,"salary_type",None))
+                or unknown_profile_value(getattr(profile,"shift",None))
+                or not getattr(profile,"daily_hours",None) or not getattr(profile,"weekly_hours",None))
+            if not worker.ips_contributor:
+                raise ValueError("El REI incluye al funcionario, pero el legajo no está marcado como aportante IPS.")
+            if not monthly_candidate or not monthly_verified:
+                raise ValueError("Modalidad pendiente: legajo " + str(worker.payment_frequency or "sin dato")
+                    + " / perfil " + str(getattr(profile,"salary_type",None) or "sin dato")
+                    + ". Confirmá la modalidad; los importes visibles son referencias del REI.")
+            if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0 or "parcial" in str(worker.contract_type or "").casefold():
                 raise ValueError("Vínculo parcial o salario base pendiente.")
             if row["movement"] not in {"NORMAL","REPOSO"} or not 1<=row["days_ips"]<=30:
                 raise ValueError("Movimiento o días requieren revisión individual.")
-            nov=salary_novelties(db,company.id,worker.id,period,"monthly")
-            # No infer exact dates or invent new absence records from a summary.
-            item["observed_days"]=nov["observed_worked_days"] if nov["can_apply_attendance"] else None
-            item["observed_hours"]=nov["observed_ordinary_hours"] if nov["can_apply_attendance"] else None
-            if row["movement"]=="NORMAL" and row["days_ips"]==30 and not nov["events"]:
-                item["expected_days"]=defaults["expected_days"]
-                item["expected_hours"]=defaults["expected_hours"]
-            if row["movement"]=="REPOSO" and nov.get("reposo_present") and all(e["type"]=="Reposo" for e in nov["events"]):
-                # Subtract the actual dated leave intervals from the schedule,
-                # not 26/30 of the hours. Sundays and holidays are not hours.
-                from datetime import date, timedelta
-                from calendar import monthrange
-                from .models import LaborOperation
-                from .payroll_calendar import standard_schedule_proposal, daytime_shift, has_night_schedule
-                if daytime_shift(profile.shift) and not has_night_schedule(profile.work_schedule):
-                    try:
-                        first=date.fromisoformat(period+"-01")
-                        last=first.replace(day=monthrange(first.year,first.month)[1])
-                        ops=db.scalars(select(LaborOperation).where(
-                            LaborOperation.company_id==company.id,LaborOperation.employee_id==worker.id,
-                            LaborOperation.operation_type=="reposo",LaborOperation.status=="Aprobado",
-                            LaborOperation.effective_date<=last,LaborOperation.end_date>=first)).all()
-                        excluded=set()
-                        for op in ops:
-                            day=max(first,op.effective_date)
-                            while day<=min(last,op.end_date):
-                                excluded.add(day)
-                                day+=timedelta(days=1)
-                        if len(ops)==len(nov["events"]):
-                            schedule,_=standard_schedule_proposal(period,profile,profile.shift,"legajo")
-                            holidays={d for d,_ in schedule["holidays"]}
-                            days=hours=0
-                            day=first
-                            while day<=last:
-                                duration=schedule["daily"] if day.weekday()<5 else schedule["saturday"] if day.weekday()==5 else 0
-                                if duration and day not in excluded and day.isoformat() not in holidays:
-                                    days+=1
-                                    hours+=duration
-                                day+=timedelta(days=1)
-                            item.update(expected_days=days,expected_hours=hours)
-                    except (ValueError,TypeError):
-                        pass
+            if row["movement"]=="REPOSO" and item["reposo_days"]:
+                if nov["requires_review"] and item["reposo_days"] == 30-row["days_ips"]:
+                    raise ValueError(f'{item["reposo_days"]} días de reposo registrados coinciden con REI; falta aprobar el tratamiento salarial en Reposos. No se requiere otra carga.')
             if nov["requires_review"] or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
             if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
                     not nov["can_apply_paid_days"] or str(nov["suggested_paid_days"])!=str(row["days_ips"])):
-                raise ValueError("Conciliá el reposo registrado con los días declarados al IPS.")
+                raise ValueError("Conciliá los reposos existentes con los días declarados al IPS.")
             if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
                 raise ValueError("Días reducidos sin respaldo local.")
             data=context("salary")["values"]
