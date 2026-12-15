@@ -279,7 +279,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
     for row in plan["rows"]:
         item = dict(row, issues=[], data=None, result=None, employee_id=None,
                     expected_days=None, expected_hours=None, observed_days=None, observed_hours=None,
-                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False)
+                    reposo_days=0, preview_net=None, preview_ips=None, preview_employer_ips=None, schedule_reference=False, review_notes=[])
         out.append(item)
         matches = by_doc.get(row["document"],[])
         if len(matches)!=1:
@@ -342,22 +342,27 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
                         pass
             if not worker.ips_contributor:
                 raise ValueError("El REI incluye al funcionario, pero el legajo no está marcado como aportante IPS.")
-            if item["reposo_days"] and nov.get("reposo_requires_review") and (not monthly_candidate or not monthly_verified):
-                item["issues"].append(f'{item["reposo_days"]} días de reposo registrados; revisar su tratamiento salarial sin volver a cargarlos.')
-            if not monthly_candidate or not monthly_verified:
-                raise ValueError("Modalidad pendiente: legajo " + str(worker.payment_frequency or "sin dato")
-                    + " / perfil " + str(getattr(profile,"salary_type",None) or "sin dato")
-                    + ". Confirmá la modalidad; los importes visibles son referencias del REI.")
+            if not monthly_candidate:
+                raise ValueError("Modalidad no mensual o contradictoria; revisar legajo.")
             if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0 or "parcial" in str(worker.contract_type or "").casefold():
                 raise ValueError("Vínculo parcial o salario base pendiente.")
             if row["movement"] not in {"NORMAL","REPOSO"} or not 1<=row["days_ips"]<=30:
                 raise ValueError("Movimiento o días requieren revisión individual.")
-            if row["movement"]=="REPOSO" and item["reposo_days"]:
-                if nov["requires_review"] and item["reposo_days"] == 30-row["days_ips"]:
-                    raise ValueError(f'{item["reposo_days"]} días de reposo registrados coinciden con REI; falta aprobar el tratamiento salarial en Reposos. No se requiere otra carga.')
-            if nov["requires_review"] or defaults.get("vacation_salary_draft"):
+            if not monthly_verified:
+                item["review_notes"].append("Modalidad mensual propuesta; confirmar en el legajo antes de aprobar.")
+            pending_reposo = (
+                row["movement"] == "REPOSO" and last.day == 30
+                and item["reposo_days"] == 30-row["days_ips"] and nov.get("reposo_present")
+                and nov.get("reposo_requires_review") and nov["unpaid_days"] == 0
+                and nov["paid_leave_days"] == 0 and not nov["daily_attendance"]
+                and bool(nov["events"]) and all(e["type"] == "Reposo" and
+                    e["status"] == "Registrado" for e in nov["events"])
+                and not nov.get("can_apply_paid_days"))
+            if pending_reposo:
+                item["review_notes"].append("Reposos coinciden con REI; confirmar su tratamiento antes de aprobar.")
+            if (nov["requires_review"] and not pending_reposo) or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
-            if row["movement"]=="REPOSO" and (not nov.get("reposo_present") or
+            if row["movement"]=="REPOSO" and not pending_reposo and (not nov.get("reposo_present") or
                     not nov["can_apply_paid_days"] or str(nov["suggested_paid_days"])!=str(row["days_ips"])):
                 raise ValueError("Conciliá los reposos existentes con los días declarados al IPS.")
             if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
@@ -379,6 +384,10 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             result["rei_pdf_evidence"]={"plan_id":plan["plan_id"],"sha256":plan["sha256"],
                 "period":period,"patronal":plan["patronal"],"days_ips":row["days_ips"],
                 "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
+            if item["review_notes"]:
+                result["rei_pdf_review_pending"] = {"monthly_proposed": not monthly_verified,
+                    "reposo_pending": pending_reposo}
+                result["warnings"].extend(item["review_notes"])
             result["notes"].append("Planilla REI conciliada. Días IPS no equivalen a jornadas efectivas; verificar asistencia y pagos antes de aprobar.")
             item.update(data=data,result=result)
         except (ValueError,CalculationError,ArithmeticError) as exc:
