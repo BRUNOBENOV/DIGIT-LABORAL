@@ -58,6 +58,16 @@
 .agu-v2 .agu-company-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .agu-v2 .agu-company-tools a{font-size:.8rem}
 @media(max-width:620px){.agu-v2 .agu-company-summary{grid-template-columns:1fr}}
+.agu-v2 #aguinaldoHistory{table-layout:auto;min-width:720px}
+.agu-v2 #aguinaldoHistory td{vertical-align:middle}
+.agu-v2 #aguinaldoHistory td:first-child{min-width:190px}
+.agu-v2 #aguinaldoHistory td.num,.agu-v2 #aguinaldoHistory td:nth-child(6){white-space:nowrap}
+.agu-v2 #aguinaldoHistory td:nth-child(7){max-width:250px;overflow-wrap:anywhere}
+.agu-v2 .agu-record-meta{display:block;color:#687d93;font-size:.72rem;margin-top:4px;font-weight:400}
+.agu-v2 .agu-record-actions{display:flex;gap:10px;align-items:center;white-space:nowrap}
+.agu-v2 .agu-history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.agu-v2 .agu-history-head h2{margin:0}
+.agu-v2 .agu-history-head select{border:1px solid #bbcbdc;border-radius:7px;padding:7px;background:white;color:#243a54}
 </style>
 <div class="agu-v2">
   <header class="agu-head">
@@ -162,6 +172,7 @@
       <div class="agu-metric"><small>Registros no anulados</small><strong>{{ company_saved_count }}</strong></div>
       <div class="agu-metric accent"><small>Total de aguinaldos registrados (incluye borradores)</small><strong>Gs. {{ company_total|gs }}</strong></div>
     </div>
+    <div class="agu-company-tools"><a href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ selected_company_id }}&amp;year={{ suggested_year }}">Preparar aguinaldos para REOP</a></div>
     <p class="agu-caption">Revisá la base anual de cada funcionario y seleccioná los que quieras guardar. Los importes sugeridos son preliminares, no prueban pago. No se excluye a trabajadores por no aportar al IPS.</p>
     <form method="post" action="/app/aguinaldo/empresa" class="agu-batch-form" id="aguCompanyForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -213,21 +224,27 @@
   <p class="agu-caption">Seleccioná una empresa para comenzar. El funcionario es opcional.</p>
   {% endif %}
   <section class="agu-panel trace-workspace" aria-labelledby="agu-records-title">
-    <h2 id="agu-records-title">Historial de aguinaldos guardados</h2>
+    <div class="agu-history-head"><h2 id="agu-records-title">Historial de aguinaldos guardados · {{ suggested_year }}</h2>
+      <label>Estado <select form="aguinaldoFilters" name="status" onchange="this.form.submit()"><option value="">Todos</option>{% for opt in ['Borrador','Revisar','Aprobado','Pagado','Anulado'] %}<option value="{{ opt }}" {{ 'selected' if selected_status == opt }}>{{ opt }}</option>{% endfor %}</select></label></div>
+    <div class="agu-company-summary">
+      <div class="agu-metric"><small>Registros vigentes</small><strong>{{ history_count }}</strong></div>
+      <div class="agu-metric accent"><small>Total registrado (no equivale a pago)</small><strong>Gs. {{ history_total|gs }}</strong></div>
+      <div class="agu-metric"><small>Base anual pendiente de informar</small><strong>{{ history_missing_base }}</strong></div>
+    </div>
     <div class="agu-table-wrap">
       <table id="aguinaldoHistory" class="trace-data-table" data-server-paginated>
         <thead><tr><th>Funcionario</th><th>Empresa</th><th>Ejercicio</th><th>Remuneraciones informadas</th><th>Aguinaldo calculado</th><th>Estado</th><th>Observaciones</th><th>Recibo</th></tr></thead>
         <tbody>
           {% for item in items %}
           <tr>
-            <td><strong>{{ item.employee.full_name }}</strong><small class="trace-origin">Digit Laboral · #{{ item.id }}</small><small>CI {{ item.employee.document_number }}</small></td>
+            <td><strong>{{ item.employee.full_name }}</strong><small class="agu-record-meta">Legajo {{ item.employee.employee_code if item.employee.employee_code is not none else "—" }} · CI {{ item.employee.document_number }}</small></td>
             <td>{{ item.employee.company.legal_name }}</td>
             <td>{{ item.year }}</td>
             <td class="num">{{ ('Gs. ' ~ (item.total_remunerations|gs)) if item.total_remunerations is not none else 'No informadas' }}</td>
             <td class="num"><strong>Gs. {{ item.calculated_amount|gs }}</strong></td>
             <td>{{ history_state(item.status) }}</td>
-            <td>{{ item.notes or '—' }}</td>
-            <td><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Ver recibo · PDF / Imprimir</a></td>
+            <td>{{ operational_notes.get(item.id) or '—' }}</td>
+            <td><div class="agu-record-actions"><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Recibo</a><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}/pdf">PDF</a></div></td>
           </tr>
           {% else %}<tr><td colspan="8">Aún no hay cálculos registrados para estos filtros.</td></tr>{% endfor %}
         </tbody>
