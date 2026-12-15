@@ -234,7 +234,10 @@ def test_workspace_unifies_saved_rows_without_changing_amount_status_or_raw_prov
     db.add_all([record, Aguinaldo(employee_id=worker.id, year=2025,
         total_remunerations=12000000, calculated_amount=1000000, status="Aprobado")])
     db.commit()
-    params = {"company_id": company.id, "employee_id": worker.id}
+    params = {"company_id": company.id, "employee_id": worker.id, "year": 2026}
+    all_years = client.get("/app/aguinaldo", params={"company_id": company.id, "employee_id": worker.id})
+    assert all_years.status_code == 200
+    assert len(BeautifulSoup(all_years.text, "html.parser").select("#aguinaldoHistory tbody tr")) == 2
     response = client.get("/app/aguinaldo", params=params)
     assert response.status_code == 200, response.text[:500]
     soup = BeautifulSoup(response.text, "html.parser")
