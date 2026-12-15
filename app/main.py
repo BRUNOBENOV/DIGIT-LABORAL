@@ -10631,7 +10631,7 @@ def aguinaldo_page(
                   companies=companies, items=items, pager=pager,
                   operational_notes={item.id: operational_aguinaldo_notes(item.notes) for item in items},
                   history_count=history_count, history_total=history_total, history_missing_base=history_missing_base,
-                  selected_status=status, selected_company_id=selected_company_id,
+                  history_year=history_year, selected_status=status, selected_company_id=selected_company_id,
                   selected_employee_id=selected_employee_id, selected_employee=selected_employee,
                   suggested_total=suggested_total, suggested_amount=suggested_amount,
                   salary_reference=salary_reference, period_from=period_from,
