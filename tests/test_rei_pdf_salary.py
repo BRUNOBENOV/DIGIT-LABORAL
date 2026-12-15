@@ -83,3 +83,25 @@ def test_rei_ruc_matches_missing_check_digit_only():
     assert _rei_ruc_matches("80000001-0", "80000001")
     assert not _rei_ruc_matches("80000001-0", "80000001-1")
     assert not _rei_ruc_matches("80000002-0", "80000001")
+
+
+def test_upload_errors_return_json_with_actionable_detail(web_case):
+    client,db,_,company,employee,_=web_case
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    csrf=token(client,url)
+    headers={"X-CSRF-Token":csrf,"Accept":"application/json"}
+    invalid=client.post(url,files={"upload":("incorrecto.pdf",b"invalid","application/pdf")},headers=headers)
+    assert invalid.status_code==422
+    assert "PDF REI" in invalid.json()["detail"]
+    missing=client.post(url,data={"confirm":""},headers=headers)
+    assert missing.status_code==422
+    assert "upload" in missing.json()["detail"]
+    unknown=client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},headers=headers)
+    assert unknown.status_code==422
+    assert "patronal y el RUC" in unknown.json()["detail"]
+    from app.models import CalculationRecord
+    assert not list(db.scalars(select(CalculationRecord)))
+    html=client.get(url).text
+    assert 'data-keep-enabled="true"' in html
+    assert '"Accept":"application/json"' in html
+    assert 'id="reiResults" hidden' in html
