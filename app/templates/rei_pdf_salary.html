@@ -31,6 +31,13 @@
 .rei-state{font-weight:600;color:#226447}
 .rei-state.review{color:#936318}
 .rei-caption{font-size:.85rem;color:#63768d;margin:8px 0}
+.rei-legajo{border:1px solid #cedaea;border-radius:12px;padding:24px;width:min(600px,94vw);max-height:85vh;overflow:auto;color:#243a54}
+.rei-legajo::backdrop{background:#16294166}
+.rei-legajo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}
+.rei-legajo-grid label{display:grid;gap:5px}
+.rei-legajo-grid input,.rei-legajo-grid select{width:100%;min-height:36px}
+.rei-row-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rei-row-actions .btn{font-size:.78rem;padding:5px 8px}
 </style>
 <div class="rei-work">
 <section class="panel">
@@ -69,11 +76,54 @@
 <div id="reiSaved" class="rei-actions" hidden></div>
 </section>
 </div>
+<dialog id="reiLegajoDialog" class="rei-legajo">
+<h2 id="reiLegajoTitle">Completar legajo</h2>
+<p id="reiLegajoIdentity" class="rei-caption"></p>
+<p id="reiLegajoHint" class="rei-caption"></p>
+<form id="reiLegajoForm" data-no-inline-validation>
+<div id="reiLegajoFields" class="rei-legajo-grid"></div>
+<label><input type="checkbox" id="reiLegajoConfirm" required> Confirmo que los datos corresponden al trabajador.</label>
+<p id="reiLegajoError" role="alert" hidden></p>
+<div class="rei-actions">
+<button class="btn primary" type="submit" data-keep-enabled="true" id="reiLegajoSubmit">Guardar y recalcular</button>
+<button class="btn outline" type="button" id="reiLegajoCancel">Cancelar</button>
+</div></form></dialog>
 <script>
 (()=>{
 const $=id=>document.getElementById(id);
 const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),review=$("reiOnlyReview"),saved=$("reiSaved");
-let fingerprint="",busy=false,rows=[],completed=false;
+let fingerprint="",busy=false,rows=[],completed=false,companyId=null,activeRow=null;
+const dialog=$("reiLegajoDialog"),legajoForm=$("reiLegajoForm"),legajoFields=$("reiLegajoFields"),legajoError=$("reiLegajoError"),legajoSubmit=$("reiLegajoSubmit");
+const fieldLabels={full_name:"Nombre completo",position:"Cargo",admission_date:"Fecha real de ingreso",base_salary:"Salario base (Gs.)",contract_type:"Tipo de contrato",payment_frequency:"Modalidad de pago",salary_type:"Tipo de salario",shift:"Turno",daily_hours:"Horas diarias",weekly_hours:"Horas semanales"};
+const frequencies=["Mensual","Jornal","Quincenal","Semanal","Por hora"];
+const options={contract_type:["Tiempo indefinido","Plazo determinado","Obra o servicio"],payment_frequency:frequencies,salary_type:frequencies,shift:["Diurno","Nocturno","Mixto"]};
+function openLegajo(row){
+ if(busy||!fingerprint)return;
+ activeRow=row;legajoFields.replaceChildren();legajoError.hidden=true;$("reiLegajoConfirm").checked=false;
+ $("reiLegajoTitle").textContent=row.legajo_action==="create"?"Crear legajo":"Completar datos faltantes";
+ $("reiLegajoIdentity").textContent=row.name+" · CI "+row.document+" · "+$("reiCompany").textContent;
+ $("reiLegajoHint").textContent=row.legajo_action==="create"?"Código automático. IPS según planilla. El importe sugerido debe verificarse; confirmá fecha, cargo y horario reales. No se realiza un alta oficial.":"Solo se guardan datos faltantes. El resto del legajo permanece intacto.";
+ for(const [key,value] of Object.entries(row.legajo_fields)){
+  const label=document.createElement("label"),span=document.createElement("span");span.textContent=fieldLabels[key]||key;label.append(span);
+  const el=document.createElement(options[key]?"select":"input");el.name=key;el.required=true;
+  if(options[key]){
+   for(const opt of ["",...options[key]]){const option=document.createElement("option");option.value=opt;option.textContent=opt||"Seleccionar";el.append(option);}
+  }else{
+   el.type=key==="admission_date"?"date":["base_salary","daily_hours","weekly_hours"].includes(key)?"number":"text";
+   if(el.type==="number"){el.min="1";el.step="1";if(key==="daily_hours")el.max="8";if(key==="weekly_hours")el.max="48";}
+  }
+  el.value=value??"";label.append(el);legajoFields.append(label);
+ }
+ dialog.showModal();
+}
+$("reiLegajoCancel").addEventListener("click",()=>{if(!busy)dialog.close();});
+dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+legajoForm.addEventListener("submit",e=>{
+ e.preventDefault();
+ if(busy||!activeRow||!legajoForm.reportValidity())return;
+ const fields=Object.fromEntries(new FormData(legajoForm));
+ run(false,{document:activeRow.document,fields});
+});
 const gs=x=>x==null?"—":"Gs. "+Number(x).toLocaleString("es-PY");
 const settings=$("reiCompanySettings");
 const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;settings.hidden=!(state==="error"&&message.includes("Mantenimientos"));};
@@ -101,6 +151,20 @@ function renderRows(){
     for(const msg of [...blocked,...pending]){const p=document.createElement("p");p.textContent=msg;details.append(p);}
     td.append(details);
   }
+  if(!completed){
+    const actions=document.createElement("div");actions.className="rei-row-actions";
+    if(row.legajo_action){
+      const b=document.createElement("button");b.type="button";b.className="btn outline";b.textContent=row.legajo_action==="create"?"Crear legajo":"Completar datos";
+      b.addEventListener("click",()=>openLegajo(row));actions.append(b);
+    }
+    if(row.employee_id&&(blocked.length||pending.length||row.legajo_action)){
+      const a=document.createElement("a");a.className="btn outline";a.href="/app/employees/"+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Legajo";actions.append(a);
+    }
+    if(row.employee_id&&row.movement==="REPOSO"){
+      const a=document.createElement("a");a.className="btn outline";a.href="/app/calculation-operations?tipo=reposo&company_id="+companyId+"&employee_id="+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Reposos";actions.append(a);
+    }
+    if(actions.childNodes.length)td.append(actions);
+  }
   tr.append(td);body.append(tr);
  }
 }
@@ -116,17 +180,18 @@ async function responseData(res){
  if(!result||!Array.isArray(result.rows))throw new Error("La respuesta no contiene el resultado de la planilla.");
  return result;
 }
-async function run(confirm){
+async function run(confirm,legajo=null){
  if(busy||!form.reportValidity()||(confirm&&!fingerprint))return;
  if(file.files[0].size>5000000){notify("El archivo supera el límite de 5 MB.","error");return;}
- if(!confirm)reset();
+ if(!confirm&&!legajo)reset();
  const data=new FormData(form);if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);}
+ if(legajo){data.set("fingerprint",fingerprint);data.set("legajo_document",legajo.document);data.set("legajo_data",JSON.stringify(legajo.fields));legajoSubmit.disabled=true;legajoError.hidden=true;}
  busy=true;save.disabled=true;analyze.disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
  notify(confirm?"Guardando borradores compatibles…":"Leyendo la planilla y conciliando salarios…");
  try{
  const res=await fetch(form.action,{method:"POST",body:data,headers:{"Accept":"application/json","X-CSRF-Token":form.elements.csrf_token.value},credentials:"same-origin"});
  const result=await responseData(res);
- fingerprint=result.fingerprint;rows=result.rows;completed=confirm;
+ fingerprint=result.fingerprint;rows=result.rows;completed=confirm;companyId=result.company_id;
  $("reiCompany").textContent=result.company;
  $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
  $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?result.created.length:result.ready;$("reiReview").textContent=rows.filter(r=>r.issues.length||r.review_notes?.length).length;
@@ -135,13 +200,14 @@ async function run(confirm){
   notify(result.created.length+" borradores guardados correctamente.","success");
   for(const id of result.created){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+id;a.textContent="Abrir liquidación #"+id;saved.append(a);}saved.hidden=!result.created.length;
  }else{
-  notify(result.ready+" de "+rows.length+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready?"success":"info");
+  if(legajo){dialog.close();activeRow=null;}
+  notify((legajo?"Legajo guardado. ":"")+result.ready+" de "+rows.length+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready?"success":"info");
   save.disabled=!result.ready;
  }
  }catch(e){
- fingerprint="";save.disabled=true;
+ if(legajo){legajoError.textContent=e.message;legajoError.hidden=false;save.disabled=true;}else{fingerprint="";save.disabled=true;}
  notify(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message,"error");
- }finally{busy=false;file.disabled=false;analyze.disabled=false;analyze.textContent="Analizar nuevamente";}
+ }finally{busy=false;file.disabled=false;analyze.disabled=false;legajoSubmit.disabled=false;analyze.textContent="Analizar nuevamente";}
 }
 file.addEventListener("change",()=>{reset();if(file.files.length)run(false);});
 form.addEventListener("submit",e=>{e.preventDefault();run(false);});
