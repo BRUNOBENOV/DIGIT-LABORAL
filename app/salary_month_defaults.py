@@ -71,6 +71,13 @@ def salary_month_defaults(db, employee, month):
             leave_days,leave_hours=adjust_vacation_calendar(db,employee.id,proposal,start,end)
             values.update(expected_days=days-leave_days, expected_hours=hours-leave_hours,
                           vacation_days_in_schedule=leave_days,vacation_hours_in_schedule=leave_hours)
+            from .vacation_attendance import reposo_calendar_adjustment
+            repo_days, repo_journeys, repo_hours = reposo_calendar_adjustment(db,employee.id,proposal,start,end)
+            if repo_days:
+                values.update(expected_days=days-leave_days-repo_journeys,
+                    expected_hours=hours-leave_hours-repo_hours, reposo_calendar_days=repo_days,
+                    reposo_days_in_schedule=repo_journeys, reposo_hours_in_schedule=repo_hours)
+
         except (ValueError, TypeError):
             pass
     # Prepare the separate salary draft directly from the verified ordinary
