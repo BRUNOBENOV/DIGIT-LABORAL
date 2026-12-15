@@ -42,6 +42,7 @@
 </div>
 </form>
 <p class="rei-notice" id="reiNotice" role="status" aria-live="polite" hidden></p>
+<a id="reiCompanySettings" class="btn outline" href="/app/companies" target="_blank" rel="noopener" hidden>Revisar empresas y patronales</a>
 </section>
 <section class="panel" id="reiResults" hidden>
 <h2 id="reiCompany">Resultado de la planilla</h2>
@@ -67,9 +68,10 @@ const $=id=>document.getElementById(id);
 const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),review=$("reiOnlyReview"),saved=$("reiSaved");
 let fingerprint="",busy=false,rows=[],completed=false;
 const gs=x=>x==null?"—":"Gs. "+Number(x).toLocaleString("es-PY");
-const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;};
+const settings=$("reiCompanySettings");
+const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;settings.hidden=!(state==="error"&&message.includes("Mantenimientos"));};
 function reset(){
- fingerprint="";rows=[];completed=false;save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;review.checked=false;
+ fingerprint="";rows=[];completed=false;save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;settings.hidden=true;review.checked=false;
 }
 function renderRows(){
  body.replaceChildren();
