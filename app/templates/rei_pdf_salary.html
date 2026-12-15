@@ -58,7 +58,7 @@
 <label><input type="checkbox" id="reiOnlyReview"> Mostrar solo pendientes</label>
 </div>
 <div class="rei-table"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
-<p class="rei-caption">Las jornadas previstas se calculan a partir del calendario y las novedades registradas. No prueban asistencia efectiva ni pago. No se sobrescriben liquidaciones existentes.</p>
+<p class="rei-caption">Las jornadas previstas incluyen los reposos registrados; no son asistencia efectiva. Los importes marcados (ref.) son salario declarado menos IPS general estimado, sin otros descuentos; no son liquidaciones listas para guardar. No acreditan pago. No se sobrescriben liquidaciones existentes.</p>
 <div id="reiSaved" class="rei-actions" hidden></div>
 </section>
 </div>
@@ -78,7 +78,7 @@ function renderRows(){
  for(const row of rows){
   if(review.checked&&!row.issues.length)continue;
   const tr=document.createElement("tr");
-  const values=[row.name,row.movement||"—",row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / "),[row.observed_days??"—",row.observed_hours??"—"].join(" / "),gs(row.net),row.issues.join(" · ")||(completed?"Borrador guardado":"Compatible")];
+  const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días registrados":""),row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / ")+(row.schedule_reference&&row.expected_days!=null?" (ref.)":""),[row.observed_days??"—",row.observed_hours??"—"].join(" / "),(row.net!=null?gs(row.net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"),row.issues.join(" · ")||(completed?"Borrador guardado":"Compatible")];
   values.forEach((val,i)=>{const td=document.createElement("td");td.textContent=val;if(i===7)td.className="rei-state"+(row.issues.length?" review":"");tr.append(td);});body.append(tr);
  }
 }

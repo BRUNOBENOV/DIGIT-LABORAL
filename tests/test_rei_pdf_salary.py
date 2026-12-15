@@ -154,3 +154,70 @@ def test_rei_identifies_branch_patronal_and_reports_mismatch(web_case, monkeypat
     assert other.json()["ready"]==0
     assert "otra patronal IPS" in other.json()["rows"][0]["issues"][0]
     assert not list(db.scalars(select(CalculationRecord)))
+
+
+def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypatch):
+    import json
+    from app.models import EmployeeComplianceProfile, CalculationRecord, LaborOperation
+    from app.salary_month_defaults import salary_month_defaults
+    client, db, _, company, worker, _ = web_case
+    company.ips_employer_number = "0101-01-00001"
+    worker.admission_date = date(2020,1,1)
+    worker.base_salary = 3044000
+    worker.payment_frequency = "Mensual"
+    worker.ips_contributor = True
+    db.add(EmployeeComplianceProfile(employee_id=worker.id, salary_type="Mensual",
+        shift="Diurno", daily_hours=8, weekly_hours=48))
+    for start, end in ((date(2026,10,28),date(2026,11,6)),(date(2026,11,10),date(2026,11,29))):
+        db.add(LaborOperation(company_id=company.id, employee_id=worker.id,
+            operation_type="reposo", title="Reposo de prueba", effective_date=start,
+            end_date=end, status="Registrado",
+            payload_json=json.dumps({"subtype":"Reposo","pay_treatment":"ips"})))
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    raw=pdf(HEADER+"123456 1000001 PERSONA SINTETICA 405.866 4 405.866 REPOSO\n"
+        +"123457 1000002 OTRO EJEMPLO 3.044.000 30 3.044.000 NORMAL\n")
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    def send():
+        response=client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},headers=headers)
+        assert response.status_code==200,response.text
+        return response.json()
+    proposal=salary_month_defaults(db,worker,"2026-11")
+    assert (proposal["expected_days"],proposal["expected_hours"])==(3,24)
+    preview=send()
+    row=preview["rows"][0]
+    assert row["reposo_days"]==26
+    assert (row["expected_days"],row["expected_hours"])==(3,24)
+    assert row["preview_net"]==369338
+    assert row["net"] is None and preview["ready"]==0
+    assert "26 días de reposo registrados" in row["issues"][0]
+    assert not list(db.scalars(select(CalculationRecord)))
+    ops=list(db.scalars(select(LaborOperation).where(LaborOperation.operation_type=="reposo")))
+    for op in ops:
+        op.status="Aprobado"
+        op.payload_json=json.dumps({"subtype":"Reposo","pay_treatment":"unpaid","reason":"Respaldo de prueba"})
+    db.commit()
+    preview=send()
+    assert preview["ready"]==1,preview
+    assert preview["rows"][0]["net"]==369338
+    assert len(ops)==2
+
+
+def test_rei_missing_profile_does_not_hide_known_monthly_calendar(web_case,monkeypatch):
+    client, db, _, company, worker, _ = web_case
+    company.ips_employer_number="0101-01-00001"
+    worker.admission_date=date(2020,1,1)
+    worker.base_salary=3044000
+    worker.payment_frequency="Mensual"
+    worker.ips_contributor=True
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    headers={"X-CSRF-Token":token(client,url),"Accept":"application/json"}
+    response=client.post(url,files={"upload":("planilla.pdf",pdf(HEADER+ROWS),"application/pdf")},headers=headers)
+    assert response.status_code==200,response.text
+    row=response.json()["rows"][0]
+    assert (row["expected_days"],row["expected_hours"])==(25,200)
+    assert row["schedule_reference"]
+    assert row["preview_net"]==2770040
