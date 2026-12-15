@@ -8889,7 +8889,7 @@ def payrolls_page(
     return render(request, "payrolls.html", db, user, payrolls=payrolls, companies=companies,
                   filter_companies=filter_companies, filter_employees=filter_employees,
                   selected_company_id=selected_company_id, selected_employee_id=selected_employee_id,
-                  pager=pager, line_counts=line_counts, q=q, selected_status=status, history_year=history_year, selected_sort=sort, sort_direction=direction,
+                  pager=pager, line_counts=line_counts, q=q, selected_status=status, selected_sort=sort, sort_direction=direction,
                   selected_period=period, payroll_summary=summary, has_filters=has_filters)
 
 
