@@ -265,6 +265,26 @@ def _rei_existing_comparison(record, plan, row):
     return comparison
 
 
+def _rei_replaceable_draft(db, record):
+    from .models import (IntegrationBatch, ExternalSalaryRectification,
+                         FinalSettlement, HistoricalMovReconciliation)
+    from .calculator_routes import SOURCE
+    if (record.status != "Borrador" or record.source != SOURCE
+            or record.calculation_type != "suite_salary" or record.notes):
+        return False
+    inputs = object_json(record.input_json)
+    saved = object_json(record.result_json)
+    if (inputs.get("rectifies_record_id") or inputs.get("attendance_source_id")
+            or inputs.get("attendance_override") == "on" or inputs.get("payment_date")
+            or saved.get("external_rectification_provenance")
+            or saved.get("vacation_payment_provenance") or saved.get("advance_provenance")):
+        return False
+    return not any(db.scalar(select(model.id).where(
+        model.calculation_record_id == record.id).limit(1)) is not None
+        for model in (IntegrationBatch, ExternalSalaryRectification, FinalSettlement,
+                      HistoricalMovReconciliation, SalaryImportDetail))
+
+
 def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
     from .salary_ips import REGIMES, verify_regime
     from .salary_reconciliation import verified_daily, month31_match, validate_exception
@@ -292,10 +312,11 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
         by_doc.setdefault(digits(worker.document_number), []).append(worker)
     ids = [w.id for w in workers]
     existing = {}
-    for record in db.scalars(select(CalculationRecord).where(
+    existing_query = select(CalculationRecord).where(
         CalculationRecord.company_id==company.id, CalculationRecord.reference_period==period,
         CalculationRecord.calculation_type.in_(SALARY_TYPES), CalculationRecord.status.notin_(("Anulado","Rectificado")),
-        CalculationRecord.employee_id.in_(ids)).order_by(CalculationRecord.id)):
+        CalculationRecord.employee_id.in_(ids)).order_by(CalculationRecord.id)
+    for record in db.scalars(existing_query.with_for_update() if lock else existing_query):
         existing.setdefault(record.employee_id, []).append(record)
     payroll_ids = set(db.scalars(select(PayrollLine.employee_id).join(Payroll).where(
         Payroll.company_id==company.id,Payroll.period==period,PayrollLine.employee_id.in_(ids))))
@@ -321,6 +342,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
         if _rei_patronal_key(effective_patronal) != _rei_patronal_key(plan["patronal"]):
             item["issues"].append("El legajo pertenece a otra patronal IPS o no tiene patronal registrada. Revisá su sucursal antes de guardar.")
             continue
+        replace_origin = None
         if worker.id in existing or worker.id in payroll_ids or submitted:
             records = existing.get(worker.id, [])
             if len(records) == 1:
@@ -329,6 +351,10 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                 item["existing_comparison"] = comparison
                 if comparison["state"] == "same":
                     item["issues"].append("Sin cambios en los datos declarados al IPS. Ya existe una liquidación; no se duplica.")
+                elif comparison["state"] == "changed" and not comparison["official_review"] and _rei_replaceable_draft(db, records[0]):
+                    replace_origin = records[0]
+                    comparison["draft_replacement_candidate"] = True
+                    comparison["origin_fingerprint"] = calculation_fingerprint(replace_origin)
                 elif comparison["state"] == "changed":
                     item["issues"].append("La planilla cambia datos declarados al IPS. " +
                         ("Requiere conciliación de nómina o rectificación oficial." if comparison["official_review"]
@@ -339,7 +365,8 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                 item["issues"].append("Hay múltiples liquidaciones vigentes; conciliá los vínculos o versiones antes de rectificar.")
             else:
                 item["issues"].append("Ya existe nómina o presentación oficial; no se reemplaza.")
-            continue
+            if replace_origin is None:
+                continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
             missing={}
@@ -497,6 +524,25 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                     "reposo_pending": pending_reposo}
                 result["warnings"].extend(item["review_notes"])
             result["notes"].append("Planilla REI conciliada. Días IPS no equivalen a jornadas efectivas; verificar asistencia y pagos antes de aprobar.")
+            if replace_origin is not None:
+                from .salary_data import validate_rectification_scope
+                if item["review_notes"] or item["legajo_action"] or result.get("advance_provenance"):
+                    raise ValueError("La rectificación del borrador requiere resolver primero las novedades pendientes.")
+                validate_rectification_scope(db,replace_origin,period,data,result)
+                # Preserve independently edited data rather than silently replacing it.
+                old_inputs = object_json(replace_origin.input_json)
+                allowed_changes = {"days_paid","days_worked","hours_worked","salary",
+                    "novelties_applied","novelties_fingerprint","auto_novelties_checked",
+                    "forecast_prefilled","period_start","period_end"}
+                if any(old_inputs.get(key) != data.get(key)
+                       for key in set(old_inputs) | set(data) if key not in allowed_changes):
+                    raise ValueError("El borrador anterior contiene datos o ajustes distintos; revisá la rectificación individual.")
+                item["replace_draft_id"] = replace_origin.id
+                result["rei_draft_replacement"] = {"record_id":replace_origin.id,
+                    "fingerprint":calculation_fingerprint(replace_origin),
+                    "previous_plan":item["existing_comparison"]["prior_plan"],
+                    "differences":item["existing_comparison"]["differences"]}
+                result["notes"].append("Sustituye borrador REI #"+str(replace_origin.id)+"; original conservado.")
             item.update(data=data,result=result)
         except (ValueError,CalculationError,ArithmeticError) as exc:
             item["issues"].append(str(exc))
@@ -724,6 +770,13 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
                 amount=result["net"],status="Borrador",source=SOURCE,notes="",created_by=user.full_name)
             db.add(record)
             db.flush()
+            if row.get("replace_draft_id"):
+                origin = db.get(CalculationRecord,row["replace_draft_id"])
+                if not origin or not _rei_replaceable_draft(db,origin) or calculation_fingerprint(origin) != result["rei_draft_replacement"]["fingerprint"]:
+                    raise HTTPException(409,"Cambió el borrador anterior. Analizá nuevamente.")
+                origin.status = "Rectificado"
+                core.write_audit(db,user,"rectificar_borrador_rei","liquidacion",str(origin.id),
+                    "Borrador sustituido por #"+str(record.id)+" · planilla "+plan["plan_id"]+" · "+plan["sha256"])
             core.write_audit(db,user,"crear","liquidacion",str(record.id),
                 "Conciliación planilla IPS "+plan["plan_id"]+" · "+plan["sha256"])
             created.append(record.id)
