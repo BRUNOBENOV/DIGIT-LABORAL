@@ -122,6 +122,31 @@ def validate_reop_profile_readiness(db: Session, company: Company, employee: Emp
     return list(dict.fromkeys(errors))
 
 
+def _source_digest(item):
+    return hashlib.sha256(
+        (item.input_json or "{}").encode("utf-8")
+        + b"\n"
+        + (item.result_json or "{}").encode("utf-8")
+    ).hexdigest()
+
+
+def check_salary_evidence(db, item, employee, payload):
+    """Recheck at both preparation and validation, including a batch saved before a cancellation."""
+    from .salary_reconciliation import verify_export_evidence
+    from .vacation_export import approved_split
+    inputs, result = _json_dict(item.input_json), _json_dict(item.result_json)
+    try:
+        verify_export_evidence(db, item, employee, inputs, result)
+        split = approved_split(db, item, employee, inputs, result)
+        if split or payload.get("vacation_split") or (result.get("rei_pdf_evidence") or {}).get("reconciliation"):
+            if (split != payload.get("vacation_split") or payload.get("source_snapshot_sha256") != _source_digest(item)
+                    or item.amount != payload.get("net") or payload.get("calculation_status") != item.status):
+                raise ValueError("Cambió el recibo o la imputación vacacional. Volvé a preparar la comunicación.")
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+        return [f"Revisá el respaldo del salario ({exc})"]
+    return []
+
+
 def build_reop_salary_payload(
     db: Session,
     item: CalculationRecord,
@@ -147,13 +172,9 @@ def build_reop_salary_payload(
 
     earnings = model.get("earnings", []) if isinstance(model.get("earnings"), list) else []
     deductions = model.get("deductions", []) if isinstance(model.get("deductions"), list) else []
-    source_digest = hashlib.sha256(
-        (item.input_json or "{}").encode("utf-8")
-        + b"\n"
-        + (item.result_json or "{}").encode("utf-8")
-    ).hexdigest()
+    source_digest = _source_digest(item)
 
-    return {
+    payload = {
         "schema_version": 1,
         "integration_mode": "manual_assisted",
         "calculation_id": item.id,
@@ -226,9 +247,27 @@ def build_reop_salary_payload(
     }
 
 
+    from .vacation_export import individual_handoff
+    try:
+        individual_handoff(db, item, employee, inputs, result, payload)
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+        payload["vacation_error"] = f"Vacaciones sin conciliar ({exc})"
+    if not payload.get("vacation_error"):
+        issues = check_salary_evidence(db, item, employee, payload)
+        if issues:
+            payload["evidence_error"] = issues[0]
+    if inputs.get("pay_basis") == "daily":
+        payload["pay_basis"] = "daily"
+    return payload
+
+
 def validate_reop_salary_payload(payload: dict[str, Any]) -> list[str]:
     """Validate the data currently available; this is not a legal certification by MTESS."""
     errors: list[str] = []
+    if payload.get("vacation_error"):
+        errors.append(payload["vacation_error"])
+    if payload.get("evidence_error"):
+        errors.append(payload["evidence_error"])
     profile_errors = payload.get("profile_validation_errors", [])
     if isinstance(profile_errors, list):
         errors.extend(
@@ -264,7 +303,7 @@ def validate_reop_salary_payload(payload: dict[str, Any]) -> list[str]:
             errors.append("La fecha de pago debe tener formato AAAA-MM-DD.")
 
     for key, label, maximum in (
-        ("days_worked", "Cantidad de días trabajados", Decimal("31")),
+        ("days_worked", "Cantidad de días trabajados", Decimal("26" if payload.get("pay_basis") == "daily" else "31")),
         ("hours_worked", "Cantidad de horas trabajadas", Decimal("744")),
     ):
         raw = str(payload.get(key) or "").strip()

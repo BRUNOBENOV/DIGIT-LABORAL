@@ -1,5 +1,6 @@
 """Campos compartidos por el formulario público y el profesional."""
 from .labor_calculator import STABILITY_BASES
+from .salary_ips import regime_options
 
 def field(name, label, kind="number", value="", help="", required=False, **attrs):
     if kind == "number":
@@ -82,6 +83,9 @@ IPS = group("Aportes y descuentos", [
     field("advances", "Anticipos · Gs."), field("other_discount", "Otros descuentos · Gs."),
     field("discount_reason", "Motivo y respaldo de descuentos", "text", maxlength="300")])
 SALARY_IPS = group("Aportes y descuentos", [
+    field("ips_regime", "Régimen IPS · obrero / patronal", "select", "general",
+          options=regime_options() + [("manual", "Otro régimen documentado")],
+          help="Confirmá la afiliación. Para un régimen especial, indicá el respaldo en el criterio IPS."),
     *IPS["fields"],
     field("salary_discount_kind", "Fundamento de otros descuentos (si aplica)", "select", "",
           options=[("", "Sin clasificar · revisar"), ("civil_debt", "Amortización de deuda civil · art. 242"),

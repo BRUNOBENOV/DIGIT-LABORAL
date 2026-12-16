@@ -53,6 +53,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     reposo_review = False
     reposo_present = False
     reposo_calendar = set()
+    reposo_sources = []
+    attendance_ambiguous = False
 
     operations = db.scalars(select(LaborOperation).where(
         LaborOperation.company_id == company_id,
@@ -87,6 +89,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
                                 "id": f"operacion:{op.id}"})
                 continue
             if hrs > 0:
+                if op.effective_date in regular or (op.end_date and op.end_date != op.effective_date):
+                    attendance_ambiguous = True
                 regular[op.effective_date] = regular.get(op.effective_date, Decimal(0)) + hrs
             entries.append({"type": "Horas", "title": op.title, "status": op.status,
                             "days": 1, "detail": f"{hrs} h ordinarias registradas", "id": f"operacion:{op.id}"})
@@ -100,6 +104,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
                 unresolved = reposo_review = True
                 warnings.append("Hay reposos superpuestos. Conciliá sus fechas antes de liquidar.")
             reposo_calendar.update(when)
+            reposo_sources.append((op.id, op.effective_date.isoformat(), str(op.end_date), op.status,
+                                    hashlib.sha256((op.payload_json or "").encode()).hexdigest()))
             if subtype != "Reposo" or not op.end_date:
                 unresolved = reposo_review = True
                 warnings.append("Reposo sin clasificación o fechas completas; revisión obligatoria.")
@@ -243,7 +249,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     full_unpaid = len(effective_unpaid) == monthrange(year, month)[1]
     month31 = monthrange(year, month)[1] == 31 and bool(effective_unpaid) and not full_unpaid
     month31_reconciliation = None
-    if month31:
+    if month31 and pay_basis == "monthly":
         warnings.append("Mes de 31 días: revisar personalmente la correspondencia con la base mensual de 30 antes de descontar.")
         if pay_basis == "monthly" and not unresolved and not conflict and not partial_employment:
             # Two arithmetic references only. Neither proves the official day
@@ -277,15 +283,28 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         "observed_worked_days": len(regular), "observed_ordinary_hours": str(sum(regular.values(), Decimal(0))),
         "daily_attendance": items, "suggested_paid_days": suggested,
         "can_apply_paid_days": suggested is not None,
-        "requires_review": unresolved or bool(conflict) or month31 or partial_employment,
+        "requires_review": unresolved or bool(conflict) or (month31 and pay_basis == "monthly") or partial_employment,
         "warnings": warnings,
     }
     if reposo_present:
         result["reposo_present"] = True
+        result["reposo_sources_sha256"] = hashlib.sha256(json.dumps(reposo_sources).encode()).hexdigest()
+        if pay_basis == "daily":
+            warnings.append("Usá el jornal pactado y confirmá la asistencia completa. No se restan días calendario al jornal.")
+            result["daily_reposo_eligible"] = (
+                not result["requires_review"] and not attendance_ambiguous and not paid
+                and 1 <= len(regular) <= 26 and effective_unpaid == reposo_calendar
+                and all(entry["type"] in {"Reposo", "Horas"} for entry in entries)
+            )
         if reposo_review or result["requires_review"] or (effective_unpaid and suggested is None):
             result["reposo_requires_review"] = True
     if month31_reconciliation is not None:
         result["month31_reconciliation"] = month31_reconciliation
+    if pay_basis == "daily" and not reposo_present:
+        result["daily_reposo_eligible"] = (
+            not result["requires_review"] and not attendance_ambiguous and 1 <= len(regular) <= 26
+            and all(entry["type"] == "Horas" for entry in entries)
+        )
     result["fingerprint"] = hashlib.sha256(
         json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()

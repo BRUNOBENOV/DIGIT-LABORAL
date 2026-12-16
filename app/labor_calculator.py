@@ -1052,6 +1052,13 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             basis_note = clean(data.get("ips_reason"))
             if (kind == "settlement" or base != proposed_ips_base) and not basis_note:
                 raise CalculationError("Explicá el criterio utilizado para la base IPS.", "ips_reason")
+            if kind == "salary" and data.get("ips_regime"):
+                from .salary_ips import verify_regime
+                try:
+                    regime = verify_regime(data["ips_regime"], rate, employer_rate, basis_note)
+                except ValueError as exc:
+                    raise CalculationError(str(exc), "ips_regime") from None
+                fact("Régimen IPS", regime)
             contribution = amount(base * rate / 100)
             if salary_legal_2026:
                 if rate != Decimal("9") or employer_rate != Decimal("16.5"):
@@ -1086,6 +1093,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             if prior_ips:
                 ordinary = number(data, "vacation_paid_offset", "remuneración vacacional conciliada")
                 if (pay_basis != "monthly" or rate != Decimal("9") or raw_base
+                        or (data.get("ips_regime") and data["ips_regime"] != "general")
                         or not ordinary or ordinary > proposed_ips_base
                         or prior_ips > contribution or prior_ips > amount(ordinary * rate / 100) + 1):
                     raise CalculationError("El IPS vacacional ya retenido no coincide con la base o régimen del salario; revisá la conciliación.", "ips_base")

@@ -20,6 +20,19 @@ def digits(value) -> str:
     return re.sub(r"\D", "", str(value or ""))
 
 
+def rei_patronal_key(value):
+    """Canonical full IPS identifier (4-2-5); never infer a short suffix."""
+    raw = str(value or "").strip()
+    if not raw or not re.fullmatch(r"[\d.\s-]+", raw):
+        return ""
+    chunks = re.split(r"[-.\s]+", raw)
+    if len(chunks) == 3 and all(x.isdigit() and 1 <= len(x) <= n
+                                for x, n in zip(chunks, (4, 2, 5))):
+        return "".join(x.zfill(n) for x, n in zip(chunks, (4, 2, 5)))
+    compact = digits(raw)
+    return compact.zfill(11) if len(compact) in (10, 11) else compact
+
+
 def normalized_document(value) -> str:
     document = digits(value)
     if not 4 <= len(document) <= 15:

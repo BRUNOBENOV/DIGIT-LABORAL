@@ -247,6 +247,9 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
         except (ValueError, TypeError):
             pass
     ctx = context(kind, values)
+    if kind == "salary":
+        from .salary_ips import REGIMES
+        ctx["ips_regimes"] = REGIMES
     if kind == "settlement" and private:
         ctx["groups"], ctx["quick_steps"] = deepcopy(ctx["groups"]), deepcopy(ctx["quick_steps"])
         options = [("", "Seleccioná un documento del funcionario"), *[(str(item["id"]),item["label"]) for item in private["judicial_documents"]]]
@@ -383,6 +386,9 @@ def calculate_scoped(data, db, scoped):
         # Se graba la versión de la regla en input_json para garantizar que la
         # aprobación reproduzca el mismo resultado y respete snapshots antiguos.
         data.setdefault("monthly_proration_rounding", "ips_truncate")
+        # Existing snapshots are replayed directly by the motor, never through this path.
+        if data.get("apply_ips") == "on" and not data.get("ips_regime"):
+            data["ips_regime"] = "general"
         # Server-controlled rule for all new professional computations.
         data["salary_legal_rule"] = "2026-11-30"
     novelties = None

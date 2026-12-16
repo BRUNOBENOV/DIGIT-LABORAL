@@ -515,6 +515,9 @@ async def update_payroll_line_v24(
     # as the original route. Keep the established URL and form parsing.
     return core.update_payroll_line(
         payroll_id=payroll_id, line_id=line_id, user=user, db=db, **inputs,
+        # An omitted paid-day field preserves existing evidence; an empty one clears it.
+        days_paid=str(form["days_paid"]) if "days_paid" in form else None,
+        calendar_line_confirmed=str(form.get("calendar_line_confirmed") or ""),
         **{key: str(form.get(key) or "") for key in
            ("ips_base", "ips_rate", "ips_basis_note", "other_discount_note",
             "days_worked", "hours_worked", "payment_method", "period_start", "period_end")},
