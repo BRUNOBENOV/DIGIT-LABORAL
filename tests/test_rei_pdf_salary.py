@@ -75,7 +75,15 @@ def test_upload_matches_company_and_saves_ordinary_drafts_only_once(web_case,mon
     assert len(records)==1
     assert records[0].status=="Borrador" and records[0].source=="Centro laboral"
     assert records[0].amount==2770040
+    assert saved.json()["created_by_document"]=={preview["rows"][0]["document"]:records[0].id}
+    # The remaining row must still be actionable after a partial batch is saved.
+    refreshed=send().json()
+    assert refreshed["ready"]==0
+    assert refreshed["fingerprint"]!=preview["fingerprint"]
+    assert refreshed["rows"][1]["legajo_action"]=="create"
+    assert refreshed["created_by_document"]=={}
     assert send(confirm="yes",fingerprint=preview["fingerprint"]).status_code==409
+    assert len(list(db.scalars(select(CalculationRecord))))==1
 
 
 def test_rei_ruc_matches_missing_check_digit_only():
