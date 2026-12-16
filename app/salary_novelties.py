@@ -54,6 +54,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     reposo_present = False
     reposo_calendar = set()
     reposo_sources = []
+    rei_pending_reposos = []
     attendance_ambiguous = False
 
     operations = db.scalars(select(LaborOperation).where(
@@ -121,6 +122,9 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
         treatment = str(data.get("pay_treatment") or "review")
         partial_hours = data.get("quantity") not in ("", None, 0, 0.0, "0")
         authorized = op.status == "Aprobado"
+        if (is_reposo and subtype == "Reposo" and op.end_date and not partial_hours
+                and op.status in {"Registrado", "Aprobado"} and treatment in {"ips", "review"}):
+            rei_pending_reposos.append(len(when))
         detail = {
             "paid": "Remunerado; no se descuenta",
             "unpaid": "Sin goce de sueldo, sujeto a revisión",
@@ -298,6 +302,16 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             )
         if reposo_review or result["requires_review"] or (effective_unpaid and suggested is None):
             result["reposo_requires_review"] = True
+    # Only coherent, complete reposo intervals may support a provisional REI draft.
+    # Neither internal approval nor the REI plan proves payment of a subsidy.
+    if (pay_basis == "monthly" and last.day == 30 and rei_pending_reposos
+            and len(rei_pending_reposos) == len(entries) == len(reposo_sources) == len(operations)
+            and sum(rei_pending_reposos) == len(reposo_calendar)
+            and not paid and not unpaid and not regular and not attendance_conflict
+            and not partial_employment):
+        result["rei_pending_reposo_days"] = len(reposo_calendar)
+        result["rei_pending_reposos"] = [{"id": op.id, "start": op.effective_date.isoformat(),
+            "end": op.end_date.isoformat(), "status": op.status} for op in operations]
     if month31_reconciliation is not None:
         result["month31_reconciliation"] = month31_reconciliation
     if pay_basis == "daily" and not reposo_present:
