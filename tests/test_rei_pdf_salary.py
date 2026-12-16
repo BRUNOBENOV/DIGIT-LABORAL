@@ -196,6 +196,25 @@ def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypa
     ops=list(db.scalars(select(LaborOperation).where(LaborOperation.operation_type=="reposo")))
     for op in ops:
         op.status="Aprobado"
+    db.commit()
+    preview=send()
+    row=preview["rows"][0]
+    assert preview["ready"]==1,preview
+    assert row["net"]==369338 and not row["issues"]
+    assert "26 días de reposo y 4 días IPS" in row["review_notes"][0]
+    assert not list(db.scalars(select(CalculationRecord)))
+    # An overlapping interval with the same union of dates cannot be used.
+    extra=LaborOperation(company_id=company.id,employee_id=worker.id,
+        operation_type="reposo",title="Reposo superpuesto",effective_date=date(2026,11,12),
+        end_date=date(2026,11,13),status="Aprobado",
+        payload_json=json.dumps({"subtype":"Reposo","pay_treatment":"ips"}))
+    db.add(extra)
+    db.commit()
+    preview=send()
+    assert preview["ready"]==0 and preview["rows"][0]["issues"]
+    db.delete(extra)
+    db.commit()
+    for op in ops:
         op.payload_json=json.dumps({"subtype":"Reposo","pay_treatment":"unpaid","reason":"Respaldo de prueba"})
     db.commit()
     preview=send()
