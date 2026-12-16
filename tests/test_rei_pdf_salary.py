@@ -241,7 +241,7 @@ def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypa
     assert saved["rei_pdf_evidence"]["reconciliation"]=="reposo_rei_period"
     assert saved["rei_pdf_evidence"]["confirmed_period"]=="2026-11"
     assert all(json.loads(op.payload_json)["pay_treatment"]=="ips" for op in ops)
-    assert ops[0].effective_date==date(2026,10,28)
+    assert {op.effective_date for op in ops}=={date(2026,10,28),date(2026,11,10)}
     from app.salary_reconciliation import validate_exception
     from app.salary_novelties import salary_novelties
     nov=salary_novelties(db,company.id,worker.id,"2026-11")
