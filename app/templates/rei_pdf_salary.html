@@ -222,6 +222,28 @@ function renderRows(){
     td.append(details);
   }
   if(!savedId){
+    const comparison=row.existing_comparison;
+    if(comparison){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      summary.textContent=comparison.state==="changed"?"Cambios detectados ("+comparison.differences.length+")":comparison.state==="same"?"Sin cambios en REI":"Origen pendiente de verificar";
+      details.append(summary);
+      details.open=comparison.state==="changed";
+      const source=document.createElement("p");source.textContent="Liquidación #"+comparison.record_id+" · "+comparison.status+(comparison.prior_plan?" · Planilla anterior "+comparison.prior_plan:"");details.append(source);
+      for(const difference of comparison.differences){
+        const p=document.createElement("p"),format=value=>typeof value==="number"?value.toLocaleString("es-PY"):String(value);
+        p.textContent=difference.field+": "+format(difference.before)+" → "+format(difference.after);
+        details.append(p);
+      }
+      const link=document.createElement("a");link.className="btn outline";
+      link.href="/app/liquidaciones/"+comparison.record_id;link.target="_blank";link.rel="noopener";
+      link.textContent="Abrir liquidación existente";details.append(link);
+      if(comparison.state==="changed"&&!comparison.official_review){
+        const rectify=document.createElement("a");rectify.className="btn outline";
+        rectify.href="/app/liquidaciones/"+comparison.record_id+"/rectificar";rectify.target="_blank";rectify.rel="noopener";
+        rectify.textContent="Iniciar rectificación";details.append(rectify);
+      }
+      td.append(details);
+    }
     const actions=document.createElement("div");actions.className="rei-row-actions";
     if(row.regime)reviewSalary(row,td);
     reviewReposos(row,td);
