@@ -310,6 +310,8 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
             and not paid and not unpaid and not regular and not attendance_conflict
             and not partial_employment):
         result["rei_pending_reposo_days"] = len(reposo_calendar)
+        result["rei_pending_reposos"] = [{"id": op.id, "start": op.effective_date.isoformat(),
+            "end": op.end_date.isoformat(), "status": op.status} for op in operations]
     if month31_reconciliation is not None:
         result["month31_reconciliation"] = month31_reconciliation
     if pay_basis == "daily" and not reposo_present:
