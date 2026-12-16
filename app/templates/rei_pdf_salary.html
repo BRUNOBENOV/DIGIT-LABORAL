@@ -200,6 +200,8 @@ function reviewReposos(row,td){
  details.append(fields);td.append(details);
 }
 function renderRows(){
+ const corrections=rows.filter(r=>r.replace_draft_id&&!savedByDocument.has(r.document)).length;
+ save.textContent=corrections?"Guardar y rectificar "+corrections+" borrador(es)":"Guardar borradores";
  $("reiUnchanged").textContent=rows.filter(r=>!savedByDocument.has(r.document)&&r.existing_comparison?.state==="same").length;
  $("reiChanged").textContent=rows.filter(r=>r.existing_comparison?.state==="changed").length;
  body.replaceChildren();
@@ -216,7 +218,7 @@ function renderRows(){
   values.forEach(val=>{const td=document.createElement("td");td.textContent=val;tr.append(td);});
   const td=document.createElement("td"),state=document.createElement("span");
   state.className="rei-state"+(savedId?(savedRecord.notes.length?" provisional":""):unchanged?"":blocked.length?" review":pending.length?" provisional":"");
-  state.textContent=savedId?(savedRecord.notes.length?"Borrador guardado · pendiente":"Borrador guardado"):unchanged?"Sin cambios REI":row.existing_comparison?.state==="changed"?"Rectificación detectada":blocked.length?"Revisar":pending.length?"Borrador · pendiente":"Compatible";
+  state.textContent=savedId?(savedRecord.notes.length?"Borrador guardado · pendiente":"Borrador guardado"):unchanged?"Sin cambios REI":row.replace_draft_id?"Rectificación lista para guardar":row.existing_comparison?.state==="changed"?"Rectificación detectada":blocked.length?"Revisar":pending.length?"Borrador · pendiente":"Compatible";
   td.append(state);
   if(savedId){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+savedId;a.textContent="Abrir borrador";a.target="_blank";a.rel="noopener";td.append(a);}
   if(savedId?savedRecord.notes.length:(blocked.length||pending.length)){
@@ -242,11 +244,12 @@ function renderRows(){
       const link=document.createElement("a");link.className="btn outline";
       link.href="/app/liquidaciones/"+comparison.record_id;link.target="_blank";link.rel="noopener";
       link.textContent="Abrir liquidación existente";details.append(link);
-      if(comparison.state==="changed"&&!comparison.official_review){
+      if(comparison.state==="changed"&&!comparison.official_review&&!row.replace_draft_id){
         const rectify=document.createElement("a");rectify.className="btn outline";
         rectify.href="/app/liquidaciones/"+comparison.record_id+"/rectificar";rectify.target="_blank";rectify.rel="noopener";
         rectify.textContent="Iniciar rectificación";details.append(rectify);
       }
+      if(row.replace_draft_id){const p=document.createElement("p");p.textContent="Al guardar el lote se creará un borrador corregido y se conservará el original como rectificado.";details.append(p);}
       td.append(details);
     }
     const actions=document.createElement("div");actions.className="rei-row-actions";
