@@ -305,7 +305,7 @@ def salary_novelties(db, company_id: int, employee_id: int, period: str, pay_bas
     # Only coherent, complete reposo intervals may support a provisional REI draft.
     # Neither internal approval nor the REI plan proves payment of a subsidy.
     if (pay_basis == "monthly" and last.day == 30 and rei_pending_reposos
-            and len(rei_pending_reposos) == len(entries) == len(reposo_sources)
+            and len(rei_pending_reposos) == len(entries) == len(reposo_sources) == len(operations)
             and sum(rei_pending_reposos) == len(reposo_calendar)
             and not paid and not unpaid and not regular and not attendance_conflict
             and not partial_employment):
