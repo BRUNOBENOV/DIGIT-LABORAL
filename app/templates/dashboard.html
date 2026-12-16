@@ -3,6 +3,49 @@
 {% block content %}
 {% set is_company = user.role == 'empresa' %}
 {% set is_lawyer = user.role == 'abogado' %}
+{% if monthly_work is not none %}
+<style>
+/* Scoped to accounting home: do not change other workspaces. */
+.home-operational{--home-ink:#17304f;--home-blue:#2454af;--home-border:#dce5f0;display:grid;gap:16px}
+.home-operational .home-welcome{background:transparent!important;border:0!important;box-shadow:none!important;padding:8px 0!important}
+.home-operational .home-welcome h1{font-size:clamp(1.65rem,2.5vw,2.1rem)!important;letter-spacing:-.035em;line-height:1.18;color:var(--home-ink)}
+.home-operational .home-quick-work{margin:0;gap:12px}
+.home-operational .home-quick-work>a{display:flex!important;align-items:center;gap:12px;padding:14px!important;min-height:65px;border-radius:12px;box-shadow:0 2px 8px #17304f08}
+.home-operational .home-quick-work>a b{font-size:.9rem!important;flex:1}
+.home-operational .home-quick-work>a span{flex:none}
+.home-operational .home-quick-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;background:#edf3ff;color:var(--home-blue);border-radius:10px}
+.home-operational .home-quick-icon svg{width:22px;height:22px}
+.home-operational .work-center{background:transparent!important;border:0!important;padding:0!important;gap:14px;box-shadow:none!important}
+.home-operational .work-center-header{padding:16px;background:#fff;border:1px solid var(--home-border);border-radius:12px}
+.home-operational .work-center-header h2{font-size:1.1rem}
+.home-operational .work-overview{gap:12px}
+.home-operational .work-overview .work-kpi{background:#fff;min-height:114px;padding:15px;border-radius:13px;box-shadow:0 2px 8px #17304f08}
+.home-operational .work-overview .work-progress{background:#f0f5ff}
+.home-operational .work-kpi strong{letter-spacing:-.03em}
+.home-operational .home-more,.home-operational .work-priority-detail{border:1px solid var(--home-border);border-radius:10px;background:#fff;padding:10px 14px}
+.home-operational .home-more>summary,.home-operational .work-priority-detail>summary{cursor:pointer;color:var(--home-ink);font-size:.84rem;font-weight:650}
+.home-operational .work-reop-summary>summary small{font-weight:400;color:#53657d;margin-left:10px}
+.home-operational .home-more[open]>summary,.home-operational .work-priority-detail[open]>summary{margin-bottom:12px}
+.home-operational .work-table-head{margin-top:8px}
+.home-operational .work-table-wrap{background:#fff;border-radius:12px}
+.home-operational .work-table-wrap table{min-width:580px;table-layout:fixed}
+.home-operational .work-table-wrap th:nth-child(1){width:31%}
+.home-operational .work-table-wrap th:nth-child(2){width:25%}
+.home-operational .work-table-wrap th:nth-child(3){width:25%}
+.home-operational .work-table-wrap th:nth-child(4){width:19%}
+.home-operational .work-table-wrap :is(td,th){padding:12px!important}
+.home-operational .home-row-status{font-size:.76rem;font-weight:650;color:#226447}
+.home-operational .home-row-status.pending{color:#95631e}
+.home-operational .home-row-status.urgent{color:#a52c34}
+.home-operational .home-row-detail{margin-top:6px;font-size:.76rem}
+.home-operational .home-row-detail summary{cursor:pointer;color:#52647d;font-weight:500}
+.home-operational .home-row-detail a{display:block;margin-top:6px}
+.home-operational .work-primary-action{background:#eef4ff;border:0;border-radius:7px;padding:8px}
+.home-operational .work-actions{gap:2px}
+@media(max-width:650px){.home-operational{gap:12px}.home-operational .home-quick-work>a{gap:8px;padding:10px!important}.home-operational .home-quick-icon{flex-basis:32px;width:32px;height:32px}.home-operational .work-table-wrap :is(td,th){padding:9px!important}.home-operational .work-reop-summary>summary small{display:block;margin:5px 0 0 15px}}
+</style>
+{% endif %}
+
 <div class="home-dashboard{{ ' home-operational' if monthly_work is not none else '' }}">
   <section class="home-welcome">
     <div class="home-welcome-copy">{% if monthly_work is none %}<span class="eyebrow">Digit Laboral / Inicio</span>{% endif %}
