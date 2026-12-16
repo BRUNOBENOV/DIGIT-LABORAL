@@ -598,6 +598,7 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         ready=[r for r in rows if r["result"] is not None]
         digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
     created=[]
+    created_by_document={}
     if confirm=="yes":
         if fingerprint!=digest:
             raise HTTPException(409,"Los datos o novedades cambiaron desde la vista previa; consultá nuevamente.")
@@ -612,8 +613,9 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
             core.write_audit(db,user,"crear","liquidacion",str(record.id),
                 "Conciliación planilla IPS "+plan["plan_id"]+" · "+plan["sha256"])
             created.append(record.id)
+            created_by_document[row["document"]]=record.id
         db.commit()
     return {"company":company.legal_name,"period":plan["period"],"total":plan["total"],
-            "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,"legajo_saved":legajo_saved,"company_id":company.id,
+            "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,"created_by_document":created_by_document,"legajo_saved":legajo_saved,"company_id":company.id,
             "rows":[{**{k:v for k,v in row.items() if k not in {"data","result"}},
                      "net":row["result"]["net"] if row["result"] else None} for row in rows]}
