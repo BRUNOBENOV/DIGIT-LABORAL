@@ -387,7 +387,8 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
             reconciled31 = (not daily and monthly_verified and row["movement"] == "REPOSO"
                             and month31_match(nov, row["days_ips"]))
             if (nov["requires_review"] and not (pending_reposo or reconciled31)) or defaults.get("vacation_salary_draft"):
-                details = [e["detail"] for e in nov["events"] if e.get("detail") and e["type"] != "Horas"]
+                details = [w for w in nov["warnings"] if not w.startswith(("No hay una asistencia", "Las horas registradas"))]
+                details.extend(e["detail"] for e in nov["events"] if e.get("detail") and e["type"] != "Horas")
                 if defaults.get("vacation_salary_draft"):
                     details.append("Existe una liquidación de vacaciones pendiente.")
                 raise ValueError("Novedades o vacaciones pendientes de conciliación." +
