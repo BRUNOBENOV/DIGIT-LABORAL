@@ -249,6 +249,7 @@ def _rei_existing_comparison(record, plan, row):
               ("real", "salary_real_ips", "Salario real"),
               ("imponible", "salary_paid_ips", "Imponible IPS"),
               ("movement", "movement", "Movimiento"))
+    differences = []
     for previous, incoming, label in fields:
         old, new = evidence.get(previous), row[incoming]
         if previous == "movement":
@@ -257,7 +258,8 @@ def _rei_existing_comparison(record, plan, row):
         elif type(old) is not int or old < 0:
             return comparison
         if old != new:
-            comparison["differences"].append({"field":label, "before":old, "after":new})
+            differences.append({"field":label, "before":old, "after":new})
+    comparison["differences"] = differences
     comparison["prior_plan"] = str(evidence["plan_id"])
     comparison["state"] = "changed" if comparison["differences"] else "same"
     return comparison
