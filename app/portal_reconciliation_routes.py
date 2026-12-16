@@ -492,6 +492,17 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                     "month31": "Reposo de mes de 31 días conciliado con los días y el salario real de la planilla REI.",
                     "regime": "Régimen especial conciliado con los datos del legajo y la planilla REI.",
                 }[kind])
+            if pending_reposo and monthly_verified and code == "general" and not missing and all(
+                    op["status"] == "Aprobado" for op in item["reposo_candidates"]):
+                proof = dict(result["rei_pdf_evidence"], reconciliation="reposo_rei_period",
+                    novelties=nov["fingerprint"], document=row["document"], reposo_days=item["reposo_days"],
+                    confirmed_period=period, confirmed_by=user.email)
+                try:
+                    validate_exception(db, worker, data, dict(result, rei_pdf_evidence=proof), nov)
+                except (ValueError, ArithmeticError, TypeError, KeyError):
+                    pass
+                else:
+                    item["reposo_batch_proof"] = proof
             if item["review_notes"]:
                 result["rei_pdf_review_pending"] = {"monthly_proposed": not monthly_verified,
                     "reposo_pending": pending_reposo}
@@ -615,7 +626,8 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
                          upload: UploadFile=File(...), confirm: str=Form(""),
                          fingerprint: str=Form(""), legajo_document: str=Form(""), legajo_data: str=Form(""),
                          salary_reviews: str=Form("{}"), reposo_document: str=Form(""),
-                         reposo_reference: str=Form(""), reposo_confirm: str=Form("")):
+                         reposo_reference: str=Form(""), reposo_confirm: str=Form(""),
+                         reposo_batch_confirm: str=Form("")):
     from .calculator_routes import SOURCE
     try:
         plan=parse_rei_pdf(await upload.read(MAX_BYTES+1))
@@ -718,6 +730,15 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
             raise HTTPException(409,"Los datos o novedades cambiaron desde la vista previa; consultá nuevamente.")
         for row in ready:
             result=row["result"]
+            if reposo_batch_confirm == "yes" and row.get("reposo_batch_proof"):
+                result["rei_pdf_evidence"] = row["reposo_batch_proof"]
+                pending = result.pop("rei_pdf_review_pending", {})
+                if pending.get("monthly_proposed"):
+                    result["rei_pdf_review_pending"] = dict(pending, reposo_pending=False)
+                result["warnings"] = [w for w in result["warnings"] if w not in row["review_notes"]]
+                result["notes"].append("Tratamiento del período confirmado en lote con la planilla REI; no modifica reposos ni acredita subsidio.")
+                row["review_notes"] = []
+                row["reposo_reconciled"] = True
             record=CalculationRecord(company_id=company.id,employee_id=row["employee_id"],
                 calculation_type="suite_salary",reference_period=plan["period"],
                 input_json=json.dumps(row["data"],ensure_ascii=False),result_json=json.dumps(result,ensure_ascii=False),
@@ -731,5 +752,6 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         db.commit()
     return {"company":company.legal_name,"period":plan["period"],"total":plan["total"],
             "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,"created_by_document":created_by_document,"legajo_saved":legajo_saved,"reposo_saved":reposo_saved,"company_id":company.id,
-            "rows":[{**{k:v for k,v in row.items() if k not in {"data","result"}},
+            "rows":[{**{k:v for k,v in row.items() if k not in {"data","result","reposo_batch_proof"}},
+                     "reposo_batch_eligible":bool(row.get("reposo_batch_proof")),
                      "net":row["result"]["net"] if row["result"] else None} for row in rows]}

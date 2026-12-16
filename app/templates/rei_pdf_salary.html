@@ -73,6 +73,7 @@
 <div class="rei-actions">
 <button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores</button>
 <label><input type="checkbox" id="reiOnlyReview"> Mostrar solo pendientes</label>
+<span class="rei-caption" id="reiBatchNote" hidden></span>
 </div>
 <div class="rei-table"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
 <p class="rei-caption">Revisá el régimen IPS por funcionario antes de guardar. Para jornaleros, confirmá el jornal y la asistencia en la fila. Las jornadas previstas incluyen los reposos registrados; no son asistencia efectiva. Los importes marcados (ref.) son referencias sin otros descuentos. Los borradores pendientes se pueden guardar, pero requieren conciliación antes de aprobar. No acreditan pago. No se sobrescriben liquidaciones existentes.</p>
@@ -183,7 +184,7 @@ function reset(){
 }
 function reviewReposos(row,td){
  const ops=row.reposo_candidates||[];
- if(!ops.length||row.issues.length||ops.some(op=>op.status!=="Aprobado"))return;
+ if(row.reposo_batch_eligible||!ops.length||row.issues.length||ops.some(op=>op.status!=="Aprobado"))return;
  const details=document.createElement("details"),summary=document.createElement("summary");
  summary.textContent="Conciliar tratamiento salarial aquí";details.append(summary);
  const fields=document.createElement("form");fields.className="rei-legajo-grid";
@@ -202,13 +203,17 @@ function reviewReposos(row,td){
 function renderRows(){
  $("reiUnchanged").textContent=rows.filter(r=>!savedByDocument.has(r.document)&&r.existing_comparison?.state==="same").length;
  $("reiChanged").textContent=rows.filter(r=>r.existing_comparison?.state==="changed").length;
+ const batch=rows.filter(r=>r.reposo_batch_eligible&&!savedByDocument.has(r.document)&&!r.issues.length).length;
+ save.textContent=batch?"Conciliar y guardar borradores":"Guardar borradores";
+ $("reiBatchNote").hidden=!batch;
+ $("reiBatchNote").textContent=batch+" reposo(s) compatible(s): al guardar confirmás el tratamiento sin remuneración patronal para los días declarados en este período, según REI. No acredita subsidio ni cambia otros meses.";
  body.replaceChildren();
  for(const row of rows){
   const savedRecord=savedByDocument.get(row.document),savedId=savedRecord?.id;
   const unchanged=row.existing_comparison?.state==="same";
-  if(review.checked&&(savedId?!savedRecord.notes.length:(unchanged||(!row.issues.length&&!row.review_notes?.length))))continue;
+  if(review.checked&&(savedId?!savedRecord.notes.length:(unchanged||(!row.issues.length&&(!row.review_notes?.length||row.reposo_batch_eligible)))))continue;
   const tr=document.createElement("tr");
-  const pending=row.review_notes||[], blocked=row.issues||[];
+  const pending=row.reposo_batch_eligible?[]:(row.review_notes||[]), blocked=row.issues||[];
   const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días":""),
     row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / ")+(row.schedule_reference&&row.expected_days!=null?" (ref.)":""),
     [row.observed_days??"—",row.observed_hours??"—"].join(" / "),
@@ -216,8 +221,9 @@ function renderRows(){
   values.forEach(val=>{const td=document.createElement("td");td.textContent=val;tr.append(td);});
   const td=document.createElement("td"),state=document.createElement("span");
   state.className="rei-state"+(savedId?(savedRecord.notes.length?" provisional":""):unchanged?"":blocked.length?" review":pending.length?" provisional":"");
-  state.textContent=savedId?(savedRecord.notes.length?"Borrador guardado · pendiente":"Borrador guardado"):unchanged?"Sin cambios REI":row.existing_comparison?.state==="changed"?"Rectificación detectada":blocked.length?"Revisar":pending.length?"Borrador · pendiente":"Compatible";
+  state.textContent=savedId?(savedRecord.notes.length?"Borrador guardado · pendiente":"Borrador guardado"):unchanged?"Sin cambios REI":row.existing_comparison?.state==="changed"?"Rectificación detectada":blocked.length?"Revisar":pending.length?"Borrador · pendiente":row.reposo_batch_eligible?"Conciliable al guardar":"Compatible";
   td.append(state);
+  if(row.reposo_batch_eligible&&!savedId){const note=document.createElement("p");note.className="rei-caption";note.textContent="Reposos aprobados · "+row.reposo_days+" días coinciden con REI.";td.append(note);}
   if(savedId){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+savedId;a.textContent="Abrir borrador";a.target="_blank";a.rel="noopener";td.append(a);}
   if(savedId?savedRecord.notes.length:(blocked.length||pending.length)){
     const details=document.createElement("details"),summary=document.createElement("summary");
@@ -264,7 +270,7 @@ function renderRows(){
     if(row.employee_id&&(blocked.length||pending.length||row.legajo_action)){
       const a=document.createElement("a");a.className="btn outline";a.href="/app/employees/"+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Legajo";actions.append(a);
     }
-    if(row.employee_id&&row.movement==="REPOSO"){
+    if(row.employee_id&&row.movement==="REPOSO"&&!row.reposo_batch_eligible){
       const a=document.createElement("a");a.className="btn outline";a.href="/app/calculation-operations?tipo=reposo&company_id="+companyId+"&employee_id="+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Reposos";actions.append(a);
     }
     if(actions.childNodes.length)td.append(actions);
@@ -290,7 +296,7 @@ async function run(confirm,legajo=null,reposo=null){
  if(!confirm&&!legajo&&!reposo){fingerprint="";save.disabled=true;}
  const data=new FormData(form);
  data.set("salary_reviews",JSON.stringify(Object.fromEntries(salaryReviews)));
- if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);}
+ if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);if(rows.some(r=>r.reposo_batch_eligible&&!savedByDocument.has(r.document)&&!r.issues.length))data.set("reposo_batch_confirm","yes");}
  if(legajo){data.set("fingerprint",fingerprint);data.set("legajo_document",legajo.document);data.set("legajo_data",JSON.stringify(legajo.fields));legajoSubmit.disabled=true;legajoError.hidden=true;}
  if(reposo){data.set("fingerprint",fingerprint);data.set("reposo_document",reposo.document);data.set("reposo_reference",reposo.reference);data.set("reposo_confirm","yes");}
  let refreshAfterSave=false;
@@ -304,7 +310,7 @@ async function run(confirm,legajo=null,reposo=null){
  $("reiSavedCount").textContent=savedByDocument.size;
  $("reiCompany").textContent=result.company;
  $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
- $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?0:result.ready;$("reiReview").textContent=rows.filter(r=>savedByDocument.has(r.document)?savedByDocument.get(r.document).notes.length:(r.existing_comparison?.state!=="same"&&(r.issues.length||r.review_notes?.length))).length;
+ $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?0:result.ready;$("reiReview").textContent=rows.filter(r=>savedByDocument.has(r.document)?savedByDocument.get(r.document).notes.length:(r.existing_comparison?.state!=="same"&&(r.issues.length||(!r.reposo_batch_eligible&&r.review_notes?.length)))).length;
  panel.hidden=false;renderRows();
  if(confirm){
   notify(result.created.length+" borradores guardados correctamente.","success");
