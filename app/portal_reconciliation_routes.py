@@ -379,15 +379,19 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                 and item["reposo_days"] == 30-row["days_ips"] and nov.get("reposo_present")
                 and nov.get("reposo_requires_review") and nov["unpaid_days"] == 0
                 and nov["paid_leave_days"] == 0 and not nov["daily_attendance"]
-                and bool(nov["events"]) and all(e["type"] == "Reposo" and
-                    e["status"] == "Registrado" for e in nov["events"])
+                and nov.get("rei_pending_reposo_days") == item["reposo_days"]
                 and not nov.get("can_apply_paid_days"))
             if pending_reposo:
-                item["review_notes"].append("Reposos coinciden con REI; confirmar su tratamiento antes de aprobar.")
+                item["review_notes"].append("Reposos coinciden con REI: "+str(item["reposo_days"])+
+                    " días de reposo y "+str(row["days_ips"])+" días IPS. Confirmar tratamiento salarial antes de aprobar; no acredita cobro del subsidio.")
             reconciled31 = (not daily and monthly_verified and row["movement"] == "REPOSO"
                             and month31_match(nov, row["days_ips"]))
             if (nov["requires_review"] and not (pending_reposo or reconciled31)) or defaults.get("vacation_salary_draft"):
-                raise ValueError("Novedades o vacaciones pendientes de conciliación.")
+                details = [e["detail"] for e in nov["events"] if e.get("detail") and e["type"] != "Horas"]
+                if defaults.get("vacation_salary_draft"):
+                    details.append("Existe una liquidación de vacaciones pendiente.")
+                raise ValueError("Novedades o vacaciones pendientes de conciliación." +
+                    (" " + " · ".join(dict.fromkeys(details)) if details else ""))
             if daily:
                 if (not nov.get("daily_reposo_eligible") or nov["observed_worked_days"] != row["days_ips"]
                         or bool(nov.get("reposo_present")) != (row["movement"] == "REPOSO")):
