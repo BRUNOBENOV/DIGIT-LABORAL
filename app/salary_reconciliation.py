@@ -77,6 +77,16 @@ def validate_exception(db, worker, inputs, saved, nov):
     matches = False
     if exceptional == "month31":
         matches = month31_match(nov, int(proof["days_ips"]))
+    elif exceptional == "reposo_rei_period":
+        candidates = nov.get("rei_pending_reposos") or []
+        days = int(proof["days_ips"])
+        matches = (last.day == 30 and 1 <= days < 30
+                   and bool(candidates) and all(op["status"] == "Aprobado" for op in candidates)
+                   and nov.get("rei_pending_reposo_days") == 30 - days
+                   and proof.get("reposo_days") == 30 - days
+                   and proof.get("confirmed_period") == nov["period"]
+                   and bool(proof.get("confirmed_by"))
+                   and proof["real"] == int(Decimal(str(defaults["salary"])) * days / 30))
     elif exceptional == "regime":
         expected_days = nov["suggested_paid_days"] if nov["can_apply_paid_days"] else 30
         matches = (not nov["requires_review"] and proof["days_ips"] == expected_days
