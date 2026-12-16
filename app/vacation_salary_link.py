@@ -15,6 +15,8 @@ from .models import ComplianceEvent, Employee, Vacation
 
 
 def vacation_links_for_period(db, company_id: int, period: str, employee_ids=None):
+    from .salary_month_defaults import current_date
+    today = current_date()
     year, month = map(int, period.split("-"))
     first = date(year, month, 1)
     last = date(year, month, monthrange(year, month)[1])
@@ -51,7 +53,7 @@ def vacation_links_for_period(db, company_id: int, period: str, employee_ids=Non
             "calendar_days_in_period": calendar_days,
             "paid_amount": paid_amount,
             "payment_date": vac.payment_date,
-            "payment_verified": paid_amount is not None and vac.payment_date is not None and paid_amount > 0,
+            "payment_verified": paid_amount is not None and vac.payment_date is not None and vac.payment_date <= today and paid_amount > 0,
             "status": vac.status,
             "url": f"/app/vacations/{vac.id}",
         })

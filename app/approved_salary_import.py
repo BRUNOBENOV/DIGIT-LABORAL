@@ -149,7 +149,7 @@ def _saved_no_ips(inputs: dict) -> bool:
     return raw is False or (isinstance(raw, str) and raw.strip().lower() in {"", "false", "off", "no", "0"})
 
 
-def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, errors: list[str]):
+def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, errors: list[str], *, for_export=False):
     """Relaciona etiquetas del motor profesional; conceptos no reconocidos bloquean."""
     incomes = {
         "Salario del período": "base_salary",
@@ -169,6 +169,9 @@ def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, error
         "Anticipos documentados": "advances",
         "Otros descuentos autorizados": "other_discount",
     }
+    if for_export:
+        from .vacation_payment_offset import LABEL
+        discounts[LABEL] = "vacation_offset"
     values = {k: 0 for k in (*incomes.values(), *discounts.values())}
     for src, mapping, kind in ((saved.get("earnings"), incomes, "haberes"),
                                (saved.get("deductions"), discounts, "descuentos")):
@@ -230,6 +233,8 @@ def _professional_line(item: CalculationRecord, inputs: dict, saved: dict, error
         total_discounts=_whole(saved.get("discounts"), "descuentos", errors),
         net=_whole(saved.get("net"), "neto", errors),
     )
+    if for_export:
+        line.vacation_offset = values["vacation_offset"]
     manual_type = str(inputs.get("overtime_manual_type") or "").strip()
     manual_hours = inputs.get("overtime_manual_hours")
     raw_extra_hours = (inputs.get("day_extra_hours"), inputs.get("night_extra_hours"))
@@ -480,7 +485,19 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
         if item.source == "Importación Excel REOP":
             line, complements = _imported_reop_line(item, inputs, saved, item_errors, authority)
         elif item.calculation_type == "suite_salary" or item.source == "Centro laboral":
-            line, complements = _professional_line(item, inputs, saved, item_errors)
+            line, complements = _professional_line(item, inputs, saved, item_errors, for_export=True)
+            from .salary_reconciliation import verify_export_evidence
+            from .vacation_export import approved_split
+            try:
+                verify_export_evidence(db, item, employee, inputs, saved)
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+                item_errors.append(f"Revisá la conciliación REI ({exc})")
+            try:
+                line.vacation_split = approved_split(db, item, employee, inputs, saved)
+                if line.vacation_offset != (line.vacation_split or {}).get("amount", 0):
+                    raise ValueError("El descuento interno no tiene respaldo vacacional.")
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+                item_errors.append(f"Vacaciones sin conciliar ({exc})")
         else:
             line, complements = _legacy_line(item, inputs, saved, item_errors)
         if line.net != item.amount:
@@ -555,6 +572,10 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
         # Jornaleros: jornadas efectivamente trabajadas. REI: días remunerados
         # guardados en el cálculo; no inferirlos de las horas ordinarias.
         days_reop = days_paid if pay_basis == "monthly" and days_paid is not None else days
+        if authority == "REOP" and pay_basis == "daily" and days > 26:
+            item_errors.append("más de 26 jornadas efectivas a jornal requieren revisión para REOP")
+        if authority == "REOP" and getattr(line, "vacation_split", None):
+            days_reop = line.vacation_split["salary_days"]
         days_rei = days_paid if days_paid is not None else days
         detail = SimpleNamespace(
             days_worked=days, days_reop=days_reop, days_rei=days_rei,

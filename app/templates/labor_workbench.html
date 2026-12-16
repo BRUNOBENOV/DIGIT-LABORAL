@@ -154,6 +154,16 @@
   period?.addEventListener("change", suggestPeriodDates);
   suggestPeriodDates();
   const basis = form.elements.namedItem("pay_basis");
+  const regime = form.elements.namedItem("ips_regime");
+  const rates = {{ (ips_regimes | default({})) | tojson }};
+  regime?.addEventListener("change", () => {
+    const selected = rates[regime.value];
+    if (selected) {
+      form.elements.namedItem("ips_rate").value = selected[1];
+      form.elements.namedItem("employer_rate").value = selected[2];
+    }
+    form.dispatchEvent(new Event("input", {bubbles: true}));
+  });
   const paidDays = form.elements.namedItem("days_paid");
   const salaryInput = form.elements.namedItem("salary");
   const jornalInput = form.elements.namedItem("daily_rate");

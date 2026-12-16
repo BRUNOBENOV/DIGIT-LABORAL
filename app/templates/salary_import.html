@@ -265,7 +265,11 @@
     {% if authority == 'REOP' and vacation_links %}
     <section class="import-salary-card" aria-label="Conciliación de vacaciones" style="margin:12px 0;background:#f7faff">
       <h3>Vacaciones vinculadas al período ({{ vacation_links|length }})</h3>
-      <p class="import-salary-info">Recuperadas automáticamente de <strong>Vacaciones</strong>. La remuneración registrada en el movimiento se muestra como respaldo, <strong>no se suma nuevamente al salario</strong>. La plantilla REOP de 32 columnas no incluye un campo independiente de vacaciones: comunicá también el descanso y el pago en REOP → Vacaciones.</p>
+      {% if user.role in ["administrador", "contador"] %}
+      <a class="btn outline" href="/app/compliance/salary-import/vacaciones.xlsx?company_id={{ selected_company.id }}&amp;period={{ period }}&amp;source_type={{ effective_source }}{% if employee_id %}&amp;employee_id={{ employee_id }}{% endif %}">Descargar vacaciones por separado (Excel)</a>
+      <p class="import-salary-info">Archivo de apoyo para la carga en Vacaciones. El pago completo figura una vez, en el mes de inicio. La segunda hoja detalla la parte del mes y el IPS ya retenido. Revisá los pendientes antes de comunicar.</p>
+      {% endif %}
+      <p class="import-salary-info">El Excel de salarios REOP separa la parte ordinaria de vacaciones conciliada y conserva el neto aprobado. Comunicá el descanso y su pago en <strong>REOP → Vacaciones</strong>.</p>
       <div style="overflow-x:auto">
         <table style="width:100%;border-collapse:collapse;font-size:.8rem">
           <thead><tr><th>Funcionario</th><th>Vacaciones</th><th>Coincide con el mes</th><th>Importe del recibo</th><th>Conciliación</th></tr></thead>
@@ -282,7 +286,7 @@
           </tr>{% endfor %}</tbody>
         </table>
       </div>
-      <p class="import-salary-info">Los días calendario de vacaciones no sustituyen las jornadas efectivamente trabajadas. Para un jornalero, registrá en el cálculo salarial solo las jornadas reales y documentá por separado la parte ya abonada por vacaciones. No repartimos automáticamente el recibo entre meses ni recalculamos IPS.</p>
+      <p class="import-salary-info">Para un jornalero, registrá solo las jornadas trabajadas y documentá la parte ya abonada por vacaciones. La distribución mensual requiere un pago confirmado y respaldado.</p>
     </section>
     {% endif %}
     {% if saved_batch %}

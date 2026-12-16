@@ -210,6 +210,8 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
             patronal_cache[branch_id]=_patronal(db,company,employee,authority)
         registered_patronal=patronal_cache[branch_id]
         patronal = registered_patronal.replace(".", "") if authority == "REOP" else registered_patronal
+        if authority == "REI" and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{5}", patronal):
+            patronal = patronal.replace("-", "")
         if not registered_patronal:
             err.append("falta número patronal del organismo")
         elif not re.fullmatch(r"[0-9]{1,20}", patronal):
@@ -235,14 +237,24 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
         net = _number(line.net, "Neto", err)
         amounts = [line.base_salary, line.overtime, line.commissions, line.bonuses, line.other_income]
         deductions = [line.absences_discount, line.advances, line.other_discount, line.ips_employee]
-        if effective_source=="payroll":
-            from .payroll_automatic_adjustments import vacation_ips_credit
-            if vacation_ips_credit(line):
-                err.append("Existe IPS obrero retenido en recibo vacacional separado. Conciliá la declaración mensual completa antes de exportar.")
-        if effective_source=="payroll" and authority=="REOP":
-            from .payroll_automatic_adjustments import vacation_discount
-            if vacation_discount(line):
-                err.append("Conciliá por separado vacaciones y salario antes de la comunicación REOP; la imputación interna no es un descuento oficial.")
+        split = getattr(line, "vacation_split", None)
+        internal_offset = getattr(line, "vacation_offset", 0)
+        if effective_source == "payroll":
+            from .vacation_export import payroll_split
+            from .salary_reconciliation import RECEIPT_NOTE, verify_rei_line
+            if (getattr(line, "ips_basis_note", "") or "").startswith(RECEIPT_NOTE):
+                from .salary_data import approved_salary
+                try:
+                    verify_rei_line(db, line, approved_salary(db, company.id, employee.id, period))
+                except (ValueError, TypeError, ArithmeticError, AttributeError, KeyError) as exc:
+                    err.append(f"Revisá la conciliación REI ({exc})")
+            try:
+                split = payroll_split(db, _payroll, employee, line, detail)
+            except (ValueError, TypeError, ArithmeticError, AttributeError, KeyError) as exc:
+                err.append(f"Vacaciones sin conciliar ({exc})")
+        elif internal_offset:
+            deductions.append(internal_offset)
+        vacation_credit = split["credit"] if split else 0
         for val in [*amounts, *deductions]:
             _number(val, "Concepto de nómina", err)
         if all(isinstance(v, int) and v >= 0 for v in [*amounts, *deductions]):
@@ -272,7 +284,7 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                     err.append("tasa IPS inválida")
                 elif int((Decimal(base) * rate / Decimal(100)).quantize(
                     Decimal("1"), rounding=ROUND_HALF_UP
-                )) != line.ips_employee:
+                )) != line.ips_employee + vacation_credit:
                     err.append("la base IPS y el aporte obrero guardados son inconsistentes")
         if detail is None:
             err.append("falta el detalle de días, horas y período del trabajador")
@@ -440,8 +452,14 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                         continue_row[REOP_OTHER_COLUMNS[category]] += value
                 if sum(int(continue_row[i] or 0) for i in range(9, 24)) != gross:
                     err.append("los conceptos de ingreso REOP no concuerdan con el bruto guardado")
-                if (continue_row[24] + continue_row[25] + continue_row[26] + continue_row[28]) != discounts:
+                if (continue_row[24] + continue_row[25] + continue_row[26] + continue_row[28] + internal_offset) != discounts:
                     err.append("los descuentos REOP no concuerdan con el total guardado")
+                if split and not err:
+                    from .vacation_export import salary_only
+                    try:
+                        continue_row = salary_only(continue_row, split, net, payroll=effective_source == "payroll")
+                    except ValueError as exc:
+                        err.append(str(exc))
             fields = continue_row
         if err:
             errors.extend(f"{context}: {problem}." for problem in err)

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import main as core
 from .models import CalculationRecord, Company, Employee, Payroll, PayrollLine, SalaryImportDetail, User
-from .portal_reconciliation import SnapshotError, digits, validate_snapshot
+from .portal_reconciliation import SnapshotError, digits, validate_snapshot, rei_patronal_key as _rei_patronal_key
 from .reop_assistant import REOP_ASSISTANT_ID
 from .salary_data import APPROVED, calculation_fingerprint, object_json, salary_query, select_salary_versions
 
@@ -175,7 +175,8 @@ REI_PDF_PATH = "/app/compliance/portal-reconciliation/importar-pdf"
 
 @router.get(REI_PDF_PATH, response_class=HTMLResponse)
 def rei_pdf_page(request: Request, user: Operator, db: Database):
-    return core.render(request, "rei_pdf_salary.html", db, user)
+    from .salary_ips import regime_options
+    return core.render(request, "rei_pdf_salary.html", db, user, ips_options=regime_options())
 
 def _rei_ruc_matches(registered, declared):
     """Accept base RUC, formatted RUC, or a validated compact check digit."""
@@ -200,19 +201,6 @@ def _rei_ruc_matches(registered, declared):
     if rdv is None and valid_compact(right, left):
         return ldv is None or right[-1] == ldv
     return False
-
-
-def _rei_patronal_key(value):
-    """Canonical full IPS identifier (4-2-5); never infer a short suffix."""
-    raw = str(value or "").strip()
-    if not raw or not re.fullmatch(r"[\d.\s-]+", raw):
-        return ""
-    chunks = re.split(r"[-.\s]+", raw)
-    if len(chunks) == 3 and all(x.isdigit() and 1 <= len(x) <= n
-                                for x, n in zip(chunks, (4, 2, 5))):
-        return "".join(x.zfill(n) for x, n in zip(chunks, (4, 2, 5)))
-    compact = digits(raw)
-    return compact.zfill(11) if len(compact) in (10, 11) else compact
 
 
 def _rei_company_match(db, user, plan):
@@ -244,7 +232,9 @@ def _rei_company_match(db, user, plan):
     raise HTTPException(422, f"{identity}. La patronal y el RUC no identifican una empresa autorizada: no se encontró ese RUC en tu estudio. Revisá Mantenimientos → Empresas.")
 
 
-def _rei_pdf_proposals(db, user, plan, lock=False):
+def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
+    from .salary_ips import REGIMES, verify_regime
+    from .salary_reconciliation import verified_daily, month31_match, validate_exception
     from .calculator_routes import context, calculate_scoped, private_context
     from .salary_month_defaults import salary_month_defaults
     from .salary_novelties import salary_novelties
@@ -325,13 +315,23 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             item["reposo_days"] = len(reposo_dates(db,worker.id,first,last))
             monthly_candidate = monthly_profile_candidate(worker,profile)
             monthly_verified = monthly_salary_type(worker.payment_frequency) or monthly_salary_type(getattr(profile,"salary_type",None))
+            review = (reviews or {}).get(row["document"], {})
+            code = review.get("regime", "general")
+            reference = review.get("reference", "").strip()
+            daily = verified_daily(worker, profile)
+            item.update(daily=daily, regime=code)
+            if code not in REGIMES:
+                raise ValueError("Régimen IPS no admitido para importación automática.")
+            label, personal, employer = REGIMES[code]
+            verify_regime(code, Decimal(personal), Decimal(employer), reference)
+            item["regime_label"] = label
             if worker.ips_contributor:
-                item["preview_ips"] = amount(Decimal(row["salary_paid_ips"])*Decimal("0.09"))
-                item["preview_employer_ips"] = amount(Decimal(row["salary_paid_ips"])*Decimal("0.165"))
+                item["preview_ips"] = amount(Decimal(row["salary_paid_ips"]) * Decimal(personal) / 100)
+                item["preview_employer_ips"] = amount(Decimal(row["salary_paid_ips"]) * Decimal(employer) / 100)
                 if row["salary_real_ips"] == row["salary_paid_ips"]:
                     item["preview_net"] = row["salary_real_ips"]-item["preview_ips"]
             defaults=salary_month_defaults(db,worker,period)
-            nov=salary_novelties(db,company.id,worker.id,period,"monthly")
+            nov=salary_novelties(db,company.id,worker.id,period,"daily" if daily else "monthly")
             item["observed_days"]=nov["observed_worked_days"] if nov["can_apply_attendance"] else None
             item["observed_hours"]=nov["observed_ordinary_hours"] if nov["can_apply_attendance"] else None
             item["expected_days"]=defaults["expected_days"]
@@ -366,16 +366,16 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
                         pass
             if not worker.ips_contributor:
                 raise ValueError("El REI incluye al funcionario, pero el legajo no está marcado como aportante IPS.")
-            if not monthly_candidate:
+            if not monthly_candidate and not daily:
                 raise ValueError("Modalidad no mensual o contradictoria; revisar legajo.")
-            if defaults["partial"] or not defaults["salary"] or int(defaults["salary"])<=0 or "parcial" in str(worker.contract_type or "").casefold():
+            if defaults["partial"] or (not daily and int(defaults["salary"] or 0)<=0) or "parcial" in str(worker.contract_type or "").casefold():
                 raise ValueError("Vínculo parcial o salario base pendiente.")
             if row["movement"] not in {"NORMAL","REPOSO"} or not 1<=row["days_ips"]<=30:
                 raise ValueError("Movimiento o días requieren revisión individual.")
-            if not monthly_verified:
+            if not monthly_verified and not daily:
                 item["review_notes"].append("Modalidad mensual propuesta; confirmar en el legajo antes de aprobar.")
             pending_reposo = (
-                row["movement"] == "REPOSO" and last.day == 30
+                not daily and row["movement"] == "REPOSO" and last.day == 30
                 and item["reposo_days"] == 30-row["days_ips"] and nov.get("reposo_present")
                 and nov.get("reposo_requires_review") and nov["unpaid_days"] == 0
                 and nov["paid_leave_days"] == 0 and not nov["daily_attendance"]
@@ -384,20 +384,34 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
                 and not nov.get("can_apply_paid_days"))
             if pending_reposo:
                 item["review_notes"].append("Reposos coinciden con REI; confirmar su tratamiento antes de aprobar.")
-            if (nov["requires_review"] and not pending_reposo) or defaults.get("vacation_salary_draft"):
+            reconciled31 = (not daily and monthly_verified and row["movement"] == "REPOSO"
+                            and month31_match(nov, row["days_ips"]))
+            if (nov["requires_review"] and not (pending_reposo or reconciled31)) or defaults.get("vacation_salary_draft"):
                 raise ValueError("Novedades o vacaciones pendientes de conciliación.")
-            if row["movement"]=="REPOSO" and not pending_reposo and (not nov.get("reposo_present") or
-                    not nov["can_apply_paid_days"] or str(nov["suggested_paid_days"])!=str(row["days_ips"])):
-                raise ValueError("Conciliá los reposos existentes con los días declarados al IPS.")
-            if row["movement"]=="NORMAL" and row["days_ips"]!=30 and not nov["can_apply_paid_days"]:
-                raise ValueError("Días reducidos sin respaldo local.")
+            if daily:
+                if (not nov.get("daily_reposo_eligible") or nov["observed_worked_days"] != row["days_ips"]
+                        or bool(nov.get("reposo_present")) != (row["movement"] == "REPOSO")):
+                    raise ValueError("Conciliá las jornadas aprobadas y los reposos con el REI antes de importar el jornal.")
+                if review.get("confirmed") != "yes" or not re.fullmatch(r"[1-9][0-9]{0,10}", review.get("jornal", "")):
+                    raise ValueError("Ingresá el jornal pactado y confirmá la asistencia completa en esta fila.")
+            elif row["movement"] == "REPOSO":
+                if not (pending_reposo or reconciled31) and (not nov.get("reposo_present") or
+                        not nov["can_apply_paid_days"] or nov["suggested_paid_days"] != row["days_ips"]):
+                    raise ValueError("Conciliá los reposos existentes con los días declarados al IPS.")
+            elif nov.get("reposo_present") or (row["days_ips"] != 30 and not nov["can_apply_paid_days"]):
+                raise ValueError("Días reducidos sin respaldo local o reposo incompatible con movimiento NORMAL.")
             data=context("salary")["values"]
             data.update(kind="salary",company_id=str(company.id),employee_id=str(worker.id),
                 month=period,salary=defaults["salary"],days_paid=str(row["days_ips"]),
-                pay_basis="monthly",apply_ips="on",ips_rate="9",employer_rate="16.5",
+                pay_basis="daily" if daily else "monthly",apply_ips="on",ips_regime=code,
+                ips_rate=personal,employer_rate=employer,ips_reason=reference,
+                period_start=defaults["period_start"],period_end=defaults["period_end"],
                 monthly_proration_rounding="ips_truncate",days_worked="",hours_worked="",payment_date="")
-            # Even observed hours are not automatically asserted as complete.
-            if item["expected_days"] is not None and item["expected_hours"] is not None:
+            if daily:
+                data.update(daily_rate=review["jornal"],days_worked=str(nov["observed_worked_days"]),
+                            hours_worked=nov["observed_ordinary_hours"],novelties_attendance_confirmed="on",
+                            novelties_fingerprint=nov["fingerprint"])
+            elif item["expected_days"] is not None and item["expected_hours"] is not None:
                 data.update(days_worked=str(item["expected_days"]),hours_worked=str(item["expected_hours"]),
                             forecast_prefilled="on")
             result=calculate_scoped(data,db,private_context(db,user,data,include_ui=False))
@@ -408,6 +422,19 @@ def _rei_pdf_proposals(db, user, plan, lock=False):
             result["rei_pdf_evidence"]={"plan_id":plan["plan_id"],"sha256":plan["sha256"],
                 "period":period,"patronal":plan["patronal"],"days_ips":row["days_ips"],
                 "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
+            if code != "general" and not (daily or monthly_verified):
+                raise ValueError("Confirmá la modalidad salarial del régimen especial en el legajo.")
+            if daily or reconciled31 or (code != "general" and not pending_reposo):
+                kind = "daily" if daily else "month31" if reconciled31 else "regime"
+                result["rei_pdf_evidence"].update(reconciliation=kind, novelties=nov["fingerprint"],
+                                                  document=row["document"])
+                validate_exception(db, worker, data, result, nov)
+                item["reconciliation"] = kind
+                result["notes"].append({
+                    "daily": "Jornal pactado y asistencia aprobada confirmados.",
+                    "month31": "Reposo de mes de 31 días conciliado con los días y el salario real de la planilla REI.",
+                    "regime": "Régimen especial conciliado con los datos del legajo y la planilla REI.",
+                }[kind])
             if item["review_notes"]:
                 result["rei_pdf_review_pending"] = {"monthly_proposed": not monthly_verified,
                     "reposo_pending": pending_reposo}
@@ -529,16 +556,30 @@ def _rei_save_legajo(db,user,company,plan,row,fields):
 @router.post(REI_PDF_PATH)
 async def rei_pdf_import(request: Request, user: Operator, db: Database,
                          upload: UploadFile=File(...), confirm: str=Form(""),
-                         fingerprint: str=Form(""), legajo_document: str=Form(""), legajo_data: str=Form("")):
+                         fingerprint: str=Form(""), legajo_document: str=Form(""), legajo_data: str=Form(""),
+                         salary_reviews: str=Form("{}")):
     from .calculator_routes import SOURCE
     try:
         plan=parse_rei_pdf(await upload.read(MAX_BYTES+1))
     except SnapshotError as exc:
         raise HTTPException(422,str(exc)) from None
+    try:
+        if len(salary_reviews) > 240000:
+            raise ValueError
+        reviews = json.loads(salary_reviews)
+        docs = {row["document"] for row in plan["rows"]}
+        if not isinstance(reviews, dict) or not reviews.keys() <= docs:
+            raise ValueError
+        for values in reviews.values():
+            if (not isinstance(values, dict) or not values.keys() <= {"regime", "reference", "jornal", "confirmed"}
+                    or any(not isinstance(v, str) or len(v) > 300 for v in values.values())):
+                raise ValueError
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Revisión por funcionario inválida. Analizá nuevamente la planilla.") from None
     if legajo_document:
         selected,_=_rei_company_match(db,user,plan)
         db.scalar(select(Company).where(Company.id==selected.id).with_for_update())
-    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes" or bool(legajo_document))
+    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes" or bool(legajo_document), reviews=reviews)
     ready=[r for r in rows if r["result"] is not None]
     digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
     legajo_saved=None
@@ -553,7 +594,7 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         except (ValueError,TypeError):
             raise HTTPException(422,"No se pudieron leer los datos del legajo.") from None
         legajo_saved=_rei_save_legajo(db,user,company,plan,row,fields)
-        company,rows=_rei_pdf_proposals(db,user,plan)
+        company,rows=_rei_pdf_proposals(db,user,plan,reviews=reviews)
         ready=[r for r in rows if r["result"] is not None]
         digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
     created=[]

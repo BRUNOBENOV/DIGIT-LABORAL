@@ -44,6 +44,13 @@ def proposal(db,payroll,line):
     saved=marker(line)
     start=date.fromisoformat(payroll.period+"-01")
     end=start.replace(day=monthrange(start.year,start.month)[1])
+    from .salary_reconciliation import RECEIPT_NOTE, verify_rei_line
+    if (line.ips_basis_note or "").startswith(RECEIPT_NOTE):
+        try:
+            verify_rei_line(db, line, approved_salary(db, payroll.company_id, worker.id, payroll.period))
+        except (ArithmeticError, AttributeError, KeyError, TypeError) as exc:
+            raise ValueError("Revisá la documentación del recibo REI antes de cerrar.") from exc
+        return None
     data=salary_novelties(db,payroll.company_id,worker.id,payroll.period)
     if data.get("reposo_requires_review"):
         raise ValueError("Existe reposo pendiente de conciliación salarial. Revisá el registro antes de cerrar la nómina.")

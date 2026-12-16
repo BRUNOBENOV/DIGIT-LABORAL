@@ -6228,8 +6228,11 @@ def _revalidate_calculation_before_approval(item: CalculationRecord, db: Session
                     saved_inputs.get("month",""),saved_inputs.get("pay_basis") or "monthly")
             except ValueError as exc:
                 raise HTTPException(409,str(exc)) from None
-            if reposo_current.get("reposo_requires_review"):
-                raise HTTPException(409,"El reposo requiere conciliación salarial antes de aprobar.")
+            from .salary_reconciliation import validate_exception
+            try:
+                validate_exception(db, worker, saved_inputs, saved_results, reposo_current)
+            except (ValueError, ArithmeticError, TypeError, KeyError, AttributeError) as exc:
+                raise HTTPException(409, str(exc)) from None
             if reposo_current.get("reposo_present") and reposo_current["can_apply_paid_days"] and (
                     saved_inputs.get("novelties_applied") != "on" or
                     saved_inputs.get("novelties_fingerprint") != reposo_current["fingerprint"] or
@@ -8479,9 +8482,11 @@ def validate_reop_salary_submission(
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    from .reop_salary_service import check_salary_evidence
     errors = list(dict.fromkeys([
         *validate_reop_salary_payload(payload),
         *validate_reop_profile_readiness(db, company, employee),
+        *check_salary_evidence(db, item, employee, payload),
     ]))
     if errors:
         batch.error_message = "\n".join(errors)
@@ -9032,6 +9037,21 @@ def create_payroll(
             db.add(PayrollComplianceDetail(payroll_line_id=line.id,**detail))
             salary_review_warnings.append(f"{employee.full_name}: mes parcial importado del recibo aprobado #{source_id}; no emitir segundo pago.")
             continue
+        from .salary_reconciliation import approved_rei_line
+        try:
+            rei_line = approved_rei_line(db, employee, individual.get(employee.id))
+        except (ValueError, TypeError, ArithmeticError, KeyError, AttributeError) as exc:
+            db.rollback()
+            raise HTTPException(409, f"{employee.full_name}: {exc}") from None
+        if rei_line:
+            values, detail, _ = rei_line
+            line = PayrollLine(payroll_id=payroll.id, **values)
+            db.add(line)
+            db.flush()
+            if detail:
+                db.add(PayrollComplianceDetail(payroll_line_id=line.id, **detail))
+            salary_review_warnings.append(f"{employee.full_name}: {line.ips_basis_note}. Verificá la asistencia antes de cerrar.")
+            continue
         # Use the existing pure history resolver with the batched records.
         if employee.id in scoped_salaries:
             gross, employee_warnings = scoped_salaries[employee.id]
@@ -9421,6 +9441,9 @@ def update_payroll_line(
 
     from .payroll_automatic_adjustments import marker, sync_line
     managed = marker(line)
+    from .salary_reconciliation import RECEIPT_NOTE
+    if (line.ips_basis_note or "").startswith(RECEIPT_NOTE):
+        ips_basis_note = line.ips_basis_note
     if managed:
         if (other_discount,advances,absences_discount)!=managed[1:]:
             raise HTTPException(409,"Los descuentos se calculan desde sus movimientos de origen.")
@@ -9590,6 +9613,16 @@ def update_payroll_line(
     employer_rate = Decimal(str(get_parameter(db, "ips_employer_rate_general", 16.5)))
     if not employer_rate.is_finite() or employer_rate < 0 or employer_rate > 100:
         raise HTTPException(422, "El parámetro de aporte patronal IPS es inválido.")
+    from .salary_reconciliation import approved_rei_line
+    if (line.ips_basis_note or "").startswith(RECEIPT_NOTE):
+        from .salary_data import approved_salary
+        try:
+            source = approved_rei_line(db, line.employee, approved_salary(db, payroll.company_id, line.employee_id, payroll.period))
+            if not source or any(getattr(line, key) != value for key, value in source[0].items()):
+                raise ValueError("Los importes o tasas difieren del recibo REI aprobado.")
+            employer_rate = source[2]
+        except (ValueError, TypeError, ArithmeticError, KeyError, AttributeError) as exc:
+            raise HTTPException(409, str(exc)) from None
     # Both sides of the IPS contribution must use the persisted imponible
     # base. Gross earnings can include concepts outside that base.
     if detail is not None:
@@ -9597,10 +9630,13 @@ def update_payroll_line(
             Decimal(ips_base_value) * employer_rate / Decimal("100")
         ) if employee_is_ips else 0
 
+    linked_receipt = (line.ips_basis_note or "").startswith(RECEIPT_NOTE)
+    if linked_receipt:
+        db.flush()
     try:
         sync_line(db,payroll,line)
     except (ValueError,TypeError) as exc:
-        if managed:
+        if managed or linked_receipt:
             raise HTTPException(409,str(exc)) from None
     if detail is not None and line.ips_base is not None:
         detail.employer_ips=round_gs(Decimal(line.ips_base)*employer_rate/100) if employee_is_ips else 0
@@ -12222,6 +12258,28 @@ def download_reop_assistant(user: User = Depends(require_roles("administrador", 
         headers={"Content-Disposition": 'attachment; filename="digit-laboral-reop.zip"',
                  "Cache-Control": "no-store"},
     )
+
+
+@app.get("/app/compliance/salary-import/vacaciones.xlsx")
+def salary_vacation_download(company_id: int, period: str, source_type: str,
+                             employee_id: OptionalQueryId = None,
+                             user: User = Depends(require_roles("administrador", "contador")),
+                             db: Session = Depends(get_db)):
+    from .vacation_export import vacation_workbook
+    from .official_salary_import import MIME_REOP
+    company = company_allowed(db, user, company_id)
+    if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", period):
+        raise HTTPException(422, "Seleccioná un mes válido.")
+    try:
+        content = vacation_workbook(db, company, period, source_type, employee_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (KeyError, TypeError, AttributeError, ArithmeticError):
+        raise HTTPException(422, "Revisá la documentación del pago vacacional.") from None
+    return Response(content, media_type=MIME_REOP, headers={
+        "Content-Disposition": f'attachment; filename="Vacaciones_REOP_{company.id}_{period}.xlsx"',
+        "Cache-Control": "private, no-store",
+    })
 
 
 @app.get("/app/compliance/salary-import", response_class=HTMLResponse)
