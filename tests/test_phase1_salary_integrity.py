@@ -179,3 +179,36 @@ def test_daily_repo_never_converts_calendar_absence_into_jornales(web_case):
     assert result["suggested_paid_days"] is None
     assert result["reposo_requires_review"]
     assert not result["can_apply_paid_days"]
+
+
+def test_calendar_reuses_approved_full_day_absences_without_duplicate_workdays(web_case):
+    from app.models import EmployeeComplianceProfile
+    from app.salary_month_defaults import salary_month_defaults
+    _,db,_,company,worker,_=web_case
+    worker.admission_date=date(2024,1,1)
+    worker.payment_frequency="Mensual"
+    db.add(EmployeeComplianceProfile(employee_id=worker.id,salary_type="Mensual",
+        shift="Diurno",daily_hours=8,weekly_hours=48))
+    db.commit()
+    baseline=salary_month_defaults(db,worker,"2026-11")
+    # Tuesday already covered by a medical leave; Monday is a new absence.
+    add_reposo(db,company,worker,date(2026,11,10),date(2026,11,10))
+    for start,end,status,subtype,treatment,quantity in (
+        (date(2026,11,9),date(2026,11,10),"Aprobado","Permiso","paid",None),
+        (date(2026,11,9),date(2026,11,9),"Aprobado","Licencia","paid",None),
+        (date(2026,11,11),date(2026,11,11),"Registrado","Ausencia","unpaid",None),
+        (date(2026,11,12),date(2026,11,12),"Aprobado","Permiso","paid","2"),
+        (date(2026,11,13),date(2026,11,13),"Aprobado","Amonestación","paid",None),
+        (date(2026,11,15),date(2026,11,15),"Aprobado","Suspensión","unpaid",None),
+    ):
+        db.add(LaborOperation(company_id=company.id,employee_id=worker.id,
+            operation_type="discipline",title="Novedad sintética",effective_date=start,
+            end_date=end,status=status,payload_json=json.dumps(
+                {"subtype":subtype,"pay_treatment":treatment,"quantity":quantity})))
+    db.commit()
+    result=salary_month_defaults(db,worker,"2026-11")
+    assert result["approved_absence_days_in_schedule"]==1
+    assert result["approved_absence_hours_in_schedule"]==8
+    assert result["expected_days"]==baseline["expected_days"]-2
+    assert result["expected_hours"]==baseline["expected_hours"]-16
+    assert result["days_paid"]==baseline["days_paid"]

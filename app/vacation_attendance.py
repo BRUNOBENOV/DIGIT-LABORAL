@@ -51,3 +51,40 @@ def reposo_calendar_adjustment(db, employee_id, calendar, first, last):
     hours = [calendar["daily"] if d.weekday()<5 else calendar["saturday"] if d.weekday()==5 else 0
              for d in separate if d.isoformat() not in holidays]
     return len(dates), sum(h>0 for h in hours), sum(hours)
+
+
+def approved_absence_calendar_adjustment(db, employee_id, calendar, first, last):
+    """Remove approved full-day absences from the forecast, never actual attendance.
+
+    Only dated, explicitly paid/unpaid permissions, suspensions, absences and
+    licenses qualify. Partial hours or ambiguous treatment remain for review.
+    The union prevents overlap with vacation/repose from being counted twice.
+    """
+    import json
+    from .models import LaborOperation
+    dates = set()
+    for op in db.scalars(select(LaborOperation).where(
+            LaborOperation.employee_id == employee_id,
+            LaborOperation.operation_type == "discipline",
+            LaborOperation.status == "Aprobado",
+            LaborOperation.effective_date <= last,
+            ((LaborOperation.end_date >= first) |
+             (LaborOperation.end_date.is_(None) & (LaborOperation.effective_date >= first))))):
+        try:
+            payload = json.loads(op.payload_json or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if (payload.get("subtype") not in {"Permiso", "Suspensión", "Ausencia", "Licencia"}
+                or payload.get("pay_treatment") not in {"paid", "unpaid"}
+                or payload.get("quantity") not in ("", None, 0, 0.0, "0")):
+            continue
+        start = max(first, op.effective_date)
+        end = min(last, op.end_date or op.effective_date)
+        dates.update(start + timedelta(days=i) for i in range((end-start).days+1))
+    dates -= vacation_dates(db, employee_id, first, last) | reposo_dates(db, employee_id, first, last)
+    holidays = {day for day, _ in calendar["holidays"]}
+    hours = [calendar["daily"] if d.weekday() < 5 else calendar["saturday"] if d.weekday() == 5 else 0
+             for d in dates if d.isoformat() not in holidays]
+    return sum(h > 0 for h in hours), sum(hours)

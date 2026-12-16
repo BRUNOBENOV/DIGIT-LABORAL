@@ -77,6 +77,12 @@ def salary_month_defaults(db, employee, month):
                 values.update(expected_days=days-leave_days-repo_journeys,
                     expected_hours=hours-leave_hours-repo_hours, reposo_calendar_days=repo_days,
                     reposo_days_in_schedule=repo_journeys, reposo_hours_in_schedule=repo_hours)
+            from .vacation_attendance import approved_absence_calendar_adjustment
+            absence_days, absence_hours = approved_absence_calendar_adjustment(db,employee.id,proposal,start,end)
+            if absence_days:
+                values.update(expected_days=days-leave_days-repo_journeys-absence_days,
+                    expected_hours=hours-leave_hours-repo_hours-absence_hours,
+                    approved_absence_days_in_schedule=absence_days, approved_absence_hours_in_schedule=absence_hours)
 
         except (ValueError, TypeError):
             pass
