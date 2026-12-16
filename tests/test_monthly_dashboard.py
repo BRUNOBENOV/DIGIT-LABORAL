@@ -175,6 +175,15 @@ def test_home_filters_operational_reop_without_hiding_ips_no_from_salary(web_cas
         assert "Hecho · prevalidado" in page.text
         assert "Nóminas mensuales" in page.text
         assert "0 IPS Sí de 1 esperados" in page.text
+        assert "Resumen mensual" in page.text
+        assert '<details class="work-reop-summary home-more">' in page.text
+        assert "REOP: prevalidado" in page.text
+        assert 'name="work_period"' in page.text
+        assert 'name="work_filter"' in page.text
+        assert 'name="work_q"' in page.text
+        assert "Estado y pendientes" in page.text
+        assert "Otros pendientes y actividad reciente" in page.text
+        assert 'class="home-inline-actions"' in page.text
 
 
 def test_dashboard_period_and_retry_recovery(web_case):
