@@ -195,6 +195,7 @@ function renderRows(){
   if(blocked.length||pending.length){
     const details=document.createElement("details"),summary=document.createElement("summary");
     summary.textContent="Ver detalle";details.append(summary);
+    if(row.movement==="REPOSO")details.open=true;
     for(const msg of [...blocked,...pending]){const p=document.createElement("p");p.textContent=msg;details.append(p);}
     td.append(details);
   }
@@ -214,7 +215,7 @@ function renderRows(){
       const a=document.createElement("a");a.className="btn outline";a.href="/app/employees/"+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Legajo";actions.append(a);
     }
     if(row.employee_id&&row.movement==="REPOSO"){
-      const a=document.createElement("a");a.className="btn outline";a.href="/app/calculation-operations?tipo=reposo&company_id="+companyId+"&employee_id="+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Reposos";actions.append(a);
+      const a=document.createElement("a");a.className="btn outline";a.href="/app/calculation-operations?tipo=reposo&company_id="+companyId+"&employee_id="+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent=pending.some(msg=>msg.startsWith("Reposos coinciden con REI"))?"Confirmar tratamiento del reposo":"Reposos";actions.append(a);
     }
     if(actions.childNodes.length)td.append(actions);
   }
