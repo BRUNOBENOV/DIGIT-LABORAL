@@ -66,6 +66,7 @@
 <div><small>Total imponible IPS</small><strong id="reiTotal">—</strong></div>
 <div><small>Listos para guardar</small><strong id="reiReady">—</strong></div>
 <div><small>Requieren revisión</small><strong id="reiReview">—</strong></div>
+<div><small>Guardados en esta sesión</small><strong id="reiSavedCount">0</strong></div>
 </div>
 <div class="rei-actions">
 <button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores</button>
@@ -92,7 +93,8 @@
 (()=>{
 const $=id=>document.getElementById(id);
 const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),review=$("reiOnlyReview"),saved=$("reiSaved");
-let fingerprint="",busy=false,rows=[],completed=false,companyId=null,activeRow=null;
+let fingerprint="",busy=false,rows=[],companyId=null,activeRow=null;
+const savedByDocument=new Map();
 const regimeOptions = {{ ips_options | tojson }};
 const salaryReviews = new Map();
 function reviewSalary(row,td){
@@ -175,12 +177,13 @@ const gs=x=>x==null?"—":"Gs. "+Number(x).toLocaleString("es-PY");
 const settings=$("reiCompanySettings");
 const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;settings.hidden=!(state==="error"&&message.includes("Mantenimientos"));};
 function reset(){
- fingerprint="";rows=[];completed=false;save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;settings.hidden=true;review.checked=false;
+ fingerprint="";rows=[];savedByDocument.clear();$("reiSavedCount").textContent="0";save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;settings.hidden=true;review.checked=false;
 }
 function renderRows(){
  body.replaceChildren();
  for(const row of rows){
-  if(review.checked&&!row.issues.length&&!row.review_notes?.length)continue;
+  const savedId=savedByDocument.get(row.document);
+  if(review.checked&&(savedId||(!row.issues.length&&!row.review_notes?.length)))continue;
   const tr=document.createElement("tr");
   const pending=row.review_notes||[], blocked=row.issues||[];
   const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días":""),
@@ -189,16 +192,17 @@ function renderRows(){
     row.net!=null?gs(row.net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"];
   values.forEach(val=>{const td=document.createElement("td");td.textContent=val;tr.append(td);});
   const td=document.createElement("td"),state=document.createElement("span");
-  state.className="rei-state"+(blocked.length?" review":pending.length?" provisional":"");
-  state.textContent=blocked.length?"Revisar":pending.length?(completed?"Guardado · pendiente":"Borrador · pendiente"):(completed?"Guardado":"Compatible");
+  state.className="rei-state"+(savedId?"":blocked.length?" review":pending.length?" provisional":"");
+  state.textContent=savedId?"Guardado":blocked.length?"Revisar":pending.length?"Borrador · pendiente":"Compatible";
   td.append(state);
-  if(blocked.length||pending.length){
+  if(savedId){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+savedId;a.textContent="Abrir borrador";a.target="_blank";a.rel="noopener";td.append(a);}
+  if(!savedId&&(blocked.length||pending.length)){
     const details=document.createElement("details"),summary=document.createElement("summary");
     summary.textContent="Ver detalle";details.append(summary);
     for(const msg of [...blocked,...pending]){const p=document.createElement("p");p.textContent=msg;details.append(p);}
     td.append(details);
   }
-  if(!completed){
+  if(!savedId){
     const actions=document.createElement("div");actions.className="rei-row-actions";
     if(row.regime)reviewSalary(row,td);
     if(row.reconciliation==="daily"||row.reconciliation==="month31"){
@@ -236,33 +240,37 @@ async function responseData(res){
 async function run(confirm,legajo=null){
  if(busy||!form.reportValidity()||(confirm&&!fingerprint))return;
  if(file.files[0].size>5000000){notify("El archivo supera el límite de 5 MB.","error");return;}
- if(!confirm&&!legajo)reset();
+ if(!confirm&&!legajo){fingerprint="";save.disabled=true;}
  const data=new FormData(form);
  data.set("salary_reviews",JSON.stringify(Object.fromEntries(salaryReviews)));
  if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);}
  if(legajo){data.set("fingerprint",fingerprint);data.set("legajo_document",legajo.document);data.set("legajo_data",JSON.stringify(legajo.fields));legajoSubmit.disabled=true;legajoError.hidden=true;}
- busy=true;save.disabled=true;analyze.disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
+ let refreshAfterSave=false;
+ busy=true;panel.inert=true;save.disabled=true;analyze.disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
  notify(confirm?"Guardando borradores compatibles…":"Leyendo la planilla y conciliando salarios…");
  try{
  const res=await fetch(form.action,{method:"POST",body:data,headers:{"Accept":"application/json","X-CSRF-Token":form.elements.csrf_token.value},credentials:"same-origin"});
  const result=await responseData(res);
- fingerprint=result.fingerprint;rows=result.rows;completed=confirm;companyId=result.company_id;
+ fingerprint=confirm?"":result.fingerprint;rows=result.rows;companyId=result.company_id;
+ if(confirm){for(const [doc,id] of Object.entries(result.created_by_document||{}))savedByDocument.set(doc,id);}
+ $("reiSavedCount").textContent=savedByDocument.size;
  $("reiCompany").textContent=result.company;
  $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
- $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?result.created.length:result.ready;$("reiReview").textContent=rows.filter(r=>r.issues.length||r.review_notes?.length).length;
+ $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?0:result.ready;$("reiReview").textContent=rows.filter(r=>!savedByDocument.has(r.document)&&(r.issues.length||r.review_notes?.length)).length;
  panel.hidden=false;renderRows();
  if(confirm){
   notify(result.created.length+" borradores guardados correctamente.","success");
-  for(const id of result.created){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+id;a.textContent="Abrir liquidación #"+id;saved.append(a);}saved.hidden=!result.created.length;
+  refreshAfterSave=true;
  }else{
   if(legajo){dialog.close();activeRow=null;}
-  notify((legajo?"Legajo guardado. ":"")+result.ready+" de "+rows.length+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready?"success":"info");
+  notify((legajo?"Legajo guardado. ":"")+(savedByDocument.size?savedByDocument.size+" borradores ya guardados. ":"")+result.ready+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready||savedByDocument.size?"success":"info");
   save.disabled=!result.ready;
  }
  }catch(e){
  if(legajo){legajoError.textContent=e.message;legajoError.hidden=false;save.disabled=true;}else{fingerprint="";save.disabled=true;}
- notify(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message,"error");
- }finally{busy=false;file.disabled=false;analyze.disabled=false;legajoSubmit.disabled=false;analyze.textContent="Analizar nuevamente";}
+ notify((savedByDocument.size?savedByDocument.size+" borradores ya guardados. ":"")+(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message),"error");
+ }finally{busy=false;panel.inert=false;file.disabled=false;analyze.disabled=false;legajoSubmit.disabled=false;analyze.textContent="Analizar nuevamente";}
+ if(refreshAfterSave)await run(false);
 }
 file.addEventListener("change",()=>{salaryReviews.clear();reset();if(file.files.length)run(false);});
 form.addEventListener("submit",e=>{e.preventDefault();run(false);});
