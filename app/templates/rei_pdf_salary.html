@@ -229,7 +229,7 @@ function renderRows(){
   }
   if(!savedId){
     const actions=document.createElement("div");actions.className="rei-row-actions";
-    if(row.regime&&!row.reposo_batch_eligible)reviewSalary(row,td);
+    if(row.regime)reviewSalary(row,td);
     reviewReposos(row,td);
     if(row.reconciliation==="daily"||row.reconciliation==="month31"){
       const note=document.createElement("p");note.className="rei-caption";
