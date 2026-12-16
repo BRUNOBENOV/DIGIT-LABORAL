@@ -202,6 +202,7 @@ def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypa
     assert row["preview_net"]==369338
     assert row["net"]==369338 and preview["ready"]==1
     assert "Reposos coinciden con REI" in row["review_notes"][0]
+    assert row["reposo_batch_eligible"] is False
     assert not list(db.scalars(select(CalculationRecord)))
     ops=list(db.scalars(select(LaborOperation).where(LaborOperation.operation_type=="reposo")))
     for op in ops:
@@ -226,6 +227,31 @@ def test_rei_reuses_registered_reposos_before_salary_approval(web_case, monkeypa
     db.commit()
     preview=send()
     assert len(preview["rows"][0]["reposo_candidates"])==2
+    assert preview["rows"][0]["reposo_batch_eligible"] is True
+    # One click saves the verified monthly declaration without rewriting the
+    # original medical intervals, including the October portion.
+    batch=post(confirm="yes",fingerprint=preview["fingerprint"],reposo_batch_confirm="yes")
+    assert batch.status_code==200,batch.text
+    assert batch.json()["rows"][0]["reposo_reconciled"] is True
+    record=db.get(CalculationRecord,batch.json()["created"][0])
+    saved=json.loads(record.result_json)
+    inputs=json.loads(record.input_json)
+    assert record.status=="Borrador" and record.amount==369338
+    assert not saved.get("rei_pdf_review_pending")
+    assert saved["rei_pdf_evidence"]["reconciliation"]=="reposo_rei_period"
+    assert saved["rei_pdf_evidence"]["confirmed_period"]=="2026-11"
+    assert all(json.loads(op.payload_json)["pay_treatment"]=="ips" for op in ops)
+    assert ops[0].effective_date==date(2026,10,28)
+    from app.salary_reconciliation import validate_exception
+    from app.salary_novelties import salary_novelties
+    nov=salary_novelties(db,company.id,worker.id,"2026-11")
+    validate_exception(db,worker,inputs,saved,nov)
+    import pytest
+    with pytest.raises(ValueError):
+        validate_exception(db,worker,inputs,saved,dict(nov,fingerprint="changed"))
+    db.delete(record)
+    db.commit()
+    preview=send()
     fields={"reposo_document":preview["rows"][0]["document"],
         "reposo_reference":"Respaldo de prueba", "reposo_confirm":"yes"}
     assert post(fingerprint="incorrect",**fields).status_code==409
