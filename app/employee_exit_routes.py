@@ -357,7 +357,7 @@ async def register_exit(
 def _prepared_rehire_rows(db, employee):
     from .employment_period_service import periods_for_employee, period_salary_on
     return [{"id": p.id, "admission": p.admission_date, "position": p.position,
-             "salary": period_salary_on(db, p, p.admission_date)}
+             "salary": period_salary_on(db, p, p.admission_date), "seniority_from": p.seniority_from}
             for p in periods_for_employee(db, employee.id) if p.status == "Preparado"]
 
 
@@ -470,6 +470,13 @@ def confirm_period_vacation(employee_id: int, vacation_id: int,
     return RedirectResponse(f"/app/employees/{employee_id}/period-review#vacation-attribution", status_code=303)
 
 
+def _rehire_patronales(db, employee):
+    from .compliance_service import _branch_context, _patronal_for_branch
+    _, profiles = _branch_context(db, employee.company_id)
+    return {authority: _patronal_for_branch(employee.company, authority, employee.branch_id, profiles)
+            for authority in ("REOP", "REI") if authority == "REOP" or employee.ips_contributor}
+
+
 @router.get("/app/employees/{employee_id}/rehire")
 def rehire_form(employee_id: int, request: Request,
     user: User = Depends(core.require_roles("administrador", "contador")),
@@ -479,7 +486,73 @@ def rehire_form(employee_id: int, request: Request,
     if employee.status != "Desvinculado" or employee.company.status == "Archivada":
         raise HTTPException(409, "Solo se puede revisar el reingreso de un legajo desvinculado en una empresa activa.")
     return core.render(request, "employee_rehire.html", db, user, employee=employee,
-        proposal=None, error="", new_admission="", initial_salary="", prepared_periods=_prepared_rehire_rows(db, employee))
+        proposal=None, error="", new_admission="", initial_salary="", prepared_periods=_prepared_rehire_rows(db, employee), patronales=_rehire_patronales(db, employee))
+
+
+@router.post("/app/employees/{employee_id}/rehire/register")
+def register_rehire(employee_id: int, request: Request,
+    new_admission: date = Form(...), initial_salary: int = Form(...),
+    position: str = Form(...), expected_admission: date = Form(...),
+    expected_termination: date = Form(...), seniority_from: date = Form(...),
+    reason: str = Form(...), period_id: int = Form(0), acknowledgment: str = Form(""),
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    """One explicit action, same period and activation safeguards, no partial writes."""
+    from sqlalchemy.exc import IntegrityError
+    from .employment_period_service import prepare_rehire, periods_for_employee, period_salary_on
+    from .employment_period_review import recognize_seniority
+    from .rehire_activation import activate_verified_rehire
+    employee = _allowed_employee(db, user, employee_id)
+    allowed = core.company_ids_for_user(db, user)
+    today = current_paraguay_date()
+    error = ""
+    try:
+        if acknowledgment != "activate":
+            raise ValueError("Confirmá los datos del nuevo vínculo y su antigüedad.")
+        if not 12 <= len(reason.strip()) <= 500:
+            raise ValueError("Documentá el fundamento del reingreso (12 a 500 caracteres).")
+        # A single transaction covers creation, recognition and activation.
+        # A previously saved proposal is preserved if activation fails.
+        with db.begin_nested():
+            if period_id:
+                period = next((p for p in periods_for_employee(db, employee_id)
+                               if p.id == period_id and p.status == "Preparado"), None)
+                if (period is None or period.admission_date != new_admission
+                        or period.position != position.strip()
+                        or period_salary_on(db, period, new_admission) != initial_salary):
+                    raise ValueError("La propuesta guardada cambió. Revisá sus datos.")
+            else:
+                period = prepare_rehire(db, employee_id=employee_id,
+                    allowed_company_ids=allowed, new_admission=new_admission,
+                    initial_salary=initial_salary, position=position, today=today, actor=user.email,
+                    expected_admission=expected_admission, expected_termination=expected_termination)
+                core.write_audit(db,user,"preparar_reingreso","funcionario",str(employee_id),
+                    f"Vínculo #{period.id}; preparación en registro directo.")
+            if period.seniority_from is None:
+                recognize_seniority(db, employee_id=employee_id, allowed_company_ids=allowed,
+                    period_id=period.id, seniority_from=seniority_from, reason=reason)
+                core.write_audit(db,user,"reconocer_antiguedad_periodo","funcionario",str(employee_id),
+                    f"Vínculo #{period.id}; fecha {seniority_from}; fundamento: {reason.strip()}.")
+            elif period.seniority_from != seniority_from:
+                raise ValueError("La antigüedad ya reconocida no se puede sustituir desde esta pantalla.")
+            result = activate_verified_rehire(db, employee_id=employee_id, allowed_company_ids=allowed,
+                period_id=period.id, today=today, actor=user.email,
+                expected_admission=expected_admission, expected_termination=expected_termination, reason=reason)
+            core.write_audit(db,user,"activar_reingreso","funcionario",str(employee_id),
+                f"Vínculo #{period.id}; borradores {result['draft_ids']}; fundamento: {reason.strip()}. Sin presentación oficial.")
+        db.commit()
+        return RedirectResponse(f"/app/employees/{employee_id}?rehire_activated=1",status_code=303)
+    except (ValueError, IntegrityError) as exc:
+        db.rollback()
+        error = str(exc) if isinstance(exc,ValueError) else "Los datos cambiaron o el alta ya existe. Revisá el expediente."
+    employee = _allowed_employee(db, user, employee_id)
+    response = core.render(request, "employee_rehire.html", db, user, employee=employee,
+        proposal=None, error=error, new_admission=new_admission.isoformat(), initial_salary=initial_salary,
+        prepared_periods=_prepared_rehire_rows(db, employee), patronales=_rehire_patronales(db, employee), direct_position=position,
+        direct_seniority=seniority_from.isoformat(), direct_reason=reason)
+    response.status_code = 409
+    return response
 
 
 @router.post("/app/employees/{employee_id}/rehire/preview")
