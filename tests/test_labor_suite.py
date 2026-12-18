@@ -1864,6 +1864,7 @@ def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
     url=f"/app/payrolls/{payroll.id}/recibos.pdf"
     response=client.get(url+f"?line_id={line.id}")
     assert response.status_code==200
+    assert response.headers["content-disposition"] == 'attachment; filename="Persona sintetica.pdf"'
     with fitz.open(stream=response.content,filetype="pdf") as doc:
         assert len(doc)==2
         first, second=doc[0].get_text(),doc[1].get_text()
@@ -1886,8 +1887,23 @@ def test_payroll_receipts_use_existing_salary_template_in_pdf_and_zip(web_case):
     assert response.status_code==200 and response.headers["content-type"]=="application/zip"
     with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
         assert len(bundle.namelist())==2
+        assert set(bundle.namelist()) == {"Persona sintetica.pdf", "Segundo funcionario QA.pdf"}
+        assert response.headers["content-disposition"] == 'attachment; filename="Empresa sintetica - 2026-11.zip"'
         for filename in bundle.namelist():
             with fitz.open(stream=bundle.read(filename),filetype="pdf") as doc:
                 assert "DIGIT-LABORAL" in doc[0].get_text()
                 assert "RECIBO NO OFICIAL" not in doc[0].get_text()
                 assert "No es comprobante emitido por el MTESS" not in doc[0].get_text()
+
+
+def test_payroll_receipt_names_are_safe_and_unique():
+    from types import SimpleNamespace
+    from app.calculator_routes import _payroll_download_name, _payroll_receipt_filenames
+
+    lines = [SimpleNamespace(id=1), SimpleNamespace(id=2), SimpleNamespace(id=3)]
+    models = [{"employee_name": "../José Pérez"}, {"employee_name": "JOSE PEREZ"},
+              {"employee_name": "CON"}]
+    assert _payroll_receipt_filenames(lines, models) == [
+        "Jose Perez.pdf", "JOSE PEREZ - 2.pdf", "_CON.pdf"]
+    assert _payroll_download_name('HOUSE DECOR / UTILIDADES', "Empresa") == "HOUSE DECOR UTILIDADES"
+    assert _payroll_download_name(".../", "Empresa") == "Empresa"
