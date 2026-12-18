@@ -1454,6 +1454,32 @@ def payroll_result(payroll, line, detail=None):
                "Revisar respaldo de ausencias, anticipos y otros descuentos. No implica renuncia de derechos."], sources=[])
 
 
+def _payroll_download_name(value, fallback):
+    """Use a readable, portable filename component (never an archive path)."""
+    normalized = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode()
+    name = re.sub(r"[^A-Za-z0-9 _-]+", " ", normalized)
+    name = re.sub(r"\s+", " ", name).strip(" -_")[:120].rstrip(" -_")
+    if not name:
+        return fallback
+    if name.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
+        name = "_" + name
+    return name
+
+
+def _payroll_receipt_filenames(lines, models):
+    names, used = [], set()
+    for line, model in zip(lines, models):
+        base = _payroll_download_name(model["employee_name"], f"Funcionario {line.id}")
+        candidate = base + ".pdf"
+        suffix = 0
+        while candidate.casefold() in used:
+            suffix += 1
+            candidate = f"{base} - {line.id}" + (f"-{suffix}" if suffix > 1 else "") + ".pdf"
+        names.append(candidate)
+        used.add(candidate.casefold())
+    return names
+
+
 @router.get("/app/payrolls/{payroll_id}/recibos.pdf")
 async def payroll_receipts(payroll_id: int, line_id: int | None = None,
                            user: User = Depends(core.require_roles("administrador", "contador", "auxiliar", "empresa")), db: Session = Depends(core.get_db)):
@@ -1476,19 +1502,22 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
     from .salary_report_service import build_payroll_salary_report_model, build_salary_report_pdf
     models = [build_payroll_salary_report_model(payroll, line, details.get(line.id),
               payroll_result(payroll, line, details.get(line.id))) for line in lines]
+    filenames = _payroll_receipt_filenames(lines, models)
     if len(models) == 1:
         model = models[0]
         payload = await run_in_threadpool(build_salary_report_pdf, model)
         return Response(payload, media_type="application/pdf", headers={**HEADERS,
-                        "Content-Disposition": f'attachment; filename="digit-laboral-{model["code"]}.pdf"'})
+                        "Content-Disposition": f'attachment; filename="{filenames[0]}"'})
+    company_name = _payroll_download_name(payroll.company.legal_name, f"Empresa {payroll.company_id}")
+    period_name = _payroll_download_name(payroll.period, str(payroll.id))
     def archive():
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as bundle:
-            for line, model in zip(lines, models):
-                bundle.writestr(f"recibo-{payroll.id}-{line.id}.pdf", build_salary_report_pdf(model))
+            for filename, model in zip(filenames, models):
+                bundle.writestr(filename, build_salary_report_pdf(model))
         return stream.getvalue()
     return Response(await run_in_threadpool(archive), media_type="application/zip",
-                    headers={**HEADERS, "Content-Disposition": f'attachment; filename="recibos-nomina-{payroll.id}.zip"'})
+                    headers={**HEADERS, "Content-Disposition": f'attachment; filename="{company_name} - {period_name}.zip"'})
 
 
 core.app.include_router(router)
