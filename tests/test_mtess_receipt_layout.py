@@ -174,3 +174,26 @@ def test_browser_uses_pdf_not_a_separate_html_replica():
     assert "createObjectURL" not in html  # CSP default-src self impide blob: en iframe.
     assert "Abrir visor en otra pestaña" in html
     assert "ANULADO · COPIA HISTÓRICA" in html
+
+
+def test_payroll_receipt_defaults_saved_detail_pieces_to_zero():
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    from app.salary_report_service import build_payroll_salary_report_model
+
+    payroll = SimpleNamespace(id=17, period="2026-12", status="Borrador",
+                              company=None, closed_at=None, created_at=datetime(2026, 12, 18))
+    line = SimpleNamespace(id=1)
+    detail = SimpleNamespace(period_start=date(2026, 12, 1), period_end=date(2026, 12, 31),
+                             days_paid=30, days_worked=30, hours_worked=192,
+                             payment_method="Efectivo")
+    result = dict(identity=dict(employer="EMPRESA", ruc="1234567-0", employee="TRABAJADOR", ci="1234567"),
+                  earnings=[dict(label="Salario Básico", amount=3044000)],
+                  deductions=[dict(label="IPS", amount=273960)],
+                  gross=3044000, discounts=273960, net=2770040)
+    model = build_payroll_salary_report_model(payroll, line, detail, result)
+    assert model["pieces_or_tasks_display"] == "0"
+    assert model["net"] == result["net"]
+    detail.pieces_or_tasks = 12
+    assert build_payroll_salary_report_model(payroll, line, detail, result)["pieces_or_tasks_display"] == "12"
+    assert build_payroll_salary_report_model(payroll, line, None, result)["pieces_or_tasks_display"] == "No registrado"
