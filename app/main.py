@@ -9421,6 +9421,7 @@ def update_payroll_line(
     other_discount_note: Annotated[str, Form()] = "",
     days_worked: Annotated[str, Form()] = "",
     days_paid: Annotated[str | None, Form()] = None,
+    pieces_or_tasks: Annotated[str | None, Form()] = None,
     calendar_line_confirmed: Annotated[str, Form()] = "",
     hours_worked: Annotated[str, Form()] = "",
     payment_method: Annotated[str, Form()] = "",
@@ -9460,6 +9461,14 @@ def update_payroll_line(
     }
     if any(not isinstance(value, int) or value < 0 or value > 2147483647 for value in earning_values.values()):
         raise HTTPException(422, "Los haberes y descuentos deben ser enteros no negativos dentro del límite admitido.")
+    pieces_value = None
+    if pieces_or_tasks is not None:
+        try:
+            pieces_value = int(pieces_or_tasks.strip() or "0")
+            if not 0 <= pieces_value <= 100_000_000:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "Cantidad de piezas o tareas inválida (0 a 100.000.000).") from None
     days_value = None
     month_start = date.fromisoformat(payroll.period + "-01")
     month_end = date(month_start.year, month_start.month, calendar.monthrange(month_start.year, month_start.month)[1])
@@ -9587,7 +9596,11 @@ def update_payroll_line(
             raise HTTPException(422, "Informá las jornadas efectivas antes de completar los datos del recibo.")
         detail = PayrollComplianceDetail(payroll_line_id=line.id, days_worked=days_value, hours_worked=0, payment_method="")
         db.add(detail)
+    if detail is None and pieces_value not in (None, 0):
+        raise HTTPException(422, "Completá los datos efectivos del recibo antes de guardar piezas o tareas.")
     if detail is not None:
+        if pieces_value is not None:
+            detail.pieces_or_tasks = pieces_value
         effective_days = days_value if days_value is not None else detail.days_worked
         effective_hours = hours_value if hours_value is not None else Decimal(str(detail.hours_worked or 0))
         effective_start = start_value or detail.period_start or month_start
@@ -9598,7 +9611,8 @@ def update_payroll_line(
             raise HTTPException(422, "Las horas ordinarias no son compatibles con las jornadas declaradas.")
         if days_paid is not None:
             if paid_value is not None and (effective_start != month_start or effective_end != month_end or line.employee.admission_date > month_start or (line.employee.termination_date and line.employee.termination_date < month_end)):
-                raise HTTPException(422, "Para meses parciales utilizá el recibo individual aprobado con respaldo de días.")
+                if (detail.days_paid != paid_value or detail.period_start != effective_start or detail.period_end != effective_end):
+                    raise HTTPException(422, "Para meses parciales utilizá el recibo individual aprobado con respaldo de días.")
             if paid_value is not None and (not start_value and not (detail.period_start and detail.period_end)):
                 raise HTTPException(422, "Confirmá las fechas completas antes de guardar los días remunerados.")
             detail.days_paid = paid_value

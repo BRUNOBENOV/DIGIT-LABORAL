@@ -382,7 +382,7 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         "ordinary_hours_display": quantity(getattr(detail, "hours_worked", None)),
         "hours_worked_display": receipt_hours,
         "overtime_hours_pending": overtime_hours_pending,
-        "pieces_or_tasks_display": quantity(getattr(detail, "pieces_or_tasks", 0)) if detail is not None else "No registrado",
+        "pieces_or_tasks_display": quantity(getattr(detail, "pieces_or_tasks", None) or 0) if detail is not None else "No registrado",
         "payment_method": getattr(detail, "payment_method", None) or "No registrado",
         "payment_date_display": "No registrada",
         "issued_datetime_display": _receipt_issue_datetime(payroll.closed_at or payroll.created_at),
@@ -392,7 +392,8 @@ def build_payroll_salary_report_model(payroll, line, detail, validated_result: d
         "discounts": validated_result["discounts"],
         "net": validated_result["net"],
         "is_annulled": False,
-        "payroll_receipt_status": f"Nómina {payroll.status} · pendiente de constancia de pago y firma",
+        "payroll_calendar_preview": bool(getattr(detail, "calendar_preview", False)),
+        "payroll_receipt_status": ("Asistencia y forma de pago previstas; no confirmadas. No acredita pago." if getattr(detail, "calendar_preview", False) else f"Nómina {payroll.status} · pendiente de constancia de pago y firma"),
     }
 
 

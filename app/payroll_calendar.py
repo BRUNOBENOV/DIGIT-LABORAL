@@ -172,6 +172,9 @@ def proposals_for_payroll(db, payroll, lines, details, review, reasons=None, sch
                 or worker.company_id != payroll.company_id):
             reasons[line.id] = "Recibo aprobado o vínculo que requiere conciliación."
             continue
+        if getattr(worker, "status", "") == "Desvinculado" and not worker.termination_date:
+            reasons[line.id] = "Egreso sin fecha documentada; no se proyecta asistencia."
+            continue
         if worker.admission_date > start or (worker.termination_date and worker.termination_date < end):
             reasons[line.id] = "Ingreso o egreso dentro del mes; revisar tramo."
             continue
@@ -233,6 +236,8 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
                 or line.id in review["conflicts"] or line.id in review.get("mixed_links", {})
                 or worker.company_id != payroll.company_id):
             continue
+        if getattr(worker, "status", "") == "Desvinculado" and not worker.termination_date:
+            continue
         start = max(first, worker.admission_date)
         end = min(last, worker.termination_date or last)
         if start > end:
@@ -276,3 +281,39 @@ def calendar_reference_fields(db, payroll, lines, details, review, proposals, sc
                 pass
         references[line.id] = ref
     return references
+
+
+def receipt_calendar_previews(db, payroll, lines, details):
+    """Fill draft receipts from the same calendar used by the editor.
+
+    This is a read-only projection, never a PayrollComplianceDetail or evidence
+    for official exports. Saved attendance, approved receipts and conflicts win.
+    """
+    from types import SimpleNamespace
+    if payroll.status != "Borrador" or not any(line.id not in details for line in lines):
+        return {}
+    from .payroll_review import review_payroll
+    review = review_payroll(db, payroll, lines, details)
+    proposals = proposals_for_payroll(db, payroll, lines, details, review)
+    references = calendar_reference_fields(db, payroll, lines, details, review, proposals)
+    previews = {}
+    for line in lines:
+        if line.id in details or line.id in review["conflicts"] or line.id in review["sources"] or line.id in review.get("mixed_links", {}):
+            continue
+        p = proposals.get(line.id)
+        if p is None:
+            # Vacation-only rows can use the existing adjusted reference. Other
+            # exceptions, including absences, partial links and special shifts,
+            # remain for review instead of inventing attendance.
+            if line.employee_id not in review.get("vacation_only", set()):
+                continue
+            p = references.get(line.id)
+        if not p or p.get("days") in (None, "") or p.get("hours") in (None, ""):
+            continue
+        previews[line.id] = SimpleNamespace(
+            period_start=date.fromisoformat(p["start"]), period_end=date.fromisoformat(p["end"]),
+            days_worked=p["days"], days_paid=p["paid"] if p.get("paid") not in ("", None) else None,
+            hours_worked=p["hours"], payment_method="Efectivo", pieces_or_tasks=0,
+            calendar_preview=True,
+        )
+    return previews
