@@ -12,6 +12,7 @@ from sqlalchemy import select, func
 from .models import Aguinaldo, AguinaldoReceiptDetail, CalculationRecord, Employee
 from .aguinaldo_receipt_service import AGUINALDO_CALC_TYPES
 from .official_salary_import import _patronal
+from .aguinaldo_reop import normalized_patronal
 
 ALIASES = {
     "patronal": {"numero patronal", "nro patronal", "patronal"},
@@ -142,7 +143,7 @@ def import_bonus_drafts(db, company, rows, year, actor):
         employees.setdefault(str(e.document_number or "").strip(), []).append(e)
     resolved, seen = [], set()
     for row in rows:
-        matches = [e for e in employees.get(row["ci"], []) if _patronal(db, company, e, "REOP") == row["patronal"]]
+        matches = [e for e in employees.get(row["ci"], []) if normalized_patronal(_patronal(db, company, e, "REOP")) == row["patronal"]]
         if len(matches) != 1:
             raise ValueError(f'C.I. {row["ci"]}: no coincide un legajo único de la patronal y empresa seleccionadas.')
         e = matches[0]
