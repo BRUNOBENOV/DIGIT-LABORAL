@@ -77,7 +77,7 @@
   </nav>
   {% include 'monthly_dashboard.html' %}
   {% endif %}
-  {% if monthly_work is not none %}<details class="dl-compact-section"><summary>Resumen general del estudio</summary>{% endif %}
+  {% if monthly_work is not none %}<details class="dl-compact-section"><summary>Resumen del estudio</summary>{% endif %}
   <section class="home-stat-grid" aria-label="Resumen del espacio">
     {% if is_company %}
       <a class="home-stat" href="/app/companies"><span>Mi empresa</span><b>{{ companies_count }}</b><small>Expediente vinculado</small><i>↗</i></a>
