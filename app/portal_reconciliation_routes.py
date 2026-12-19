@@ -232,6 +232,39 @@ def _rei_company_match(db, user, plan):
     raise HTTPException(422, f"{identity}. La patronal y el RUC no identifican una empresa autorizada: no se encontró ese RUC en tu estudio. Revisá Mantenimientos → Empresas.")
 
 
+def _rei_existing_comparison(record, plan, row):
+    """Compare only declared values backed by a prior REI PDF, not net salary."""
+    evidence = object_json(record.result_json).get("rei_pdf_evidence")
+    comparison = {"record_id": record.id, "status": record.status, "differences": [],
+                  "state": "unverified", "prior_plan": None}
+    if not isinstance(evidence, dict):
+        return comparison
+    if (evidence.get("period") != plan["period"]
+            or _rei_patronal_key(evidence.get("patronal")) != _rei_patronal_key(plan["patronal"])
+            or not re.fullmatch(r"[0-9a-f]{64}", str(evidence.get("sha256", "")))
+            or not evidence.get("plan_id")
+            or evidence.get("document", row["document"]) != row["document"]):
+        return comparison
+    fields = (("days_ips", "days_ips", "Días IPS"),
+              ("real", "salary_real_ips", "Salario real"),
+              ("imponible", "salary_paid_ips", "Imponible IPS"),
+              ("movement", "movement", "Movimiento"))
+    differences = []
+    for previous, incoming, label in fields:
+        old, new = evidence.get(previous), row[incoming]
+        if previous == "movement":
+            if old not in {"NORMAL", "REPOSO"}:
+                return comparison
+        elif type(old) is not int or old < 0:
+            return comparison
+        if old != new:
+            differences.append({"field":label, "before":old, "after":new})
+    comparison["differences"] = differences
+    comparison["prior_plan"] = str(evidence["plan_id"])
+    comparison["state"] = "changed" if comparison["differences"] else "same"
+    return comparison
+
+
 def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
     from .salary_ips import REGIMES, verify_regime
     from .salary_reconciliation import verified_daily, month31_match, validate_exception
@@ -258,10 +291,12 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
     for worker in workers:
         by_doc.setdefault(digits(worker.document_number), []).append(worker)
     ids = [w.id for w in workers]
-    existing = set(db.scalars(select(CalculationRecord.employee_id).where(
+    existing = {}
+    for record in db.scalars(select(CalculationRecord).where(
         CalculationRecord.company_id==company.id, CalculationRecord.reference_period==period,
         CalculationRecord.calculation_type.in_(SALARY_TYPES), CalculationRecord.status.notin_(("Anulado","Rectificado")),
-        CalculationRecord.employee_id.in_(ids))))
+        CalculationRecord.employee_id.in_(ids)).order_by(CalculationRecord.id)):
+        existing.setdefault(record.employee_id, []).append(record)
     payroll_ids = set(db.scalars(select(PayrollLine.employee_id).join(Payroll).where(
         Payroll.company_id==company.id,Payroll.period==period,PayrollLine.employee_id.in_(ids))))
     submitted = official_salary_period_submitted(db,company.id,period)
@@ -287,7 +322,23 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
             item["issues"].append("El legajo pertenece a otra patronal IPS o no tiene patronal registrada. Revisá su sucursal antes de guardar.")
             continue
         if worker.id in existing or worker.id in payroll_ids or submitted:
-            item["issues"].append("Ya existe liquidación, nómina o presentación oficial; no se reemplaza.")
+            records = existing.get(worker.id, [])
+            if len(records) == 1:
+                comparison = _rei_existing_comparison(records[0], plan, row)
+                comparison["official_review"] = bool(submitted or worker.id in payroll_ids)
+                item["existing_comparison"] = comparison
+                if comparison["state"] == "same":
+                    item["issues"].append("Sin cambios en los datos declarados al IPS. Ya existe una liquidación; no se duplica.")
+                elif comparison["state"] == "changed":
+                    item["issues"].append("La planilla cambia datos declarados al IPS. " +
+                        ("Requiere conciliación de nómina o rectificación oficial." if comparison["official_review"]
+                         else "Revisá las diferencias y rectificá la liquidación existente."))
+                else:
+                    item["issues"].append("Ya existe una liquidación sin evidencia REI comparable; verificá su origen.")
+            elif len(records) > 1:
+                item["issues"].append("Hay múltiples liquidaciones vigentes; conciliá los vínculos o versiones antes de rectificar.")
+            else:
+                item["issues"].append("Ya existe nómina o presentación oficial; no se reemplaza.")
             continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
