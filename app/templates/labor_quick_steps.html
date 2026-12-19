@@ -46,7 +46,7 @@
       <div class="dl-field" data-field="settlement_receipt_id">
         <label for="f-settlement_receipt_id">PDF del expediente</label>
         <select id="f-settlement_receipt_id" name="settlement_receipt_id">
-          <option value="">Sin vincular</option>
+          <option value="">Detectar el original de REOP en el expediente</option>
           {% for doc in settlement_pdfs %}
           <option value="{{ doc.id }}" {% if doc.id|string == values.get('settlement_receipt_id')|string %}selected{% endif %}>{{ doc.title }} · {{ doc.original_name }}</option>
           {% endfor %}

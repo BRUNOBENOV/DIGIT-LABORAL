@@ -343,6 +343,8 @@ class CSRFMiddleware:
             limit = 2 * 1024 * 1024 + 32768
         elif path in {"/app/liquidaciones/salarios/importar-reop/previsualizar", "/app/compliance/portal-reconciliation/importar-pdf"}:
             limit = 5 * 1024 * 1024 + 32768
+        elif re.fullmatch(r"/app/liquidaciones/[0-9]+/reop-original", path):
+            limit = 2 * 1024 * 1024 + 32768
         elif path.startswith("/herramientas/") or path.startswith("/app/liquidaciones/"):
             limit = 64000
         else:
