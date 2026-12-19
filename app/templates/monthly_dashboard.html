@@ -1,13 +1,13 @@
 {% set w=monthly_work %}{% set t=w.totals %}
-<section class="work-center" id="monthly-work" aria-labelledby="monthly-work-title">
-  <header class="work-center-header"><div><h2 id="monthly-work-title">Resumen mensual</h2><p>Control al {{ w.cutoff|fecha }} · {{ w.company_count }} empresas activas autorizadas</p></div>
-    <form method="get" action="/app#monthly-work" class="work-filter"><label>Período<input type="month" name="work_period" value="{{ w.period }}" max="{{ w.today.strftime('%Y-%m') }}" min="2000-01" required></label><label>Empresas<select name="work_filter">{% for key,label in [('pending','Con pendientes'),('critical','Prioridad alta'),('all','Todas'),('complete','Sin pendientes detectados'),('salary_pending','Salarios pendientes'),('reop_done','REOP con avance registrado'),('reop_review','REOP con correcciones')] %}<option value="{{ key }}" {{ 'selected' if w.filter==key }}>{{ label }}</option>{% endfor %}</select></label><label class="work-search">Buscar empresa<input name="work_q" type="search" value="{{ w.query }}" maxlength="120" placeholder="Nombre o código"></label><button class="btn primary" type="submit">Consultar</button>{% if w.query or w.filter != "pending" %}<a class="work-reset" href="/app?work_period={{ w.period }}#monthly-work">Restablecer</a>{% endif %}</form>
+<section class="work-center work-intelligent" id="monthly-work" aria-labelledby="monthly-work-title" data-home-scope="{{ user.id }}" data-work-period="{{ w.period }}">
+  <header class="work-center-header"><div><h2 id="monthly-work-title">Resumen mensual</h2><p>Al {{ w.cutoff|fecha }} · {{ w.company_count }} empresas activas autorizadas · {{ t.expected }} funcionarios esperados en el período</p></div>
+    <form method="get" action="/app#monthly-work" class="work-filter" data-home-filter><label>Período<input type="month" name="work_period" value="{{ w.period }}" max="{{ w.today.strftime('%Y-%m') }}" min="2000-01" required></label><label>Empresas<select name="work_filter">{% for key,label in [('pending','Con pendientes'),('critical','Prioridad alta'),('all','Todas'),('complete','Sin pendientes detectados'),('salary_pending','Salarios pendientes'),('reop_done','REOP con avance registrado'),('reop_review','REOP con correcciones')] %}<option value="{{ key }}" {{ 'selected' if w.filter==key }}>{{ label }}</option>{% endfor %}</select></label><label class="work-search">Buscar empresa<input name="work_q" type="search" value="{{ w.query }}" maxlength="120" placeholder="Nombre o código"></label><button class="btn primary" type="submit">Aplicar</button><span class="work-filter-feedback" role="status" aria-live="polite"></span>{% if w.query or w.filter != "pending" %}<a class="work-reset" href="/app?work_period={{ w.period }}#monthly-work">Restablecer</a>{% endif %}</form>
   </header>
   <div class="work-overview">
     <article class="work-kpi work-progress"><small>Avance salarial</small><strong>{{ (t.progress|string ~ '%') if t.progress is not none else '—' }}</strong><progress max="{{ t.expected or 1 }}" value="{{ t.complete }}" aria-label="Funcionarios con registro salarial aprobado o nómina cerrada"></progress><span>{{ t.complete }} de {{ t.expected }} con respaldo interno</span></article>
-    <article class="work-kpi"><small>Empresas con pendientes</small><strong>{{ w.pending_companies }}</strong><span>{{ w.critical_companies }} de prioridad alta</span></article>
-    <article class="work-kpi"><small>Salarios por completar</small><strong>{{ t.missing+t.review }}</strong><span>{{ t.missing }} sin registro · {{ t.review }} por revisar</span></article>
-    <article class="work-kpi"><small>Comunicaciones vencidas</small><strong class="{{ 'work-danger' if t.overdue }}">{{ t.overdue }}</strong><span>{{ t.pending }} pendientes acumuladas</span></article>
+    <article class="work-kpi"><small>Empresas con pendientes</small><strong>{{ w.pending_companies }}</strong><span>{% if w.critical_companies %}{{ w.critical_companies }} de prioridad alta{% else %}Sin prioridad alta detectada{% endif %}</span></article>
+    <article class="work-kpi"><small>Salarios por completar</small><strong>{{ t.missing+t.review }}</strong><span>{{ t.missing }} sin registro{% if t.review %} · {{ t.review }} por revisar{% endif %}</span></article>
+    <article class="work-kpi"><small>Comunicaciones vencidas</small><strong class="{{ 'work-danger' if t.overdue }}">{{ t.overdue }}</strong><span>{{ t.pending }} comunicaciones pendientes hasta el corte</span></article>
   </div>
   <details class="work-reop-summary home-more"><summary><span>REOP salarial</span><small>{{ w.reop_done_companies }} empresas con avance · {{ w.reop_totals.corrections }} lotes con correcciones</small></summary>
     <div class="work-reop-heading"><h3>REOP salarial</h3><p>Solo IPS Sí · {{ w.ips_expected }} funcionarios esperados según legajos actuales. Los lotes y las lecturas del listado se contabilizan por separado.</p></div>
@@ -27,13 +27,14 @@
     {% if t.unpaid %}<a href="/app/reports/liquidacion-haberes">{{ t.unpaid }} egresos sin pago registrado →</a>{% endif %}
     {% if t.rejected %}<a href="/app/compliance?tab=batches">{{ t.rejected }} lotes rechazados →</a>{% endif %}
   </div>{% endif %}
-  <details class="dl-compact-section work-priority-detail"><summary>Prioridades de atención · {{ t.overdue + t.issues + t.unpaid + t.rejected }}</summary><div class="work-priorities"><div><p>Incidencias internas detectadas, no certificación de cumplimiento.</p></div>
+  {% if t.overdue or t.issues or t.unpaid or t.rejected %}<details class="dl-compact-section work-priority-detail"><summary>Detalle de alertas</summary><div class="work-priorities"><div><p>Incidencias internas detectadas, no certificación de cumplimiento.</p></div>
     <a href="/app/compliance?status=Vencidas"><b>{{ t.overdue }}</b> comunicaciones vencidas</a>
     {% if user.role=='administrador' %}<a href="/app/audit/integrity?period={{ w.period }}"><b>{{ t.issues }}</b> diferencias de nómina</a>{% else %}<a href="/app/payrolls"><b>{{ t.issues }}</b> diferencias de nómina</a>{% endif %}
     <a href="/app/reports/liquidacion-haberes"><b>{{ t.unpaid }}</b> liquidaciones de egreso sin pago registrado</a>
     <a href="/app/compliance?tab=batches"><b>{{ t.rejected }}</b> lotes rechazados del mes</a>
-  </div></details>
-  <div class="work-table-head"><div><h3>Empresas y próximos pasos</h3><small>{{ w.salary_complete_companies }} empresas con respaldo salarial interno completo · {{ w.filtered_count }} resultados</small></div><small>Página {{ w.page }} de {{ w.pages }}</small></div>
+  </div></details>{% endif %}
+  <div class="work-resume" data-work-resume hidden><div><b>Continuar trabajando</b><small>Última acción abierta en esta sesión</small></div><a class="btn outline" data-work-resume-link>Continuar →</a></div>
+  <div class="work-table-head"><div><h3>Empresas y próximos pasos</h3><small>{{ w.filtered_count }} resultados del filtro · {{ w.salary_complete_companies }} empresas con respaldo salarial completo en el período</small></div><small>Página {{ w.page }} de {{ w.pages }}</small></div>
   <details class="home-more work-extra-filters"><summary>Filtros rápidos</summary><nav class="work-filter-tabs" aria-label="Filtros rápidos del trabajo mensual">
     {% for key,label in [('pending','Pendientes'),('critical','Urgentes'),('salary_pending','Salarios'),('reop_done','REOP realizado'),('reop_review','REOP revisión'),('all','Todas')] %}
       <a href="/app?work_period={{ w.period }}&amp;work_filter={{ key }}&amp;work_q={{ w.query|urlencode }}#monthly-work" {% if w.filter==key %}aria-current="page"{% endif %}>{{ label }}</a>
@@ -45,7 +46,7 @@
     <td><div class="home-row-status {{ 'urgent' if r.priority==0 else 'pending' if r.priority==1 else 'clear' }}">{{ 'Prioridad alta' if r.priority==0 else 'Por atender' if r.priority==1 else 'Sin pendientes detectados' if r.expected else 'Sin nómina esperada' }}</div>
     {% set rp=r.reop_progress %}
     <small class="work-detail">{{ 'REOP: con correcciones' if rp.corrections else 'REOP: presentado' if rp.presented else 'REOP: importado' if rp.imported else 'REOP: prevalidado' if rp.prevalidated else 'REOP: en proceso' if rp.processing else 'REOP: listado observado' if r.reop_list.observed else 'REOP: pendiente' if rp.pending else 'REOP: sin registro' }}</small>
-    <details class="home-row-detail"><summary>Ver detalle</summary>{% if r.overdue %}<div class="work-danger">{{ r.overdue }} comunicaciones vencidas</div>{% endif %}{% if r.issues %}<div class="work-danger">{{ r.issues }} diferencias de nómina</div>{% endif %}{% if r.pending %}<small class="work-detail">{{ r.pending }} comunicaciones pendientes (incluye vencidas)</small>{% endif %}{% if r.unpaid %}<small class="work-detail">{{ r.unpaid }} liquidaciones de egreso sin pago registrado</small>{% endif %}{% if r.rejected %}<small class="work-detail">{{ r.rejected }} lotes rechazados</small>{% endif %}{% if not (r.pending or r.issues or r.unpaid or r.rejected) %}<span>—</span>{% endif %}
+    <details class="home-row-detail"><summary>Detalle y controles</summary>{% if r.overdue %}<div class="work-danger">{{ r.overdue }} comunicaciones vencidas</div>{% endif %}{% if r.issues %}<div class="work-danger">{{ r.issues }} diferencias de nómina</div>{% endif %}{% if r.pending %}<small class="work-detail">{{ r.pending }} comunicaciones pendientes (incluye vencidas)</small>{% endif %}{% if r.unpaid %}<small class="work-detail">{{ r.unpaid }} liquidaciones de egreso sin pago registrado</small>{% endif %}{% if r.rejected %}<small class="work-detail">{{ r.rejected }} lotes rechazados</small>{% endif %}{% if not (r.pending or r.issues or r.unpaid or r.rejected) %}<span>—</span>{% endif %}
     <small class="work-detail">{{ r.ips_expected }} IPS Sí de {{ r.expected }} esperados{% if r.payroll_status %} · Nómina {{ r.payroll_status|lower }}{% endif %}</small>{% set rp=r.reop_progress %}
       {% if rp.prevalidated %}<strong class="work-reop-done" style="color:#166534">REOP: Hecho · prevalidado ({{ rp.prevalidated }} {{ 'lote' if rp.prevalidated==1 else 'lotes' }})</strong>{% endif %}
       {% if rp.imported %}<small class="work-detail" style="color:#166534">REOP: Importado ({{ rp.imported }})</small>{% endif %}
@@ -57,9 +58,90 @@
        {% if r.reop_list.ambiguous %}<small class="work-detail work-danger">Revisar {{ r.reop_list.ambiguous }} posibles duplicados</small>{% endif %}
        {% if not (rp.prevalidated or rp.imported or rp.presented or rp.processing or rp.corrections or rp.pending or r.reop_list.observed) %}<small class="work-detail">REOP salarios: Sin registro</small>{% endif %}
       <small class="work-detail">REOP oficial: {{ r.reop }} lotes</small><small class="work-detail">REI oficial: {{ r.rei }} lotes</small><a href="/app/compliance?company_id={{ r.id }}&amp;tab=batches">Consultar</a></details></td>
-    <td><div class="work-actions">{% if r.payroll_id %}<a class="work-primary-action" href="/app/payrolls/{{ r.payroll_id }}">{{ 'Ver nómina' if r.payroll_status=='Cerrada' else 'Continuar nómina' }} →</a>{% else %}<a class="work-primary-action" href="/app/payrolls?company_id={{ r.id }}&amp;period={{ w.period }}">Nóminas →</a>{% endif %}<div class="home-inline-actions"><a href="/app/reports/liquidaciones-salarios?company_id={{ r.id }}&amp;period={{ w.period }}">Salarios</a>{% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ w.period }}&amp;q={{ r.name|urlencode }}">REOP mensual</a>{% endif %}</div>{% if (r.issues and user.role=='administrador') or r.overdue or r.pending %}<details class="home-row-detail"><summary>Más acciones</summary>{% if r.issues and user.role=='administrador' %}<a href="/app/audit/integrity?company_id={{ r.id }}&amp;period={{ w.period }}">Auditar</a>{% endif %}{% if r.overdue or r.pending %}<a href="/app/compliance?company_id={{ r.id }}">Comunicaciones</a>{% endif %}</details>{% endif %}</div></td></tr>
+    <td><div class="work-actions">{% if r.overdue %}<a class="work-primary-action" href="/app/compliance?company_id={{ r.id }}">Revisar vencimientos →</a>{% elif r.issues and user.role=='administrador' %}<a class="work-primary-action" href="/app/audit/integrity?company_id={{ r.id }}&amp;period={{ w.period }}">Revisar diferencias →</a>{% elif (r.reop_progress.corrections or r.reop_list.ambiguous) and user.role in ['administrador','contador'] %}<a class="work-primary-action" href="/app/compliance/reop-month?period={{ w.period }}&amp;q={{ r.name|urlencode }}">Revisar REOP →</a>{% elif r.payroll_id %}<a class="work-primary-action" href="/app/payrolls/{{ r.payroll_id }}">{{ 'Ver nómina' if r.payroll_status=='Cerrada' else 'Continuar nómina' }} →</a>{% else %}<a class="work-primary-action" href="/app/payrolls?company_id={{ r.id }}&amp;period={{ w.period }}">Nóminas →</a>{% endif %}<div class="home-inline-actions">{% if r.overdue or (r.issues and user.role=='administrador') or ((r.reop_progress.corrections or r.reop_list.ambiguous) and user.role in ['administrador','contador']) %}<a href="{% if r.payroll_id %}/app/payrolls/{{ r.payroll_id }}{% else %}/app/payrolls?company_id={{ r.id }}&amp;period={{ w.period }}{% endif %}">Nómina</a>{% endif %}<a href="/app/reports/liquidaciones-salarios?company_id={{ r.id }}&amp;period={{ w.period }}">Salarios</a>{% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ w.period }}&amp;q={{ r.name|urlencode }}">REOP mensual</a>{% endif %}</div>{% if (r.issues and user.role=='administrador') or r.overdue or r.pending %}<details class="home-row-detail"><summary>Más acciones</summary>{% if r.issues and user.role=='administrador' %}<a href="/app/audit/integrity?company_id={{ r.id }}&amp;period={{ w.period }}">Auditar</a>{% endif %}{% if r.overdue or r.pending %}<a href="/app/compliance?company_id={{ r.id }}">Comunicaciones</a>{% endif %}</details>{% endif %}</div></td></tr>
     {% else %}<tr><td colspan="4">No hay empresas que coincidan con este filtro. Consultá «Todas» para ver la cobertura completa.</td></tr>{% endfor %}
   </tbody></table></div>
   <nav class="work-pages" aria-label="Páginas de empresas">{% if w.page>1 %}<a href="/app?work_period={{ w.period }}&amp;work_filter={{ w.filter }}&amp;work_q={{ w.query|urlencode }}&amp;work_page={{ w.page-1 }}#monthly-work">Anterior</a>{% endif %}{% if w.page<w.pages %}<a href="/app?work_period={{ w.period }}&amp;work_filter={{ w.filter }}&amp;work_q={{ w.query|urlencode }}&amp;work_page={{ w.page+1 }}#monthly-work">Siguiente</a>{% endif %}</nav>
   <details class="work-explain"><summary>Cómo se calcula el avance</summary><p>Funcionarios con vínculo registrado durante el mes hasta la fecha de corte. Cuenta una sola vez cada funcionario con nómina cerrada aritméticamente consistente o cálculo salarial vigente aprobado/validado. Los vínculos efectivos conservados prevalecen sobre la fecha actual de ingreso; cuando hay varios en el mes, se exige una conciliación válida de la nómina cerrada. No acredita pago, presentación oficial ni revisión jurídica. Excluye legajos archivados y bajas sin fecha, que requieren revisión en Mantenimientos. Comunicaciones y liquidaciones de egreso incluyen pendientes anteriores hasta el corte, según los estados actuales. IPS Sí se obtiene del legajo actual de cada funcionario esperado; no prueba afiliación histórica. El listado REOP muestra trabajadores IPS identificados en la última lectura guardada, sin sumarlos a los lotes ni certificar importes. El avance REOP salarial muestra el último estado registrado por alcance exacto del lote: prevalidado significa trabajo operativo realizado, no presentación oficial. Un lote parcial o varios lotes no acreditan cobertura de toda la empresa. Los lotes presentados/aceptados se cuentan por separado. Las incidencias son diferencias aritméticas básicas; la auditoría integral se ejecuta por separado.</p></details>
 </section>
+<style>
+.home-operational .work-intelligent{gap:12px}
+.home-operational .work-intelligent .work-center-header{padding:14px 16px!important;box-shadow:0 2px 10px #17304f06}
+.home-operational .work-intelligent .work-kpi{min-height:100px!important;padding:14px!important;align-content:start}
+.home-operational .work-intelligent .work-kpi strong{font-size:clamp(1.6rem,3vw,2.2rem)!important}
+.home-operational .work-intelligent .work-kpi small,.home-operational .work-intelligent .work-kpi span{font-size:.8rem}
+.home-operational .work-intelligent .work-filter-feedback{grid-column:1/-1;font-size:.78rem;color:#52647d}
+.home-operational .work-intelligent .work-filter-feedback:empty{display:none}
+.home-operational .work-intelligent .work-resume:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#fff;border:1px solid #dce5f0;border-radius:12px}
+.home-operational .work-intelligent .work-resume small{display:block;color:#52647d;font-size:.78rem;margin-top:3px}
+.home-operational .work-intelligent .work-table-wrap table{font-size:.84rem!important}
+.home-operational .work-intelligent .work-table-wrap :is(td,th){padding:10px 12px!important}
+.home-operational .work-intelligent .work-table-wrap th{font-size:.76rem}
+.home-operational .work-intelligent .work-company{line-height:1.4}
+.home-operational .work-intelligent .work-detail{font-size:.78rem}
+.home-operational .work-intelligent .work-primary-action{background:#eaf1ff;color:#17467f;padding:9px;text-decoration:none}
+.home-operational .work-intelligent .work-primary-action:hover{background:#dce9ff}
+.home-operational .work-intelligent .home-inline-actions{font-size:.77rem}
+.home-operational .work-intelligent .work-pages a{padding:8px 12px;background:#fff;border:1px solid #dce5f0;border-radius:8px}
+@media(max-width:650px){.home-operational .work-intelligent .work-table-wrap table{min-width:620px}.home-operational .work-intelligent .work-resume:not([hidden]){flex-wrap:wrap}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById('monthly-work');
+  const form = root && root.querySelector('[data-home-filter]');
+  if (!form) return;
+  const feedback = form.querySelector('.work-filter-feedback');
+  const search = form.elements.namedItem('work_q');
+  let timer, submitting = false;
+  const submit = () => {
+    if (submitting || !form.checkValidity()) return;
+    clearTimeout(timer);
+    form.requestSubmit();
+  };
+  form.addEventListener('submit', () => {
+    submitting = true;
+    clearTimeout(timer);
+    feedback.textContent = 'Actualizando resultados…';
+  });
+  for (const name of ['work_period', 'work_filter']) {
+    form.elements.namedItem(name).addEventListener('change', submit);
+  }
+  let composing = false;
+  search.addEventListener('compositionstart', () => { composing = true; clearTimeout(timer); });
+  const scheduleSearch = () => {
+    clearTimeout(timer);
+    if (!composing) timer = setTimeout(submit, 1400);
+  };
+  search.addEventListener('input', scheduleSearch);
+  search.addEventListener('compositionend', () => { composing = false; scheduleSearch(); });
+  // A tab-local pointer only; no employee names, salary values or search text stored.
+  const key = 'digit-home-resume:' + root.dataset.homeScope;
+  const permitted = (value) => {
+    try {
+      const url = new URL(value, location.origin);
+      return url.origin === location.origin && /^\/app\/(payrolls(?:\/\d+)?|compliance(?:\/reop-month)?|audit\/integrity|reports\/liquidaciones-salarios)$/.test(url.pathname);
+    } catch (_) { return false; }
+  };
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (saved && saved.period === root.dataset.workPeriod && permitted(saved.href)) {
+      const target = root.querySelector('[data-work-resume-link]');
+      target.href = saved.href;
+      root.querySelector('[data-work-resume]').hidden = false;
+    }
+  } catch (_) {}
+  root.addEventListener('click', (event) => {
+    const link = event.target.closest('.work-actions a');
+    if (!link || !permitted(link.href)) return;
+    try {
+      // Do not store REOP query strings containing company names.
+      const url = new URL(link.href);
+      if (url.searchParams.has('q')) return;
+      sessionStorage.setItem(key, JSON.stringify({href:url.pathname + url.search,period:root.dataset.workPeriod}));
+    } catch (_) {}
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload();
+  });
+})();
+</script>
