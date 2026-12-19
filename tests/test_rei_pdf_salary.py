@@ -81,6 +81,10 @@ def test_upload_matches_company_and_saves_ordinary_drafts_only_once(web_case,mon
     assert refreshed["ready"]==0
     assert refreshed["fingerprint"]!=preview["fingerprint"]
     assert refreshed["rows"][1]["legajo_action"]=="create"
+    comparison=refreshed["rows"][0]["existing_comparison"]
+    assert comparison["state"]=="same"
+    assert comparison["record_id"]==records[0].id
+    assert not comparison["differences"]
     assert refreshed["created_by_document"]=={}
     assert send(confirm="yes",fingerprint=preview["fingerprint"]).status_code==409
     assert len(list(db.scalars(select(CalculationRecord))))==1
@@ -396,3 +400,77 @@ def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
     assert worker.payment_frequency=="Mensual" and worker.base_salary==3044000
     profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
     assert profile.daily_hours==8 and profile.salary_type=="Mensual"
+
+
+def test_rei_comparison_distinguishes_changed_declarations_from_unverified_origin():
+    from types import SimpleNamespace
+    import json
+    from app.portal_reconciliation_routes import _rei_existing_comparison
+    plan={"period":"2026-11","patronal":"0101-01-00001"}
+    incoming={"document":"1000001","days_ips":4,"salary_real_ips":405866,
+              "salary_paid_ips":405866,"movement":"REPOSO"}
+    proof={"period":"2026-11","patronal":"0101-01-00001","plan_id":"123",
+           "sha256":"a"*64,"days_ips":30,"real":3044000,"imponible":3044000,
+           "movement":"NORMAL"}
+    record=SimpleNamespace(id=42,status="Aprobado",result_json=json.dumps({"rei_pdf_evidence":proof}))
+    result=_rei_existing_comparison(record,plan,incoming)
+    assert result["state"]=="changed"
+    assert len(result["differences"])==4
+    assert result["differences"][0]=={"field":"Días IPS","before":30,"after":4}
+    assert result["record_id"]==42
+    proof["patronal"]="0202-01-00001"
+    record.result_json=json.dumps({"rei_pdf_evidence":proof})
+    assert _rei_existing_comparison(record,plan,incoming)["state"]=="unverified"
+    record.result_json="{}"
+    assert _rei_existing_comparison(record,plan,incoming)["state"]=="unverified"
+
+
+def test_rei_replaces_only_an_unlinked_draft_and_preserves_original(web_case,monkeypatch):
+    import json
+    from app.models import EmployeeComplianceProfile, CalculationRecord, LaborOperation
+    client,db,_,company,worker,_=web_case
+    company.ips_employer_number="0101-01-00001"
+    worker.admission_date=date(2020,1,1)
+    worker.base_salary=3044000
+    worker.payment_frequency="Mensual"
+    worker.ips_contributor=True
+    db.add(EmployeeComplianceProfile(employee_id=worker.id,salary_type="Mensual",
+        shift="Diurno",daily_hours=8,weekly_hours=48))
+    db.commit()
+    monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,15))
+    url="/app/compliance/portal-reconciliation/importar-pdf"
+    csrf=token(client,url)
+    def send(raw,**data):
+        return client.post(url,files={"upload":("planilla.pdf",raw,"application/pdf")},
+                           data={"csrf_token":csrf,**data},headers={"X-CSRF-Token":csrf})
+    original=pdf(HEADER+ROWS)
+    preview=send(original).json()
+    created=send(original,confirm="yes",fingerprint=preview["fingerprint"])
+    assert created.status_code==200,created.text
+    origin=db.get(CalculationRecord,created.json()["created"][0])
+    before=(origin.input_json,origin.result_json,origin.amount)
+    db.add(LaborOperation(company_id=company.id,employee_id=worker.id,
+        operation_type="reposo",title="Reposo sintético",effective_date=date(2026,11,1),
+        end_date=date(2026,11,26),status="Aprobado",
+        payload_json=json.dumps({"subtype":"Reposo","pay_treatment":"unpaid","reason":"Respaldo sintético"})))
+    db.commit()
+    corrected=pdf(HEADER.replace("3.449.866","811.732").replace("12345","12346")+
+                  ROWS.replace("3.044.000 30 3.044.000 NORMAL","405.866 4 405.866 REPOSO"))
+    response=send(corrected)
+    assert response.status_code==200,response.text
+    preview=response.json()
+    assert preview["rows"][0]["replace_draft_id"]==origin.id,preview
+    assert preview["ready"]==1
+    assert send(corrected,confirm="yes",fingerprint="stale").status_code==409
+    assert origin.status=="Borrador"
+    result=send(corrected,confirm="yes",fingerprint=preview["fingerprint"])
+    assert result.status_code==200,result.text
+    db.expire_all()
+    replacement=db.get(CalculationRecord,result.json()["created"][0])
+    assert origin.status=="Rectificado"
+    assert (origin.input_json,origin.result_json,origin.amount)==before
+    assert replacement.status=="Borrador" and replacement.amount==369338
+    assert json.loads(replacement.result_json)["rei_draft_replacement"]["record_id"]==origin.id
+    again=send(corrected).json()
+    assert again["ready"]==0 and again["rows"][0]["existing_comparison"]["state"]=="same"
+    assert len(list(db.scalars(select(CalculationRecord))))==2
