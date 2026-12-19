@@ -96,7 +96,7 @@ def recover_reop_qr(content, model):
     return _recover_pdf_qr(content, model, valid_reop_qr_url, _matches_receipt)
 
 
-def _recover_pdf_qr(content, model, valid_url, matches_receipt):
+def _recover_pdf_qr(content, model, valid_url, matches_receipt, *, check_page=None):
     if model.get("is_annulled") or not content or len(content) > 8 * 1024 * 1024:
         return None
     if not content.startswith(b"%PDF"):
@@ -108,8 +108,12 @@ def _recover_pdf_qr(content, model, valid_url, matches_receipt):
         with fitz.open(stream=content, filetype="pdf") as doc:
             if doc.is_encrypted or not 1 <= len(doc) <= 4:
                 return None
+            if check_page and (len(doc) != 2 or doc.embfile_count() or doc.is_form_pdf):
+                return None
             for page in doc:
                 if page.rect.width <= 0 or page.rect.height <= 0:
+                    return None
+                if check_page and not check_page(page, model):
                     return None
                 scale = min(2.5, 1800 / max(page.rect.width, page.rect.height))
                 pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
@@ -119,9 +123,10 @@ def _recover_pdf_qr(content, model, valid_url, matches_receipt):
                 # background. Explicitly try both polarities and deduplicate.
                 codes = set()
                 for candidate in (image, ImageOps.invert(image)):
-                    codes.update(barcode.text for barcode in zxingcpp.read_barcodes(
-                        candidate, formats=zxingcpp.BarcodeFormat.QRCode)
-                                 if valid_url(barcode.text))
+                    detected = zxingcpp.read_barcodes(candidate, formats=zxingcpp.BarcodeFormat.QRCode)
+                    if check_page and (len(detected) > 1 or any(not valid_url(code.text) for code in detected)):
+                        return None
+                    codes.update(code.text for code in detected if valid_url(code.text))
                 # All pages must describe the same receipt, with a single QR
                 # whose reference matches the number printed by REOP.
                 text = page.get_text()

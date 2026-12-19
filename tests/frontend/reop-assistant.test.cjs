@@ -35,7 +35,7 @@ const stage = {
   sha256: createHash('sha256').update(bytes).digest('hex'),
 };
 
-function extension({beforeList = async () => {}, account = '000123', bonusAttach = false} = {}) {
+function extension({beforeList = async () => {}, account = '000123', bonusAttach = false, getPdf} = {}) {
   const listeners = {};
   const event = name => ({addListener: handler => { listeners[name] = handler; }});
   const data = {};
@@ -75,7 +75,7 @@ function extension({beforeList = async () => {}, account = '000123', bonusAttach
     },
     windows: {update: async (id, update) => { tabActions.push(['focus', id, update.focused]); }},
   };
-  vm.runInNewContext(worker, {chrome, URL, atob, crypto: webcrypto, Date: {now: () => time}});
+  vm.runInNewContext(worker, {chrome, URL, atob, btoa, AbortSignal, fetch:getPdf, crypto: webcrypto, Date: {now: () => time}});
   const send = (eventName, message, sender) => new Promise(resolve => {
     assert.equal(listeners[eventName](message, sender, resolve), true);
   });
@@ -365,4 +365,53 @@ test('aguinaldo handoff uses only its own source and portal, rejects altered byt
   assert.equal((await bridge.external(batch,bonusSource)).ok,false);
   await bridge.click(bonusPortal);
   assert.equal((await bridge.external(batch,bonusSource)).ok,false);
+});
+
+test('el PDF de terminación requiere pestaña de REOP habilitada, origen, acción y plazo', async () => {
+  const calls = [];
+  const sender = {...source, url:'https://digit-laboral-app.onrender.com/app/liquidaciones/7'};
+  const pdf = {...portal, url:'https://regobpat.mtess.gov.py/recibos/terminacion.pdf#page=2'};
+  const read = {type:'read-settlement-pdf',protocol:1};
+  const bridge = extension({getPdf:async (url, options) => {
+    calls.push([url,options.method,options.redirect]);
+    return {ok:true,url,headers:new Headers({'content-type':'application/pdf'}),body:new Response('%PDF-1.7 test').body};
+  }});
+  assert.equal((await bridge.external(read,sender)).ok,false);
+  await bridge.click({...pdf,url:pdf.url.replace('mtess.gov.py','example.invalid')});
+  assert.equal((await bridge.external(read,sender)).ok,false);
+  await bridge.click(pdf);
+  assert.equal((await bridge.external(read,source)).ok,false);
+  assert.equal((await bridge.external(read,{...sender,frameId:5})).ok,false);
+  assert.equal((await bridge.external(stage,sender)).ok,false);
+  assert.equal((await bridge.external(read,{...sender,url:sender.url+'/copiar'})).ok,false);
+  assert.equal(calls.length,0);
+  const result = await bridge.external({...read,url:'https://example.invalid/never.pdf'},sender);
+  assert.equal(atob(result.pdf),'%PDF-1.7 test');
+  assert.deepEqual(calls,[[pdf.url.split('#')[0],'GET','error']]);
+  assert.equal((await bridge.external(read,sender)).ok,false);
+  await bridge.click(pdf);
+  bridge.expire();
+  assert.equal((await bridge.external(read,sender)).ok,false);
+  await bridge.click(pdf);
+  bridge.navigate(pdf.tab.id);
+  assert.equal((await bridge.external(read,sender)).ok,false);
+  assert.equal(calls.length,1);
+});
+
+test('asistente rechaza HTML, redirecciones y archivos demasiado grandes', async () => {
+  const pdf = {...portal, url:'https://regobpat.mtess.gov.py/liquidacion_terminacion_print.php?id=44'};
+  const sender = {...source,url:'https://digit-laboral-app.onrender.com/app/liquidaciones/9'};
+  for (const response of [
+    {body:'%PDF-1.7',type:'text/html'},
+    {body:'%PDF-1.7',url:'https://example.invalid/file.pdf'},
+    {body:'<html>Login</html>'},
+    {body:'%PDF-1.7'+'x'.repeat(2097152)}
+  ]) {
+    const bridge=extension({getPdf:async url=>({
+      url:response.url||url,ok:true,headers:new Headers({'content-type':response.type||'application/pdf'}),
+      body:new Response(response.body).body
+    })});
+    await bridge.click(pdf);
+    assert.equal((await bridge.external({type:'read-settlement-pdf',protocol:1},sender)).ok,false);
+  }
 });

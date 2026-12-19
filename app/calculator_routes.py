@@ -257,7 +257,8 @@ def page(request, kind, data=None, result=None, error=None, db=None, user=None, 
             from .models import Document
             ctx["settlement_pdfs"] = db.execute(select(Document.id, Document.title, Document.original_name).where(
                 Document.company_id == private["company_id"], Document.employee_id == private["employee_id"],
-                Document.content_type == "application/pdf").order_by(Document.id.desc()).limit(50)).all()
+                Document.content_type == "application/pdf",
+                ~Document.stored_name.startswith("reop/final/")).order_by(Document.id.desc()).limit(50)).all()
         for group in ctx["groups"] + [group for step in ctx["quick_steps"] for group in step["groups"]]:
             for field in group["fields"]:
                 if field["name"] == "judicial_document_id":
@@ -883,8 +884,8 @@ async def public_export(request: Request, fmt: str):
         return page(request, data["kind"], data, error=exc)
 
 
-def _receipt_response(result, *, vista=False, item=None, document=None):
-    from .settlement_receipt import verified_consultation_url
+def _receipt_response(result, *, vista=False, item=None, found=None, status="missing", digit=False):
+    from urllib.parse import parse_qs, urlsplit
     from .settlement_receipt_pdf import build_settlement_receipt_pdf
 
     if result.get("kind") != "settlement" or (item and item.calculation_type != "suite_settlement"):
@@ -894,18 +895,39 @@ def _receipt_response(result, *, vista=False, item=None, document=None):
         for key in ("earnings", "deductions") for row in result[key]
     ):
         raise HTTPException(409, "El recibo guardado no identifica al titular o sus conceptos.")
+    # Never paste the Ministry's logo onto a reconstruction. Serve the
+    # matched source unmodified, including the original and the worker's copy.
+    original = bool(found and not digit and status in {"verified", "unavailable", "no_employer"})
+    qr = found[1] if found and status == "verified" else None
+    if qr:
+        result = dict(result, identity=dict(result["identity"], reference=parse_qs(urlsplit(qr).query)["q"][0]))
     try:
-        payload = build_settlement_receipt_pdf(
-            result, created_at=item.created_at if item else None,
-            qr_url=verified_consultation_url(document, result))
+        payload = found[2] if original else build_settlement_receipt_pdf(
+            result, created_at=item.created_at if item else None, qr_url=qr)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     filename = _payroll_download_name(result["identity"].get("employee"), "Liquidacion final")
     disposition = "inline" if vista else "attachment"
     return Response(payload, media_type="application/pdf", headers={
         **HEADERS, "Cache-Control": "private, no-store",
+        "X-Receipt-Source": "REOP" if original else "Digit",
+        "X-REOP-Status": status,
         "Content-Disposition": f'{disposition}; filename="{filename}.pdf"',
     })
+
+
+def _draft_receipt(db, employee, data, result):
+    from .settlement_receipt import automatic_document, bind_receipt
+    from .settlement_portal import check_portal
+    from .official_salary_import import _patronal
+    if not employee or result.get("kind") != "settlement":
+        return _receipt_response(result)
+    key = data.get("settlement_receipt_id") or automatic_document(db, employee, result)
+    if not key:
+        return _receipt_response(result)
+    found = bind_receipt(db, employee, result, key)
+    number = _patronal(db, employee.company, employee, "REOP").replace(".", "").strip()
+    return _receipt_response(result, found=found, status=check_portal(found[1], number, result["period"]))
 
 
 @router.post("/app/liquidaciones/exportar/{fmt}")
@@ -916,7 +938,7 @@ async def professional_export(request: Request, fmt: str, user: User = Depends(c
     try:
         result = calculate_scoped(data, db, scoped)
         if fmt == "recibo":
-            return await run_in_threadpool(_receipt_response, result)
+            return await run_in_threadpool(_draft_receipt, db, scoped.get("employee"), data, result)
         return await download(result, fmt)
     except CalculationError as exc:
         return page(request, data["kind"], data, error=exc, db=db, user=user)
@@ -991,10 +1013,13 @@ async def save_calculation(request: Request,
         if not scoped["company"] or not scoped["employee"]:
             raise CalculationError("Seleccioná empresa y funcionario para guardar el cálculo.")
         result = calculate_scoped(data, db, scoped)
-        if data["kind"] == "settlement" and data.get("settlement_receipt_id"):
-            from .settlement_receipt import bind_receipt
-            await run_in_threadpool(bind_receipt, db, scoped["employee"], result, data["settlement_receipt_id"])
-            data["reference"] = result["identity"]["reference"]
+        if data["kind"] == "settlement":
+            from .settlement_receipt import bind_receipt, automatic_document
+            key = data.get("settlement_receipt_id") or await run_in_threadpool(
+                automatic_document, db, scoped["employee"], result)
+            if key:
+                await run_in_threadpool(bind_receipt, db, scoped["employee"], result, key)
+                data.update(reference=result["identity"]["reference"], settlement_receipt_id=str(key))
         if result["net"] > 2147483647:
             raise CalculationError("Este monto supera el límite del historial actual; podés descargar el cálculo.")
     except CalculationError as exc:
@@ -1114,10 +1139,11 @@ def saved_result(db, user, record_id):
 @router.get("/app/liquidaciones/{record_id}")
 def saved_page(request: Request, record_id: int, user: User = Depends(core.require_user), db: Session = Depends(core.get_db)):
     item, result = saved_result(db, user, record_id)
-    reop_document = None
+    from .reop_assistant import REOP_ASSISTANT_ID, REOP_ASSISTANT_VERSION
+    match = None
     if item.calculation_type == "suite_settlement":
-        from .settlement_receipt import receipt_document
-        reop_document = receipt_document(db, item, result)
+        from .settlement_receipt import matched_receipt
+        match = matched_receipt(db, item, result)
     metadata = json.loads(item.input_json or "{}")
     origin_id = metadata.get("rectifies_record_id")
     origin = None
@@ -1147,7 +1173,8 @@ def saved_page(request: Request, record_id: int, user: User = Depends(core.requi
             if str(candidate_inputs.get("rectifies_record_id") or "") == str(item.id):
                 revisions.append(candidate)
     response = core.render(request, "liquidation_saved.html", db, user, item=item, result=result,
-                           reop_document=reop_document,
+                           reop_document=match[0] if match else None, reop_url=match[1] if match else None,
+                           reop_assistant_id=REOP_ASSISTANT_ID, reop_assistant_version=REOP_ASSISTANT_VERSION,
                            salary_next_url=core.next_salary_url(item),
                            rectification_origin=origin, approved_rectifications=revisions)
     response.headers.update(HEADERS)
@@ -1201,16 +1228,47 @@ def copy_saved_calculation(request: Request, record_id: int, user: User = Depend
     return page(request, values["kind"], values, db=db, user=user, copied_from=item.id)
 
 
-@router.get("/app/liquidaciones/{record_id}/recibo.pdf")
-def saved_settlement_receipt(record_id: int, vista: bool = False,
-                             user: User = Depends(core.require_user), db: Session = Depends(core.get_db)):
-    from .settlement_receipt import receipt_document
+@router.get("/app/liquidaciones/{record_id}/reop-estado")
+def settlement_reop_status(record_id: int, user: User = Depends(core.require_user), db: Session = Depends(core.get_db)):
+    from .settlement_receipt import matched_receipt, status_for
     item, result = saved_result(db, user, record_id)
     if item.calculation_type != "suite_settlement":
         raise HTTPException(404)
-    response = _receipt_response(result, vista=vista, item=item, document=receipt_document(db, item, result))
+    found = matched_receipt(db, item, result)
+    return JSONResponse({"status": status_for(db, item, result, found)}, headers=HEADERS)
+
+
+@router.post("/app/liquidaciones/{record_id}/reop-original")
+def import_settlement_reop(record_id: int, file: UploadFile = File(...),
+                           user: User = Depends(core.require_roles("administrador", "contador", "auxiliar")),
+                           db: Session = Depends(core.get_db)):
+    from .settlement_receipt import attach_original
+    item, result = saved_result(db, user, record_id)
+    if item.calculation_type != "suite_settlement":
+        raise HTTPException(404)
+    content = file.file.read(2 * 1024 * 1024 + 1)
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(413, "El PDF supera 2 MB.")
+    if file.content_type != "application/pdf" or not content.startswith(b"%PDF"):
+        raise HTTPException(422, "Seleccioná el PDF original emitido por REOP.")
+    attach_original(db, item, result, content, user)
+    return RedirectResponse(f"/app/liquidaciones/{item.id}#recibo-reop", status_code=303)
+
+
+@router.get("/app/liquidaciones/{record_id}/recibo.pdf")
+def saved_settlement_receipt(record_id: int, vista: bool = False,
+                             user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
+                             digit: bool = False):
+    from .settlement_receipt import matched_receipt, status_for
+    item, result = saved_result(db, user, record_id)
+    if item.calculation_type != "suite_settlement":
+        raise HTTPException(404)
+    found = matched_receipt(db, item, result)
+    response = _receipt_response(result, vista=vista, item=item, found=found,
+                                 status=status_for(db, item, result, found), digit=digit)
     if not vista:
         core.write_audit(db, user, "descarga_pdf_liquidacion_final", "liquidacion", str(item.id),
+                         f"{response.headers['X-Receipt-Source']} · {response.headers['X-REOP-Status']} · "
                          f"Original y copia · {result['document_state']['state']} · Gs. {item.amount}")
         db.commit()
     return response

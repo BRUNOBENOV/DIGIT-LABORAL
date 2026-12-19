@@ -10,7 +10,7 @@
   {% set receipt_url = '/app/liquidaciones/' ~ item.id ~ '/recibo.pdf' %}
   <a class="dl-button" href="{{ receipt_url }}">Descargar recibo PDF · Original y copia</a>
   <a class="dl-button dl-outline" href="{{ receipt_url }}?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
-  {% if reop_document %}<a class="dl-button dl-outline" href="/app/documents/{{ reop_document.id }}/download">Descargar original REOP</a>{% endif %}
+  {% if reop_document %}<a class="dl-button dl-outline" href="{{ receipt_url }}?digit=1">Recibo de Digit</a>{% endif %}
   <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">PDF con cálculos</a>
   <a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>
   {% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}
@@ -27,6 +27,39 @@
 {% endif %}
 </div>
 {% if item.calculation_type == 'suite_settlement' %}
+{% set reop_base = '/app/liquidaciones/' ~ item.id %}
+<section id="recibo-reop" class="dl-document-preview" data-base="{{ reop_base }}" data-extension="{{ reop_assistant_id }}">
+  {% if reop_document %}
+    <p><strong>MTESS · Liquidación final</strong> · <span data-reop-status role="status">Original y copia cotejados con el cálculo.</span></p>
+    <p class="dl-caption">
+      <a href="{{ reop_url }}" rel="noopener noreferrer" target="_blank">Consultar QR en REOP</a>
+      · <a href="/app/documents/{{ reop_document.id }}/download">Descargar original REOP archivado</a>
+    </p>
+  {% elif result.partial or result.document_state.state in ['Anulado','Anulada','Rectificado','Rectificada','Cancelado','Cancelada'] %}
+    <p class="dl-caption">La liquidación parcial, anulada o sustituida se emite sin QR.</p>
+  {% elif result.settlement_reop_provenance %}
+    <p class="dl-alert">El archivo vinculado no coincide con esta liquidación. Revisá el original en Documentos. El recibo se emite sin QR.</p>
+  {% else %}
+    <p class="dl-caption">Sin original del MTESS. El recibo de Digit se emite sin QR.</p>
+    {% if user.role in ['administrador','contador','auxiliar'] and item.employee_id %}
+    <details class="dl-inline-editor">
+      <summary>Traer comprobante y QR de REOP</summary>
+      <p>Abrí el PDF de terminación en REOP, pulsá el ícono del asistente de Chrome y volvé acá.</p>
+      <button type="button" class="dl-button" data-read-settlement>Traer PDF de REOP</button>
+      {% if user.role in ['administrador','contador'] %}<a class="dl-caption" href="/app/compliance/reop-assistant.zip">Actualizar asistente v{{ reop_assistant_version }}</a>{% endif %}
+      <form method="post" enctype="multipart/form-data" action="{{ reop_base }}/reop-original" data-attach-settlement>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="dl-field">También podés subir el PDF descargado de REOP, con original y copia (hasta 2 MB).
+          <input type="file" name="file" accept="application/pdf,.pdf" required>
+        </label>
+        <button type="submit" class="dl-button dl-outline">Verificar y vincular PDF</button>
+      </form>
+      <p role="status" class="dl-caption" data-reop-message></p>
+    </details>
+    {% endif %}
+  {% endif %}
+</section>
+<script src="{{ url_for('static',path='settlement-reop.js') }}?v={{ reop_assistant_version }}" defer></script>
 <details class="dl-document-preview" id="recibo">
   <summary>Vista previa del recibo · {{ result.document_state.state }} · Gs. {{ result.net|gs }}</summary>
   <div class="dl-document-content">

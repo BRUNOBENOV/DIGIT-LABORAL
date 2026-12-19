@@ -15,6 +15,7 @@ const DELIVERED = "digit-reop-delivered-fingerprints";
 const DELIVERED_TTL = 30 * 60 * 1000;
 const DELIVERED_EXPIRY = "digit-reop-delivered-expiry";
 const PORTAL_TAB = "digit-reop-tab";
+const FINAL_TAB = "digit-reop-final-pdf";
 const MAX_BYTES = 5 * 1024 * 1024;
 const TTL = 10 * 60 * 1000;
 const TRACKING_TTL = 30 * 60 * 1000;
@@ -155,6 +156,51 @@ function isSalaryPage(url) {
   return parsed?.origin === REOP && parsed.pathname === SALARY_PATH;
 }
 
+// Only a PDF tab chosen with the toolbar can supply the original. Never
+// accept a fetch URL or receipt number from the requesting Digit page.
+function isFinalPdf(value) {
+  const url = parseUrl(value);
+  if (url?.origin !== REOP || url.username || url.password || value.length > 1500) return false;
+  return /^\/[a-z0-9_./%-]+\.pdf$/i.test(url.pathname) ||
+    /^\/(?:[a-z0-9_-]+\/)*liquidacion_(?:terminacion|final|haberes)(?:_[a-z0-9]+)*_(?:pdf|print|recibo|comprobante)\.php$/i.test(url.pathname);
+}
+
+async function readFinalPdf() {
+  const pending = (await chrome.storage.session.get(FINAL_TAB))[FINAL_TAB];
+  const tab = await readPortalTab(pending?.id);
+  const error = "Abrí el PDF de terminación de REOP y pulsá el ícono del asistente, o subí el PDF descargado.";
+  await chrome.storage.session.remove(FINAL_TAB);
+  if (!tab || !isFinalPdf(tab.url) || tab.url !== pending.url || pending.expiresAt <= Date.now()) throw new Error(error);
+  const target = new URL(tab.url);
+  target.hash = "";
+  try {
+    const response = await fetch(target.href, {method:"GET", credentials:"include", redirect:"error",
+      cache:"no-store", signal:AbortSignal.timeout(15000)});
+    if (!response.ok || response.url !== target.href ||
+        !/^application\/pdf\b/i.test(response.headers.get("content-type") || "")) throw new Error(error);
+    const reader = response.body.getReader();
+    let binary = "";
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (binary.length + value.length > 2097152) throw new Error(error);
+        for (let i = 0; i < value.length; i += 8192) {
+          binary += String.fromCharCode(...value.subarray(i, i + 8192));
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (!binary.startsWith("%PDF-") || (await readPortalTab(tab.id))?.url !== tab.url) throw new Error(error);
+    return {pdf:btoa(binary)};
+  } catch (_) {
+    throw new Error(error);
+  } finally {
+    await chrome.action.setBadgeText({tabId:tab.id, text:""}).catch(() => {});
+  }
+}
+
 async function readPortalTab(tabId) {
   if (!Number.isInteger(tabId)) return null;
   try {
@@ -267,9 +313,16 @@ async function prepareWorkbook(message) {
 
 chrome.runtime.onMessageExternal.addListener(reply(async (message, sender) => {
   const source = parseUrl(sender.url);
-  if (source?.origin !== APP || ![PATH, RECONCILIATION_PATH, ...BONUS_PATHS].includes(source.pathname) ||
+  const settlement = /^\/app\/liquidaciones\/[1-9][0-9]*$/.test(source?.pathname);
+  if (source?.origin !== APP || (!settlement && ![PATH, RECONCILIATION_PATH, ...BONUS_PATHS].includes(source.pathname)) ||
       sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || sender.tab.incognito) {
     throw new Error("Abrí Digit Laboral en tu sesión autorizada.");
+  }
+  if (settlement) {
+    if (message.type !== "read-settlement-pdf" || message.protocol !== PROTOCOL) {
+      throw new Error("Solo se admite la lectura del PDF de terminación.");
+    }
+    return readFinalPdf();
   }
   if (BONUS_PATHS.includes(source.pathname)) {
     if (message.type === "bonus-ping") return {bonus:true};
@@ -487,6 +540,12 @@ function openPortal(tab) {
   }
   // Remember only the salary tab the operator activates through the toolbar.
   return serialize(async () => {
+    if (isFinalPdf(tab.url)) {
+      await chrome.storage.session.set({[FINAL_TAB]:{id:tab.id, url:tab.url, expiresAt:Date.now()+120000}});
+      await chrome.action.setBadgeText({tabId:tab.id, text:"PDF"});
+      await chrome.action.setTitle({tabId:tab.id, title:"En Digit, elegí Traer PDF de REOP dentro de la liquidación final."});
+      return;
+    }
     if (!isSalaryPage(tab.url)) return transferBonus(tab);
     const pending = await readPending();
     await chrome.storage.session.set({[PORTAL_TAB]: tab.id});
@@ -594,6 +653,9 @@ chrome.alarms.onAlarm.addListener(alarm => {
 
 function clearForTab(tabId, removed = false) {
   serialize(async () => {
+    if ((await chrome.storage.session.get(FINAL_TAB))[FINAL_TAB]?.id === tabId) {
+      await chrome.storage.session.remove(FINAL_TAB);
+    }
     const bonus=(await chrome.storage.session.get(BONUS_STATE))[BONUS_STATE];
     if (bonus?.sourceTab===tabId) await chrome.storage.session.remove(BONUS_STATE);
     const pending = await readPending();

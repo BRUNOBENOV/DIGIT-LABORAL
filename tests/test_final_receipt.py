@@ -128,32 +128,49 @@ def test_saved_preview_report_download_and_tenant_guard(web_case, monkeypatch):
     assert client.get(url + "/recibo.pdf").status_code == 404
 
 
-def synthetic_receipt(result, url=URL, doc_number="1000001"):
+def synthetic_receipt(result, url=URL, doc_number="1000001", *, swapped=False, copies=2, second=None, extra=False):
+    from app.settlement_receipt_pdf import LABELS
+
+    def money(n):
+        return f"{n:,}".replace(",", ".")
+
     with fitz.open() as doc:
-        for _ in range(2):
+        for i in range(copies):
             page = doc.new_page()
-            amounts = [result[k] for k in ("gross", "discounts", "net")]
-            amounts += [r["amount"] for key in ("earnings", "deductions") for r in result[key]]
+            entries = [r for k in ("earnings", "deductions") for r in result[k]]
+            amounts = [row["amount"] for row in entries]
+            if swapped:
+                amounts[0], amounts[1] = amounts[1], amounts[0]
             text = [
                 "MINISTERIO DE TRABAJO",
                 "LIQUIDACION FINAL DE HABERES",
                 REFERENCE,
+                "COPIA" if i else "ORIGINAL",
                 "EMPLEADOR",
                 "80000001-0",
-                doc_number,
-                "27 de septiembre de 2026",
-                *map(str, amounts),
+                "Persona sintetica " + doc_number,
+                "27 de septiembre de 2026 Efectivo 7",
+                "CONCEPTO INGRESO EGRESO",
+                *[f"{LABELS.get(r['label'], r['label'])} {money(n)}" for r, n in zip(entries, amounts)],
+                "TOTAL INGRESO " + money(result["gross"]),
+                "TOTAL EGRESO " + money(result["discounts"]),
+                "TOTAL A COBRAR " + money(result["net"]),
             ]
             page.insert_text((40, 50), "\n".join(text))
             image = BytesIO()
-            qrcode.make(url).save(image, format="PNG")
+            qrcode.make(second if second and i else url).save(image, format="PNG")
             page.insert_image(fitz.Rect(335, 300, 475, 440), stream=image.getvalue())
+            if extra:
+                image = BytesIO()
+                qrcode.make("https://example.invalid/other").save(image, format="PNG")
+                page.insert_image(fitz.Rect(40, 300, 180, 440), stream=image.getvalue())
         return doc.tobytes()
 
 
-def test_document_qr_requires_link_digest_and_scope(web_case):
+def test_document_qr_requires_link_digest_and_scope(web_case, monkeypatch):
     client, db, _, company, employee, other = web_case
     item, url, _ = save(web_case)
+    monkeypatch.setattr("app.settlement_portal.check_portal", lambda *args: "verified")
     result = json.loads(item.result_json)
     original = synthetic_receipt(result)
     doc = Document(
@@ -176,10 +193,12 @@ def test_document_qr_requires_link_digest_and_scope(web_case):
         }
         item.result_json = json.dumps(result)
         db.commit()
-        with fitz.open(stream=client.get(url + "/recibo.pdf?vista=1").content, filetype="pdf") as pdf:
+        with fitz.open(stream=client.get(url + "/recibo.pdf?vista=1&digit=1").content, filetype="pdf") as pdf:
             return [[x.get("uri") for x in page.get_links()] for page in pdf]
 
     assert link(original) == [[URL], [URL]]
+    assert client.get(url + "/recibo.pdf?vista=1").content == original
+    assert client.get(url + "/recibo.pdf").content == original
     assert f"/app/documents/{doc.id}/download" in client.get(url).text
     assert link(original + b" ", True) == [[], []]
     assert link(synthetic_receipt(dict(result, net=result["net"] + 1))) == [[], []]
@@ -187,6 +206,10 @@ def test_document_qr_requires_link_digest_and_scope(web_case):
     assert link(synthetic_receipt(result, doc_number="1000002")) == [[], []]
     assert link(synthetic_receipt(result, url=URL.replace("m=24", "m=19"))) == [[], []]
     assert link(synthetic_receipt(result, url=URL.replace("regobpat.mtess.gov.py", "example.invalid"))) == [[], []]
+    assert link(synthetic_receipt(result, swapped=True)) == [[], []]
+    assert link(synthetic_receipt(result, copies=1)) == [[], []]
+    assert link(synthetic_receipt(result, second=URL + "X")) == [[], []]
+    assert link(synthetic_receipt(result, extra=True)) == [[], []]
     doc.employee_id = other.id
     assert link(original) == [[], []]
     assert "Descargar original REOP" not in client.get(url).text
@@ -244,3 +267,139 @@ def test_save_with_existing_pdf_pins_only_verified_reference(web_case):
     assert saved["settlement_reop_provenance"] == {"document_id": doc.id, "sha256": sha256(original).hexdigest()}
     assert REFERENCE not in client.get(response.headers["location"] + "/copiar").text
     core._revalidate_calculation_before_approval(item, db)
+
+
+def portal_page(receipt=REFERENCE, employer="1.234", day="2026-09-27"):
+    return (
+        f"<html><head><title>Datos válidos</title></head><body><h1>✅ Datos válidos</h1>"
+        f"<b>Nro. Liquidación Terminación:</b> {receipt} <br>"
+        f"<b>Número Patronal:</b> {employer} <br><b>Período Año:</b> {day}</body></html>"
+    )
+
+
+def test_public_check_only_confirms_one_reference_employer_and_date(monkeypatch):
+    from app import settlement_portal as service
+
+    service._status.cache_clear()
+    calls = []
+
+    def lookup(ref):
+        calls.append(ref)
+        return portal_page()
+
+    monkeypatch.setattr(service, "_download", lookup)
+
+    def verify(url=URL, number="1234", day="2026-09-27"):
+        return service.check_portal(url, number, day)
+
+    assert verify(URL.replace("m=24", "m=19")) == "missing"
+    assert verify(URL.replace("mtess.gov.py", "mtess.gov.py.example.invalid")) == "missing"
+    assert verify(URL + "&x=1") == "missing"
+    assert verify(number="") == "no_employer" and not calls
+    assert verify() == verify() == "verified" and calls == [REFERENCE]
+    assert verify(number="1334") == "conflict"
+    assert verify(day="2026-09-28") == "conflict"
+    assert verify(URL.upper().replace("HTTPS://", "https://")) == "missing"
+    assert verify(URL.replace("synthetic", "Synthetic")) == "conflict"
+    for html, expected in [
+        ("<html>Ingresar</html>", "unavailable"),
+        ("<h1>Datos inválidos</h1>", "conflict"),
+        (portal_page() * 2, "conflict"),
+        ("<script>" + portal_page() + "</script>", "unavailable"),
+        (portal_page() + " Anulado", "conflict"),
+    ]:
+        assert service.compare_portal(html, REFERENCE, "1234", "2026-09-27") == expected
+
+    def timeout(_):
+        raise TimeoutError
+
+    monkeypatch.setattr(service, "_download", timeout)
+    service._status.cache_clear()
+    assert verify() == "unavailable"
+    service._status.cache_clear()
+
+
+def test_import_final_reop_after_save_is_immutable_and_scoped(web_case, monkeypatch):
+    client, db, box, company, employee, other = web_case
+    item, url, data = save(web_case)
+    original = synthetic_receipt(json.loads(item.result_json))
+    before = (item.input_json, item.result_json, item.status, item.amount)
+
+    def post(raw=original, csrf=True):
+        return client.post(
+            url + "/reop-original",
+            files={"file": ("terminacion.pdf", raw, "application/pdf")},
+            headers={"X-CSRF-Token": data["csrf_token"]} if csrf else {},
+            follow_redirects=False,
+        )
+
+    assert post(csrf=False).status_code == 403
+    assert post(b"no pdf").status_code == 422
+    assert post(b"%PDF" + b"x" * 2097152).status_code == 413
+    assert post(synthetic_receipt(json.loads(item.result_json), doc_number="1000002")).status_code == 422
+    assert client.get(url + "/reop-estado").json()["status"] == "missing"
+    assert "Traer PDF de REOP" in client.get(url).text
+    state = ["conflict"]
+    monkeypatch.setattr("app.settlement_portal.check_portal", lambda *args: state[0])
+    assert post().status_code == 409 and db.query(Document).count() == 0
+    state[0] = "verified"
+    assert post().status_code == 303
+    assert post().status_code == 303 and db.query(Document).count() == 1
+    assert post(original + b"\n").status_code == 409
+    db.refresh(item)
+    assert (item.input_json, item.result_json, item.status, item.amount) == before
+    assert client.get(url + "/reop-estado").json()["status"] == "verified"
+    assert client.get(url + "/recibo.pdf").content == original
+    assert client.get(url + "/recibo.pdf?vista=1").content == original
+    assert "Consultar QR en REOP" in client.get(url).text
+    state[0] = "unavailable"
+    assert client.get(url + "/recibo.pdf").content == original
+    offline = client.get(url + "/recibo.pdf?digit=1")
+    assert offline.headers["x-reop-status"] == "unavailable"
+    assert b"qr_consultor" not in offline.content
+    state[0] = "conflict"
+    response = client.get(url + "/recibo.pdf")
+    assert response.headers["x-receipt-source"] == "Digit"
+    assert b"qr_consultor" not in response.content
+    state[0] = "verified"
+    doc = db.query(Document).one()
+    doc.content_bytes = original + b"\n"
+    db.commit()
+    assert client.get(url + "/recibo.pdf").headers["x-receipt-source"] == "Digit"
+    box["user"].studio_id = other.company.studio_id
+    assert post().status_code == 404
+    assert client.get(url + "/reop-estado").status_code == 404
+
+
+def test_automatic_unique_pdf_and_draft_preview(web_case, monkeypatch):
+    client, db, box, company, employee, other = web_case
+    data = inputs(company_id=str(company.id), employee_id=str(employee.id), reference="", csrf_token=token(client))
+    original = synthetic_receipt(calculate(data))
+
+    def archive(worker, number):
+        d = Document(
+            company_id=worker.company_id,
+            employee_id=worker.id,
+            stored_name=f"d/{number}.pdf",
+            title="Liquidación final",
+            original_name="Terminacion.pdf",
+            content_type="application/pdf",
+            content_bytes=original,
+        )
+        db.add(d)
+        db.commit()
+        return d
+
+    monkeypatch.setattr("app.settlement_portal.check_portal", lambda *args: "verified")
+    archive(other, 1)
+    preview = "/app/liquidaciones/exportar/recibo"
+    assert client.post(preview, data=data).headers["x-receipt-source"] == "Digit"
+    local = archive(employee, 2)
+    assert client.post(preview, data=data).content == original
+    assert db.query(CalculationRecord).count() == 0
+    assert client.post("/app/liquidaciones/guardar", data=data, follow_redirects=False).status_code == 303
+    item = db.query(CalculationRecord).one()
+    assert json.loads(item.result_json)["settlement_reop_provenance"]["document_id"] == local.id
+    archive(employee, 3)
+    assert client.post(preview, data=data).headers["x-receipt-source"] == "Digit"
+    assert client.post(preview, data=dict(data, settlement_receipt_id=str(local.id))).content == original
