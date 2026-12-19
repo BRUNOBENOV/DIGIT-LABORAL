@@ -217,6 +217,9 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                     ("pieces_or_tasks_display", (482, 253, 574, 303)),
                 ]:
                     _put(page, model.get(key) or "No registrado", box, size=10, center=True)
+                if model.get("payroll_calendar_preview"):
+                    # A visible mark on every page prevents mistaking a forecast for attendance evidence.
+                    _put(page, "PROVISORIO · ASISTENCIA Y PAGO NO CONFIRMADOS", (155, 29, 574, 45), size=9, color=RED, bold=True)
                 if len(pages) > 1:
                     _put(page, f"Pág. {page_number}/{len(pages)}", (500,84,570,100),
                          size=8,color=WHITE,bold=True)

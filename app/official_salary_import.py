@@ -431,10 +431,16 @@ def prepare_import(db: Session, company, period: str, authority: str, *,
                     # Approved-source preflight already emits this same issue
                     # with the calculation ID and worker context.
                     err.append("faltan horas ordinarias efectivamente trabajadas")
+                pieces = getattr(detail, "pieces_or_tasks", None)
+                if pieces is None:
+                    pieces = 0
+                if type(pieces) is not int or not 0 <= pieces <= 100_000_000:
+                    err.append("cantidad de piezas o tareas guardada fuera del rango válido")
+                    pieces = 0
                 # Las 32 columnas corresponden a la plantilla proporcionada por el usuario.
                 continue_row = [
                     patronal, ci, dstart, dend, int(row_payment) if row_payment in REOP_PAYMENT_LABELS else 0,
-                    confirmed_paid if confirmed_paid is not None else getattr(detail, "days_reop", days), 0,
+                    confirmed_paid if confirmed_paid is not None else getattr(detail, "days_reop", days), pieces,
                     int(hours) if hours == int(hours) else float(hours),
                     int(extra_hours.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),  # Solo cantidad REOP; importes guardados intactos.
                     line.base_salary, line.commissions, overtime_day,
