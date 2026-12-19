@@ -577,7 +577,12 @@ def approved_salary_records(db: Session, company, period: str, *, authority: str
         if authority == "REOP" and getattr(line, "vacation_split", None):
             days_reop = line.vacation_split["salary_days"]
         days_rei = days_paid if days_paid is not None else days
+        pieces_raw = supplementary.get("pieces_or_tasks")
+        pieces = _whole(pieces_raw if pieces_raw not in (None, "") else 0, "piezas o tareas REOP", item_errors)
+        if pieces > 100_000_000:
+            item_errors.append("cantidad de piezas o tareas fuera de rango")
         detail = SimpleNamespace(
+            pieces_or_tasks=pieces,
             days_worked=days, days_reop=days_reop, days_rei=days_rei,
             days_paid=days_paid, pay_basis=pay_basis, hours_worked=hours,
             period_start=p_start, period_end=p_end,

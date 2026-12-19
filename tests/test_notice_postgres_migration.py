@@ -28,7 +28,8 @@ def test_postgres_notice_migration_fresh_upgrade_and_read_only_rls():
 
     def verify():
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0034_collective_rectifications"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0035_payroll_pieces"
+            assert connection.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='payroll_compliance_details' AND column_name='pieces_or_tasks'")) == "YES"
             assert connection.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='payroll_compliance_details' AND column_name='days_paid'")) == "YES"
             assert connection.scalar(text("""
                 SELECT count(*) FROM information_schema.tables

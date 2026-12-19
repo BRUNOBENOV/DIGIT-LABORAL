@@ -1618,7 +1618,10 @@ async def payroll_receipts(payroll_id: int, line_id: int | None = None,
     details = {d.payroll_line_id: d for d in db.scalars(select(PayrollComplianceDetail).where(
         PayrollComplianceDetail.payroll_line_id.in_([line.id for line in lines])))}
     from .salary_report_service import build_payroll_salary_report_model, build_salary_report_pdf
-    models = [build_payroll_salary_report_model(payroll, line, details.get(line.id),
+    # Read-only previews: never persist attendance or replace approved evidence.
+    from .payroll_calendar import receipt_calendar_previews
+    previews = receipt_calendar_previews(db, payroll, lines, details)
+    models = [build_payroll_salary_report_model(payroll, line, details.get(line.id) or previews.get(line.id),
               payroll_result(payroll, line, details.get(line.id))) for line in lines]
     filenames = _payroll_receipt_filenames(lines, models)
     if len(models) == 1:

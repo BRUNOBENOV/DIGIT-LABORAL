@@ -462,3 +462,47 @@ def test_multiyear_law_and_explicit_decrees():
         national_holidays(2027, {"transfers": [(date(2027, 12, 25), date(2027, 12, 27), "Decreto de prueba")]})
     with pytest.raises(ValueError):
         national_holidays(2027, {"extras": [(date(2027, 1, day), "Prueba", "Decreto de prueba") for day in (2, 3, 4, 5)]})
+
+
+def test_draft_receipts_autofill_calendar_without_persisting(web_case):
+    from datetime import date
+    import fitz
+    from app.models import Payroll, PayrollLine, PayrollComplianceDetail
+    from app.payroll_calendar import receipt_calendar_previews
+    client, db, _, company, employee, _ = web_case
+    employee.admission_date = date(2020, 1, 1)
+    employee.payment_frequency = "Mensual"
+    payroll = Payroll(company_id=company.id, period="2026-12")
+    db.add(payroll); db.flush()
+    line = PayrollLine(payroll_id=payroll.id, employee_id=employee.id,
+                       base_salary=1000000, gross=1000000, ips_base=1000000,
+                       ips_rate=9, ips_employee=90000, total_discounts=90000, net=910000)
+    db.add(line); db.commit()
+    p = receipt_calendar_previews(db, payroll, [line], {})[line.id]
+    assert (p.days_worked, p.days_paid, p.hours_worked, p.pieces_or_tasks, p.payment_method) == (24, 30, 192, 0, "Efectivo")
+    response = client.get(f"/app/payrolls/{payroll.id}/recibos.pdf")
+    assert response.status_code == 200, response.text
+    with fitz.open(stream=response.content, filetype="pdf") as doc:
+        for page in doc:
+            assert "PROVISORIO" in page.get_text()
+            assert "192" in page.get_text()
+            assert "Efectivo" in page.get_text()
+    assert db.query(PayrollComplianceDetail).count() == 0
+    assert line.net == 910000
+    employee.status = "Desvinculado"
+    employee.termination_date = None
+    db.commit()
+    assert receipt_calendar_previews(db, payroll, [line], {}) == {}
+
+
+def test_reop_exports_saved_pieces(monkeypatch):
+    from app.official_salary_import import prepare_import
+    from tests.test_official_salary_import import fixture_records
+    company, _, _, detail = fixture_records(monkeypatch)
+    detail.pieces_or_tasks = 12
+    rows, errors = prepare_import(None, company, "2026-10", "REOP", payment_code="auto")
+    assert not errors, errors
+    assert rows[0][6] == 12
+    detail.pieces_or_tasks = -1
+    _, errors = prepare_import(None, company, "2026-10", "REOP", payment_code="auto")
+    assert any("piezas" in error for error in errors)

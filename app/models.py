@@ -971,6 +971,7 @@ class PayrollComplianceDetail(Base):
     payment_method: Mapped[str] = mapped_column(String(60), default="Transferencia")
     days_worked: Mapped[int] = mapped_column(Integer, default=30)
     days_paid: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pieces_or_tasks: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=0)
     hours_worked: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
     night_surcharge: Mapped[int] = mapped_column(Integer, default=0)
     overtime_day: Mapped[int] = mapped_column(Integer, default=0)
