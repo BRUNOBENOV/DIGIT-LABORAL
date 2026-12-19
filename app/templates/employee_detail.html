@@ -25,6 +25,9 @@
 {% set salary_action_label = 'Solicitar cambio salarial' if user.role == 'auxiliar' else 'Cambiar salario' %}
 {% if user.role in ['administrador','contador','auxiliar'] %}<div class="dl"><a class="dl-button dl-payroll-link" href="/app/liquidaciones?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Calcular y emitir una liquidación →</a></div>{% endif %}
 <a class="back-link dark" href="/app/employees">← Volver a funcionarios</a>
+{% if request.query_params.get('rehire_activated') == '1' and employee.status == 'Activo' %}
+<div class="alert success" role="status">Reingreso registrado. Nuevo vínculo activo; historial conservado. Comunicaciones internas preparadas, sin presentación oficial.</div>
+{% endif %}
 {% if request.query_params.get('reactivated') == '1' and employee.status == 'Activo' %}
   <div class="alert success" role="status">Legajo reactivado. El cambio quedó registrado en el historial.</div>
 {% endif %}
@@ -125,7 +128,7 @@
         {% include 'components/employee_reactivate_form.html' %}
       {% endif %}
       {% if employee.status == 'Desvinculado' and employee.company.status != 'Archivada' %}
-        <a class="btn outline full" href="/app/employees/{{ employee.id }}/rehire" style="margin-top:12px">Prevalidar nuevo reingreso</a>
+        <a class="btn outline full" href="/app/employees/{{ employee.id }}/rehire" style="margin-top:12px" title="Prevalidar nuevo reingreso">Registrar reingreso</a>
       {% endif %}
       {% if employee.status == 'Archivado' %}
         <form method="post" action="/app/employees/{{ employee.id }}/restore" style="margin-top:12px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn outline full" type="submit">Restaurar legajo</button></form>
