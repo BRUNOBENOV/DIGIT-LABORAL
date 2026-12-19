@@ -217,6 +217,8 @@ GROUPS = {
             field("vacation_double_confirmed", "Verifiqué la procedencia legal de la compensación doble", "checkbox"),
             field("vacation_double_evidence", "Período causado, vencimiento y respaldo de pago doble", "text", maxlength="300",
                   help="Identificá año adquisitivo, fecha de vencimiento del goce, causa de egreso y documento."),
+            field("proportional_calendar", "Calcular vacaciones proporcionales por fechas", "checkbox",
+                  help="Usa los días transcurridos desde el ingreso o último aniversario sobre los 365 o 366 días del ciclo. Redondea solo el importe final. Confirmá que se adeuda esa fracción."),
             field("proportional_days", "Vacaciones proporcionales por causa imputable al empleador", max="30", step="0.01",
                   help="Art. 221: no confundir con vacaciones causadas en caso de renuncia."),
             field("vacation_minimum_category", "Escala de salario mínimo vacacional", "select", "general_day",

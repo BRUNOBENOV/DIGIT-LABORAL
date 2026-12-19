@@ -40,6 +40,21 @@
     {% if private %}<details class="dl-inline-editor dl-average-disclosure"><summary>Buscar promedio en nóminas cerradas</summary>{% include 'payroll_average_panel.html' %}</details>{% endif %}
   {% elif kind == 'salary' and step.number == 2 %}{{ salary_preview() }}{% endif %}
   {% if step.number == 5 %}
+    {% if private and kind == 'settlement' and company_id and employee_id %}
+    <details class="dl-inline-editor" {% if values.get('settlement_receipt_id') or error_field == 'settlement_receipt_id' %}open{% endif %}>
+      <summary>Vincular recibo REOP y QR (opcional)</summary>
+      <div class="dl-field" data-field="settlement_receipt_id">
+        <label for="f-settlement_receipt_id">PDF del expediente</label>
+        <select id="f-settlement_receipt_id" name="settlement_receipt_id">
+          <option value="">Sin vincular</option>
+          {% for doc in settlement_pdfs %}
+          <option value="{{ doc.id }}" {% if doc.id|string == values.get('settlement_receipt_id')|string %}selected{% endif %}>{{ doc.title }} · {{ doc.original_name }}</option>
+          {% endfor %}
+        </select>
+        <small>Al guardar, se cotejarán los datos y el QR del PDF. Para añadir un original, subilo a <a href="/app/documents?company_id={{ company_id }}&amp;employee_id={{ employee_id }}" target="_blank" rel="noopener">Documentos</a> antes de iniciar la carga.</small>
+      </div>
+    </details>
+    {% endif %}
     {% if result %}<button type="button" class="dl-button dl-outline" data-open-document data-result-action>Ver documento completo</button>{% elif kind == 'settlement' %}<p class="dl-caption">El documento se habilita al calcular.</p>{% endif %}
   {% endif %}
   </div>

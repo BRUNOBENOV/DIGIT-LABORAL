@@ -39,7 +39,7 @@
     }
     return planned;
   }
-  const vacationDaysEntered = () => ["pending_days","double_days","proportional_days"].some(name => String(form.elements.namedItem(name)?.value || "").trim() !== "");
+  const vacationDaysEntered = () => form.elements.namedItem("proportional_calendar")?.checked || ["pending_days","double_days","proportional_days"].some(name => String(form.elements.namedItem(name)?.value || "").trim() !== "");
   let timer, controller, sequence = 0, pendingField = "", printWasOpen = false;
   let knownProjection = null, knownAnnual = null, completeSummary = panel.dataset.hasResult === "true";
   const showKnownProjection = () => {

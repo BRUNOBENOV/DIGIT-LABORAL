@@ -22,13 +22,14 @@ function element(value = '') {
 
 function workbench() {
   const form = element(), panel = element();
+  form.dispatchEvent = event => form.notify(event.type, event);
   const names = {
     kind: 'settlement', company_id: '1', employee_id: '2', pay_basis: 'monthly',
     reason: 'dismissal', severance_regime: 'ordinary', settlement_preset_version: '2',
     start_date: '2023-01-13', end_date: '2026-11-21', notice_served: '0',
     salary: '3044000', average_salary: '3044000', average_from_salary: 'on',
     average_salary_reviewed: '', average_origin: 'manual', average_payroll_fingerprint: '',
-    average_payroll_reviewed: '', pending_days: '', double_days: '', proportional_days: '10',
+    average_payroll_reviewed: '', pending_days: '', double_days: '', proportional_calendar: '', proportional_days: '10',
   };
   const fields = {};
   for (const [name, value] of Object.entries(names)) {
@@ -93,4 +94,19 @@ test('cambiar el intervalo descarta el promedio aplicado desde nóminas y muestr
   assert.match(views['[data-average-status]'].textContent, /22\/05\/2026 al 21\/11\/2026/);
   assert.equal(views['[data-average-coverage]'].textContent, '0 de 7');
   assert.equal(views['[data-average-apply]'].disabled, true);
+});
+
+test('el cálculo por fechas no envía días manuales ni se traslada a una renuncia', () => {
+  const {fields, input} = workbench();
+  fields.proportional_calendar.checked = true;
+  input('proportional_calendar', 'on');
+  assert.equal(fields.proportional_days.disabled, true);
+  fields.proportional_calendar.checked = false;
+  input('proportional_calendar', 'on');
+  assert.equal(fields.proportional_days.disabled, false);
+  assert.equal(fields.proportional_days.value, '10');
+  fields.proportional_calendar.checked = true;
+  input('reason', 'resignation');
+  assert.equal(fields.proportional_calendar.checked, false);
+  assert.equal(fields.proportional_calendar.disabled, true);
 });

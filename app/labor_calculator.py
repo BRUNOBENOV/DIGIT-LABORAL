@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from .labor_wage_rules import minimum_wage_for_period
 from .settlement_presets import settlement_defaults
 
-VERSION = "2026.11.30"
+VERSION = "2026.12.18"
 SOURCE = "Centro laboral"
 TITLES = {"salary": "Liquidación de salario", "settlement": "Liquidación de haberes",
           "aguinaldo": "Aguinaldo", "vacation": "Vacaciones", "hours": "Horas y recargos"}
@@ -897,8 +897,26 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
         simple = number(data, "pending_days", "vacaciones causadas pendientes", maximum="365", decimals=2)
         double = number(data, "double_days", "vacaciones pendientes dobles", maximum="365", decimals=2)
         proportional = number(data, "proportional_days", "vacaciones proporcionales", maximum="30", decimals=2)
+        # A separate, opt-in calculation. Keep the original manual day count
+        # reproducible and never combine it with a computed fraction.
+        calendar_fraction = checked(data, "proportional_calendar")
+        if calendar_fraction:
+            if reason not in {"dismissal", "worker_justified"}:
+                raise CalculationError("Revisá la causal antes de calcular vacaciones proporcionales por fechas.", "proportional_calendar")
+            if proportional:
+                raise CalculationError("Elegí el cálculo por fechas o los días manuales, sin combinar ambos.", "proportional_days")
+            elapsed_years = completed_years(start, end)
+            anchor = anniversary(start, elapsed_years)
+            following = anniversary(start, elapsed_years + 1)
+            elapsed = (end - anchor).days
+            cycle = (following - anchor).days
+            entitlement = vacation_days(start, following)
+            proportional = Decimal(entitlement * elapsed) / cycle
+            factor = f"{entitlement} × {elapsed}/{cycle}"
+            fact("Vacaciones proporcionales por fechas",
+                 f"{anchor:%d/%m/%Y} al {end:%d/%m/%Y} · {factor} días")
         vacation_balances = {"pending_days": "causadas simples", "double_days": "causadas dobles"}
-        if reason in {"dismissal", "worker_justified"}:
+        if reason in {"dismissal", "worker_justified"} and not calendar_fraction:
             vacation_balances["proportional_days"] = "proporcionales"
         missing_balances = [label for key, label in vacation_balances.items() if not str(data.get(key, "")).strip()]
         if missing_balances:
@@ -951,7 +969,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             f"Gs. {vacation_base:.4f} × {double} × 2",
             "Art. 221; doble compensación con causal y vencimiento documentados")
         add("Vacaciones proporcionales", vacation_base * proportional,
-            f"Gs. {vacation_base:.4f} × {proportional}",
+            f"Gs. {vacation_base:.4f} × {factor if calendar_fraction else proportional}",
             "Art. 221; extinción por causa imputable al empleador")
         if double:
             result["notes"].append("Fundamento de pago doble verificado: " + clean(data.get("vacation_double_evidence"), 300))
@@ -962,7 +980,7 @@ def calculate(data, *, judicial_evidence_verified=False, recognized_start=None):
             )
         fact("Escala anual orientativa", f"{vacation_days(start, end)} días hábiles")
         result["notes"].append(
-            "Los días de vacaciones causadas, dobles y proporcionales se ingresan por separado. "
+            "Las vacaciones causadas, dobles y proporcionales se liquidan por separado. "
             "La renuncia no elimina vacaciones ya causadas (art. 221), pero no genera por sí sola proporcionales. "
             "El historial de períodos y pagos debe conciliarse; no se deducen saldos automáticamente de eventos sin revisar."
         )

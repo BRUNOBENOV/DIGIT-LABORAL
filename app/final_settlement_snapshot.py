@@ -56,6 +56,7 @@ def settlement_document(db,item):
                 raise ValueError("El procedimiento pagado carece de respaldo o importe coincidente.")
             details["payment_amount"]=workflow.payment_amount
             details["payment_date"]=workflow.payment_date.strftime("%d/%m/%Y")
+            details["payment_method"]=workflow.payment_method
     elif state in APPROVED and not raw.get("partial"):
         details["approved_amount"]=item.amount
     details["state"]=state
