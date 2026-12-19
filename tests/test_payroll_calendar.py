@@ -500,9 +500,9 @@ def test_reop_exports_saved_pieces(monkeypatch):
     from tests.test_official_salary_import import fixture_records
     company, _, _, detail = fixture_records(monkeypatch)
     detail.pieces_or_tasks = 12
-    rows, errors = prepare_import(None, company, "2026-02", "REOP", payment_code="auto")
+    rows, errors = prepare_import(None, company, "2026-10", "REOP", payment_code="auto")
     assert not errors, errors
     assert rows[0][6] == 12
     detail.pieces_or_tasks = -1
-    _, errors = prepare_import(None, company, "2026-02", "REOP", payment_code="auto")
+    _, errors = prepare_import(None, company, "2026-10", "REOP", payment_code="auto")
     assert any("piezas" in error for error in errors)
