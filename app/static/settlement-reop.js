@@ -51,12 +51,12 @@
       if (portal) body.set('file', await fromChrome());
       if (body.get('file').size > 2097152) throw new Error('El PDF supera 2 MB.');
       message.textContent = 'Cotejando original, copia y consulta del MTESS…';
-      const response = await fetch(form.action, {method:'POST',body,cache:'no-store'});
+      const response = await fetch(form.action, {method:'POST',body,cache:'no-store',headers:{Accept:'application/json'}});
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(typeof error.detail === 'string' ? error.detail : 'No se pudo vincular el archivo. Revisá el PDF.');
+        throw new Error(typeof result.detail === 'string' ? result.detail : 'No se pudo vincular el archivo. Revisá el PDF.');
       }
-      if (!response.redirected || new URL(response.url).pathname !== base) {
+      if (!result.linked) {
         throw new Error('Volvé a abrir la liquidación y verificá tu sesión.');
       }
       location.reload();

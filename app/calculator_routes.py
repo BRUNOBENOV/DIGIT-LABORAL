@@ -1239,7 +1239,7 @@ def settlement_reop_status(record_id: int, user: User = Depends(core.require_use
 
 
 @router.post("/app/liquidaciones/{record_id}/reop-original")
-def import_settlement_reop(record_id: int, file: UploadFile = File(...),
+def import_settlement_reop(request: Request, record_id: int, file: UploadFile = File(...),
                            user: User = Depends(core.require_roles("administrador", "contador", "auxiliar")),
                            db: Session = Depends(core.get_db)):
     from .settlement_receipt import attach_original
@@ -1252,6 +1252,8 @@ def import_settlement_reop(record_id: int, file: UploadFile = File(...),
     if file.content_type != "application/pdf" or not content.startswith(b"%PDF"):
         raise HTTPException(422, "Seleccioná el PDF original emitido por REOP.")
     attach_original(db, item, result, content, user)
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"linked": True}, headers=HEADERS)
     return RedirectResponse(f"/app/liquidaciones/{item.id}#recibo-reop", status_code=303)
 
 

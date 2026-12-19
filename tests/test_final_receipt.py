@@ -338,12 +338,20 @@ def test_import_final_reop_after_save_is_immutable_and_scoped(web_case, monkeypa
     assert post(b"%PDF" + b"x" * 2097152).status_code == 413
     assert post(synthetic_receipt(json.loads(item.result_json), doc_number="1000002")).status_code == 422
     assert client.get(url + "/reop-estado").json()["status"] == "missing"
-    assert "Traer PDF de REOP" in client.get(url).text
+    screen = client.get(url).text
+    assert "Traer PDF de REOP" in screen
+    # v20.js registers a global submit handler before the file importer.
+    assert 'data-keep-enabled="1">Verificar y vincular PDF' in screen
     state = ["conflict"]
     monkeypatch.setattr("app.settlement_portal.check_portal", lambda *args: state[0])
     assert post().status_code == 409 and db.query(Document).count() == 0
     state[0] = "verified"
-    assert post().status_code == 303
+    response = client.post(
+        url + "/reop-original",
+        files={"file": ("terminacion.pdf", original, "application/pdf")},
+        headers={"X-CSRF-Token": data["csrf_token"], "Accept": "application/json"},
+    )
+    assert response.status_code == 200 and response.json() == {"linked": True}
     assert post().status_code == 303 and db.query(Document).count() == 1
     assert post(original + b"\n").status_code == 409
     db.refresh(item)
