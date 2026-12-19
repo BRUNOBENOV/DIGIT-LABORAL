@@ -11,6 +11,14 @@ from .aguinaldo_receipt_service import AGUINALDO_CALC_TYPES, receipt_model
 from .official_salary_import import _patronal
 
 
+def normalized_patronal(value):
+    """Accept numeric patronales with conventional thousands separators only."""
+    value = str(value or "").strip()
+    if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+", value):
+        return value.replace(".", "")
+    return value
+
+
 def prepare_rows(db, company, year, today, employee_id=None):
     annual = select(Aguinaldo, Employee).join(Employee, Employee.id == Aguinaldo.employee_id).where(
         Employee.company_id == company.id, Aguinaldo.year == year)
@@ -30,7 +38,7 @@ def prepare_rows(db, company, year, today, employee_id=None):
     for kind,item,employee in records:
         detail = payments.get((kind,item.id,employee.id))
         model = receipt_model(item, employee, company, kind, detail)
-        patronal = _patronal(db, company, employee, "REOP")
+        patronal = normalized_patronal(_patronal(db, company, employee, "REOP"))
         ci = str(employee.document_number or "").strip()
         issues = []
         if model["status"] not in {"Aprobado","Pagado"}:
@@ -75,6 +83,7 @@ def fill_template(raw, rows, patronal, year):
         "patronal": {"numero patronal","nro patronal","patronal"},
         "year": {"ano","ejercicio","periodo","ano del periodo"},
         "name": {"empleado","trabajador","nombre y apellido","nombres y apellidos"},
+        "payment": {"forma de pago","medio de pago","forma pago","medio pago"},
     }
     mapping={alias:key for key,labels in aliases.items() for alias in labels}
     if not rows or not all(r["ready"] and r["patronal"]==patronal for r in rows):
@@ -116,6 +125,10 @@ def fill_template(raw, rows, patronal, year):
     for i,row in enumerate(rows,header+1):
         values={"ci":row["employee_ci"],"date":row["payment_date"],"amount":row["amount"],
                 "patronal":patronal,"year":year,"name":row["employee_name"]}
+        if "payment" in columns:
+            if row.get("payment_method") != "Efectivo":
+                raise ValueError("Código REOP de forma de pago no homologado; revisá el medio antes de exportar.")
+            values["payment"] = 1
         for field,col in columns.items():
             cell=sheet.cell(i,col)
             cell.value=values[field]
