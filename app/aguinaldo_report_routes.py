@@ -140,6 +140,39 @@ def aguinaldo_reop_excel(
         headers={"Content-Disposition":f'attachment; filename="Aguinaldo-{patronal}-{year}.xlsx"',"Cache-Control":"private, no-store"})
 
 
+@router.post(BASE + "/reop/import")
+def aguinaldo_import_xlsx(
+    company_id: Annotated[int, Form()], year: Annotated[int, Form()],
+    spreadsheet: UploadFile = File(...),
+    assume_cash: Annotated[str, Form()] = "",
+    confirm: Annotated[str, Form()] = "",
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .aguinaldo_xlsx_import import parse_bonus_xlsx, import_bonus_drafts
+    company = db.get(Company, company_id)
+    if not company or company.id not in core.company_ids_for_user(db,user):
+        raise HTTPException(404, "Empresa no encontrada.")
+    today = core.current_paraguay_date()
+    if not 1900 <= year <= today.year or confirm != "yes":
+        raise HTTPException(422, "Confirmá la carga como borradores y revisá el ejercicio.")
+    try:
+        if not (spreadsheet.filename or "").lower().endswith(".xlsx"):
+            raise ValueError("Seleccioná una planilla XLSX.")
+        rows = parse_bonus_xlsx(spreadsheet.file.read(2_000_001), year, today, assume_cash == "yes")
+        ids, warnings = import_bonus_drafts(db, company, rows, year, user.email)
+        core.write_audit(db, user, "importar_aguinaldos_xlsx", "aguinaldo", str(company.id),
+            json.dumps({"year": year, "ids": ids, "warnings": warnings}, ensure_ascii=False))
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from None
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "El lote entró en conflicto con registros existentes; no se guardó.") from None
+    return RedirectResponse(f"{BASE}/reop?company_id={company.id}&year={year}&imported={len(ids)}&warnings={warnings}", status_code=303)
+
+
 @router.get(BASE + "/{source_kind}/{record_id}")
 def aguinaldo_report_detail(
     source_kind: str, record_id: int, request: Request,

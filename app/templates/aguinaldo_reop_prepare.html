@@ -49,6 +49,24 @@
   <p><a href="/app/compliance/reop-assistant.zip">Instalar o actualizar asistente REOP {{ reop_assistant_version }}</a></p>
   <p>Preparación local: la comunicación aún no fue presentada ni cotejada con el portal. Verificá la patronal y los registros ya comunicados antes de cargar.</p>
 </div>
+{% if request.query_params.get("imported") %}
+<div class="panel" role="status">Importación terminada: {{ request.query_params.get("imported") }} borradores. Casos de egreso para revisión: {{ request.query_params.get("warnings", "0") }}. Revisá los registros antes de aprobar y comunicar.</div>
+{% endif %}
+{% if not employee_id and user.role in ["administrador","contador"] %}
+<section class="panel">
+  <h2>Importar aguinaldos desde Excel</h2>
+  <form method="post" enctype="multipart/form-data" action="/app/reports/liquidaciones-aguinaldo/reop/import" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="company_id" value="{{ company.id }}">
+    <input type="hidden" name="year" value="{{ year }}">
+    <label>Planilla de aguinaldos (.xlsx)<input type="file" name="spreadsheet" accept=".xlsx" required></label>
+    <label><input type="checkbox" name="assume_cash" value="yes"> Si falta la forma de pago, confirmar Efectivo (1)</label>
+    <label><input type="checkbox" name="confirm" value="yes" required> Registrar como borradores, sin aprobar ni comunicar</label>
+    <div class="form-actions"><button class="btn primary" type="submit">Validar e importar lote</button></div>
+    <small>Se cotejan cédulas, patronales, fechas, importes y duplicados. Un error impide guardar todo el lote. Los egresos requieren revisión de su liquidación final.</small>
+  </form>
+</section>
+{% endif %}
 {% for patronal,rows in groups.items() %}
 <section class="panel">
   <h2>Patronal {{ patronal or 'sin registrar' }}</h2>
