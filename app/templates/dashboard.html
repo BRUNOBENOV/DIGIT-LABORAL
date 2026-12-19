@@ -8,8 +8,11 @@
 /* Scoped to accounting home: do not change other workspaces. */
 .home-operational{--home-ink:#17304f;--home-blue:#2454af;--home-border:#dce5f0;display:grid;gap:16px}
 .home-operational .home-welcome{background:transparent!important;border:0!important;box-shadow:none!important;padding:8px 0!important}
-.home-operational .home-welcome h1{font-size:clamp(1.65rem,2.5vw,2.1rem)!important;letter-spacing:-.035em;line-height:1.18;color:var(--home-ink)}
-.home-operational .home-quick-work{margin:0;gap:12px}
+.home-operational .home-welcome h1{font-size:clamp(1.6rem,2.5vw,2rem)!important;letter-spacing:-.035em;line-height:1.18;color:var(--home-ink)}
+.home-operational .home-quick-work{margin:0;gap:10px}
+.home-operational .home-quick-work>a:hover{border-color:#a8bfe6;background:#f5f8ff;box-shadow:0 4px 12px #17304f0a}
+.home-operational .home-welcome-actions .btn{min-height:36px}
+.home-operational .home-quick-work>a:focus-visible{outline:2px solid #2454af;outline-offset:3px}
 .home-operational .home-quick-work>a{display:flex!important;align-items:center;gap:12px;padding:14px!important;min-height:65px;border-radius:12px;box-shadow:0 2px 8px #17304f08}
 .home-operational .home-quick-work>a b{font-size:.9rem!important;flex:1}
 .home-operational .home-quick-work>a span{flex:none}
@@ -54,7 +57,7 @@
   <section class="home-welcome">
     <div class="home-welcome-copy">{% if monthly_work is none %}<span class="eyebrow">Digit Laboral / Inicio</span>{% endif %}
       <h1>{% if is_company %}Mi empresa{% elif is_lawyer %}Espacio jurídico{% else %}Centro de operaciones laborales{% endif %}</h1>
-      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Control mensual de empresas y salarios.{% endif %}</p>
+      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Gestioná salarios, nóminas y obligaciones desde un solo lugar.{% endif %}</p>
     </div>
     <div class="home-welcome-actions"><a class="btn outline" href="/app/guia">Guía de uso</a>
       {% if is_company %}<a class="btn primary" href="/app/requests">+ Nueva solicitud</a>{% elif is_lawyer %}<a class="btn primary" href="/app/requests?assigned_filter=mine">Mis trámites asignados</a>{% elif user.role in ['administrador', 'contador'] %}<a class="btn primary" href="/app/companies?open=companyModal">+ Nueva empresa</a>{% else %}<a class="btn primary" href="/app/employees?open=employeeModal">+ Nuevo funcionario</a>{% endif %}
@@ -74,7 +77,7 @@
   </nav>
   {% include 'monthly_dashboard.html' %}
   {% endif %}
-  {% if monthly_work is not none %}<details class="dl-compact-section"><summary>Resumen del estudio</summary>{% endif %}
+  {% if monthly_work is not none %}<details class="dl-compact-section"><summary>Resumen general del estudio</summary>{% endif %}
   <section class="home-stat-grid" aria-label="Resumen del espacio">
     {% if is_company %}
       <a class="home-stat" href="/app/companies"><span>Mi empresa</span><b>{{ companies_count }}</b><small>Expediente vinculado</small><i>↗</i></a>
