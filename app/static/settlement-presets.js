@@ -32,6 +32,13 @@
   };
   const sync = () => {
     const inactive = noIndemnity() && regime.value !== "stability_double";
+    const calendar = field("proportional_calendar"), days = field("proportional_days");
+    if (calendar && days) {
+      calendar.disabled = !["dismissal", "worker_justified"].includes(reason.value);
+      if (calendar.disabled) calendar.checked = false;
+      days.disabled = calendar.checked;
+      days.closest?.(".dl-field")?.toggleAttribute("hidden", days.disabled);
+    }
     const daily = field("pay_basis")?.value === "daily";
     average.disabled = inactive || daily;
     for (const name of ["indemnity_daily_base","indemnity_daily_evidence"]) {

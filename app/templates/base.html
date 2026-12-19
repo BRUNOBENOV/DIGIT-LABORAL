@@ -211,10 +211,10 @@
 <script src="{{ url_for('static', path='v24.js') }}?v={{ app_version }}-vac-anniversary1"></script>
 {% if active_path.startswith('/app/vacations') %}<script src="{{ url_for('static', path='vacations-workspace-2693.js') }}?v={{ app_version }}-vac-used-days2" defer></script>{% endif %}
 <script src="{{ url_for('static', path='labor-suite.js') }}?v={{ app_version }}-salary-context2" defer></script>
-{% if kind == 'settlement' %}<script src="{{ url_for('static', path='settlement-presets.js') }}?v={{ app_version }}" defer></script><script src="{{ url_for('static', path='settlement-preview.js') }}?v={{ app_version }}" defer></script>{% endif %}
+{% if kind == 'settlement' %}<script src="{{ url_for('static', path='settlement-presets.js') }}?v={{ app_version }}-cycle1" defer></script><script src="{{ url_for('static', path='settlement-preview.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' and private %}<script src="{{ url_for('static', path='payroll-average.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' %}<script src="{{ url_for('static', path='payroll-annual.js') }}?v={{ app_version }}" defer></script>{% endif %}
-{% if kind in ['salary','settlement'] %}<script src="{{ url_for('static', path='calculator-quick.js') }}?v={{ app_version }}-vacation-proration3" defer></script>{% endif %}
+{% if kind in ['salary','settlement'] %}<script src="{{ url_for('static', path='calculator-quick.js') }}?v={{ app_version }}-vacation-proration3-cycle1" defer></script>{% endif %}
 <script src="{{ url_for('static', path='experience.js') }}?v={{ app_version }}"></script>
 <script>
 (function () {

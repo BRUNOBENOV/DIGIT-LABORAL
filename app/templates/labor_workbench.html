@@ -28,7 +28,7 @@
 {% endif %}
 {% endmacro %}
 {% macro workbench() %}
-{% set vacation_days_entered = (values.get('pending_days','')|string|trim) or (values.get('double_days','')|string|trim) or (values.get('proportional_days','')|string|trim) %}
+{% set vacation_days_entered = values.get('proportional_calendar') == 'on' or (values.get('pending_days','')|string|trim) or (values.get('double_days','')|string|trim) or (values.get('proportional_days','')|string|trim) %}
 <div class="dl dl-workbench {{ 'dl-quick' if quick_steps else '' }} {{ 'dl-wrap' if not private else '' }} {{ 'dl-salary-compact' if private and kind == 'salary' else '' }}">
 <header class="dl-workbench-head"><p class="dl-eyebrow">{{ 'CENTRO PROFESIONAL' if private else 'CALCULADORAS LABORALES · PARAGUAY' }}</p><h1>{{ titles[kind] if private else 'Calculá. Revisá. Emití.' }}</h1><p>{% if private and kind == 'salary' %}Seleccioná el funcionario, revisá los haberes y descuentos y calculá el salario del período.{% elif private and kind == 'settlement' %}Revisá salarios, conceptos de egreso y bases aplicables en un módulo dedicado, con desglose y descarga del resultado.{% elif private %}Completá los datos de esta liquidación. La revisión y el desglose permanecen dentro del módulo seleccionado.{% else %}Completá los datos y obtené un desglose listo para descargar. Los campos con * son obligatorios.{% endif %}</p></header>
 {% if private %}<div class="dl-output-actions"><a class="dl-textlink" href="/app/calculations">Volver al módulo Cálculo</a>{% if kind == 'salary' %}<a class="dl-textlink" href="/app/liquidaciones/salarios/importar-reop">Importar salarios desde Excel REOP</a><a class="dl-textlink" href="/app/compliance/portal-reconciliation/importar-pdf">Importar planilla REI (PDF)</a><a class="dl-textlink" href="/app/liquidaciones/conciliar-planilla">Conciliar Excel de contabilidad</a><a class="dl-textlink" href="/app/compliance/salary-import">Validar REOP / REI</a>{% endif %}</div>{% else %}<div class="dl-output-actions"><a class="dl-textlink" href="/empezar">Guía para empezar</a><a class="dl-textlink" href="/herramientas/comparar?tipo={{ kind }}">Comparar dos escenarios</a></div>{% endif %}
@@ -274,7 +274,22 @@
 {% else %}<div class="dl-empty"><span class="dl-step">02</span><h2>Acá vas a ver tu liquidación.</h2><p>El resultado mostrará cada haber, descuento y fórmula. Luego podrás descargar un PDF con original y duplicado.</p><ol><li>Completá los datos del cálculo.</li><li>Revisá el neto y las observaciones.</li><li>Descargá, imprimí o guardá el documento.</li></ol><p class="dl-caption">{{ 'Para guardar, seleccioná empresa y funcionario.' if private else 'No necesitás cuenta. Los datos de esta consulta no se guardan como expediente.' }}</p></div>{% endif %}
 {% endif %}
 </aside></div>
-{% if quick_steps and result %}<details class="dl-document-preview" id="labor-document"><summary>Documento completo · desglose y descargas</summary><div class="dl-document-content"><div class="dl-output-actions"><button type="submit" class="dl-button" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/pdf" data-result-action>Descargar PDF</button><button type="submit" class="dl-button dl-outline" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/csv" data-result-action>CSV</button><button type="button" class="dl-button dl-outline" data-print data-result-action>Imprimir</button></div>{% include "liquidation_result.html" %}</div></details>{% endif %}
+{% if quick_steps and result %}
+<details class="dl-document-preview" id="labor-document">
+  <summary>Documento completo · desglose y descargas</summary>
+  <div class="dl-document-content">
+    <div class="dl-output-actions">
+      {% if private and kind == 'settlement' %}
+      <button type="submit" class="dl-button" form="labor-form" data-keep-enabled="true" formaction="/app/liquidaciones/exportar/recibo" data-result-action>Recibo PDF · Original y copia</button>
+      {% endif %}
+      <button type="submit" class="dl-button" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/pdf" data-result-action>{{ 'PDF con cálculos' if private and kind == 'settlement' else 'Descargar PDF' }}</button>
+      <button type="submit" class="dl-button dl-outline" form="labor-form" data-keep-enabled="true" formaction="{{ '/app/liquidaciones' if private else '/herramientas' }}/exportar/csv" data-result-action>CSV</button>
+      <button type="button" class="dl-button dl-outline" data-print data-result-action>Imprimir</button>
+    </div>
+    {% include "liquidation_result.html" %}
+  </div>
+</details>
+{% endif %}
 {% from "components/history_workspace.html" import history_filters, history_origin, history_state %}
 {% if private and fast_salary %}
 <section class="dl-history dl-trace trace-workspace" id="labor-history">
@@ -326,6 +341,9 @@
               <a href="/app/reports/liquidaciones-salarios/{{ row.id }}" class="dl-trace-action" aria-label="Ver liquidación salarial de {{ row.employee.full_name if row.employee else 'funcionario' }}">Ver</a>
             {% elif row.record.source == 'Centro laboral' %}
               <a href="/app/liquidaciones/{{ row.id }}" class="dl-trace-action">Ver</a>
+              {% if row.record.calculation_type == 'suite_settlement' %}
+              <a href="/app/liquidaciones/{{ row.id }}/recibo.pdf" class="dl-trace-action">Recibo PDF</a>
+              {% endif %}
             {% elif row.url %}
               <a href="{{ row.url }}" class="dl-trace-action">Ver</a>
             {% endif %}

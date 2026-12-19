@@ -93,6 +93,10 @@ def recover_reop_qr(content, model):
     A matching uploaded PDF is documentary evidence, not online authentication.
     Ambiguous, missing, malformed or unmatched evidence leaves the receipt unchanged.
     """
+    return _recover_pdf_qr(content, model, valid_reop_qr_url, _matches_receipt)
+
+
+def _recover_pdf_qr(content, model, valid_url, matches_receipt):
     if model.get("is_annulled") or not content or len(content) > 8 * 1024 * 1024:
         return None
     if not content.startswith(b"%PDF"):
@@ -117,11 +121,11 @@ def recover_reop_qr(content, model):
                 for candidate in (image, ImageOps.invert(image)):
                     codes.update(barcode.text for barcode in zxingcpp.read_barcodes(
                         candidate, formats=zxingcpp.BarcodeFormat.QRCode)
-                                 if valid_reop_qr_url(barcode.text))
+                                 if valid_url(barcode.text))
                 # All pages must describe the same receipt, with a single QR
                 # whose reference matches the number printed by REOP.
                 text = page.get_text()
-                if len(codes) != 1 or not _matches_receipt(text, model):
+                if len(codes) != 1 or not matches_receipt(text, model):
                     return None
                 if not _matches_official_reference(text, next(iter(codes))):
                     return None

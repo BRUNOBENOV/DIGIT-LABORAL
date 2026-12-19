@@ -49,7 +49,7 @@
     <a href="/app/employees/{{ employee.id }}/period-review">Consultar vínculos y atribuciones</a>
   </section>
   {% endif %}
-  {% if calculation %}<div class="wf-controls"><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}">Desglose guardado</a><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}/exportar/pdf">PDF de liquidación</a><a class="btn outline" href="/app/reports/liquidacion-haberes?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Informe de haberes</a></div>{% endif %}
+  {% if calculation %}<div class="wf-controls"><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}">Desglose guardado</a><a class="btn primary" href="/app/liquidaciones/{{ calculation.id }}/recibo.pdf">Recibo PDF · Original y copia</a><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}/recibo.pdf?vista=1" target="_blank" rel="noopener">Abrir para imprimir</a><a class="btn outline" href="/app/liquidaciones/{{ calculation.id }}/exportar/pdf">PDF de liquidación</a><a class="btn outline" href="/app/reports/liquidacion-haberes?company_id={{ employee.company_id }}&amp;employee_id={{ employee.id }}">Informe de haberes</a></div>{% endif %}
   <section class="panel">
     <div class="panel-head"><div><span>PROCEDIMIENTO ECONÓMICO</span><h2>Estado de liquidación</h2></div></div>
     <div class="wf-steps">

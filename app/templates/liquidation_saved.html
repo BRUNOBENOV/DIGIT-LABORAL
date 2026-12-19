@@ -6,10 +6,19 @@
 <div class="dl-output-actions">
 {% if salary_next_url and item.status in ['Aprobado','Validado'] and user.role in ['administrador','contador','auxiliar'] %}<a class="dl-button" href="{{ salary_next_url }}">Cargar otro trabajador →</a>{% endif %}
 <a class="dl-button dl-outline" href="/app/liquidaciones?tipo={{ result.kind }}&amp;company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Volver al historial</a>
-{% if item.calculation_type=='suite_settlement' %}<a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>{% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}{% endif %}
-<a class="dl-button" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">Descargar PDF</a>
+{% if item.calculation_type == 'suite_settlement' %}
+  {% set receipt_url = '/app/liquidaciones/' ~ item.id ~ '/recibo.pdf' %}
+  <a class="dl-button" href="{{ receipt_url }}">Descargar recibo PDF · Original y copia</a>
+  <a class="dl-button dl-outline" href="{{ receipt_url }}?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
+  {% if reop_document %}<a class="dl-button dl-outline" href="/app/documents/{{ reop_document.id }}/download">Descargar original REOP</a>{% endif %}
+  <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">PDF con cálculos</a>
+  <a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>
+  {% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}
+{% else %}
+  <a class="dl-button" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">Descargar PDF</a>
+  <button type="button" class="dl-button dl-outline" data-print>Imprimir</button>
+{% endif %}
 <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/exportar/csv">CSV</a>
-<button type="button" class="dl-button dl-outline" data-print>Imprimir</button>
 <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/copiar">Usar como base de otro cálculo</a>
 {% if item.calculation_type == 'suite_salary' and item.status not in ['Anulado','Rectificado'] and user.role in ['administrador','contador','auxiliar'] and not approved_rectifications %}
 <a class="dl-button dl-rectify-button" href="/app/liquidaciones/{{ item.id }}/rectificar">Rectificar datos</a>
@@ -17,6 +26,16 @@
 <a class="dl-button dl-outline" href="/app/liquidaciones/{{ approved_rectifications[0].id }}">Ir a la versión vigente</a>
 {% endif %}
 </div>
+{% if item.calculation_type == 'suite_settlement' %}
+<details class="dl-document-preview" id="recibo">
+  <summary>Vista previa del recibo · {{ result.document_state.state }} · Gs. {{ result.net|gs }}</summary>
+  <div class="dl-document-content">
+    <p class="dl-caption">Original para el empleador y copia para el trabajador. El visor permite imprimir ambos ejemplares.</p>
+    <iframe title="Liquidación final de haberes · Original y copia" loading="lazy"
+            src="{{ receipt_url }}?vista=1#view=FitH" style="display:block;width:100%;height:78vh;border:0"></iframe>
+  </div>
+</details>
+{% endif %}
 {% if rectification_origin %}
 <section class="dl-rectify-lineage">
   <strong>Rectificación del cálculo #{{ rectification_origin.id }}</strong>
