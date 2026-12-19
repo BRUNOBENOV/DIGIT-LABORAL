@@ -21,7 +21,7 @@ def test_prepare_and_export_approved_paid_aguinaldo(web_case, monkeypatch):
     client,db,_,company,employee,other=web_case
     monkeypatch.setattr("app.main.current_paraguay_date",lambda:date(2026,12,12))
     annual,calc,outsider=create_records(db,company,employee,other)
-    company.mtess_employer_number="12345"
+    company.mtess_employer_number="12.345"
     employee.document_number="1234567"
     employee.ips_contributor=False
     db.commit()
@@ -143,3 +143,11 @@ def test_import_bonus_drafts_transaction_and_duplicate(web_case,monkeypatch):
     assert detail.payment_method=="Efectivo" and detail.payment_date==today
     assert not any(r["ready"] for r in prepare_rows(db,company,2026,today))
     assert post(raw).status_code==422
+
+
+def test_normalized_patronal():
+    from app.aguinaldo_reop import normalized_patronal
+    assert normalized_patronal("58.604") == "58604"
+    assert normalized_patronal("97163") == "97163"
+    assert normalized_patronal("58-604") == "58-604"
+    assert normalized_patronal("58.60") == "58.60"
