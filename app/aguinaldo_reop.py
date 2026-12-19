@@ -75,6 +75,7 @@ def fill_template(raw, rows, patronal, year):
         "patronal": {"numero patronal","nro patronal","patronal"},
         "year": {"ano","ejercicio","periodo","ano del periodo"},
         "name": {"empleado","trabajador","nombre y apellido","nombres y apellidos"},
+        "payment": {"forma de pago","medio de pago","forma pago","medio pago"},
     }
     mapping={alias:key for key,labels in aliases.items() for alias in labels}
     if not rows or not all(r["ready"] and r["patronal"]==patronal for r in rows):
@@ -116,6 +117,10 @@ def fill_template(raw, rows, patronal, year):
     for i,row in enumerate(rows,header+1):
         values={"ci":row["employee_ci"],"date":row["payment_date"],"amount":row["amount"],
                 "patronal":patronal,"year":year,"name":row["employee_name"]}
+        if "payment" in columns:
+            if row.get("payment_method") != "Efectivo":
+                raise ValueError("Código REOP de forma de pago no homologado; revisá el medio antes de exportar.")
+            values["payment"] = 1
         for field,col in columns.items():
             cell=sheet.cell(i,col)
             cell.value=values[field]
