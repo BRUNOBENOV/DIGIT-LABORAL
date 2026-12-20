@@ -173,6 +173,56 @@ def aguinaldo_import_xlsx(
     return RedirectResponse(f"{BASE}/reop?company_id={company.id}&year={year}&imported={len(ids)}&warnings={warnings}", status_code=303)
 
 
+
+@router.get(BASE + "/recibos.zip")
+def aguinaldo_receipt_zip(
+    company_id: int, year: int,
+    user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
+):
+    """Download approved, documented receipts without changing their state."""
+    from io import BytesIO
+    from zipfile import ZipFile, ZIP_DEFLATED
+    import re
+    import unicodedata
+    from .aguinaldo_reop import prepare_rows
+    company = db.get(Company, company_id)
+    if not company or company.id not in core.company_ids_for_user(db, user):
+        raise HTTPException(404, "Empresa no encontrada.")
+    if not 1900 <= year <= core.current_paraguay_date().year:
+        raise HTTPException(422, "Revisá el ejercicio.")
+    rows = [row for row in prepare_rows(db, company, year, core.current_paraguay_date()) if row["ready"]]
+    if not rows:
+        raise HTTPException(422, "No hay aguinaldos aprobados con datos de pago listos.")
+    if len(rows) > 250:
+        raise HTTPException(422, "El lote supera 250 recibos; descargá los recibos individualmente.")
+    def safe_name(value):
+        value = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii")
+        return re.sub(r"[^a-zA-Z0-9_-]+", "-", value).strip("-_")[:90] or "Aguinaldo"
+    stream = BytesIO()
+    with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
+        used = set()
+        for row in rows:
+            stem = safe_name(row["employee_name"])
+            name = stem + ".pdf"
+            if name.casefold() in used:
+                name = f"{stem}-{row['code']}.pdf"
+            while name.casefold() in used:
+                name = "_" + name
+            used.add(name.casefold())
+            pdf = build_aguinaldo_receipt_pdf(row)
+            if not pdf.startswith(b"%PDF"):
+                raise HTTPException(500, "No se pudo generar un recibo válido.")
+            archive.writestr(name, pdf)
+    core.write_audit(db, user, "descargar_zip_aguinaldo", "aguinaldo", str(company.id),
+                     json.dumps({"year": year, "records": [row["code"] for row in rows]}, ensure_ascii=False))
+    db.commit()
+    name = f"{safe_name(company.legal_name)}-Aguinaldos-{year}.zip"
+    return Response(stream.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @router.get(BASE + "/{source_kind}/{record_id}")
 def aguinaldo_report_detail(
     source_kind: str, record_id: int, request: Request,
