@@ -68,6 +68,10 @@
 .agu-v2 .agu-history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .agu-v2 .agu-history-head h2{margin:0}
 .agu-v2 .agu-history-head select{border:1px solid #bbcbdc;border-radius:7px;padding:7px;background:white;color:#243a54}
+.agu-v2 .agu-top-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.agu-v2 .agu-top-actions .btn{white-space:nowrap}
+.agu-v2 #aguinaldoHistory td:nth-child(6) :is(span,a){white-space:nowrap;overflow-wrap:normal;word-break:normal}
+@media(max-width:620px){.agu-v2 .agu-top-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.agu-v2 .agu-top-actions .btn{white-space:normal;text-align:center;min-height:40px}}
 </style>
 <div class="agu-v2">
   <header class="agu-head">
@@ -75,9 +79,26 @@
       <h1>Cálculo de aguinaldo</h1>
       <p>Remuneraciones computables del ejercicio ÷ 12.</p>
     </div>
-    {% if user.role != 'empresa' %}<button class="btn primary" type="button" data-modal-open="aguinaldoModal">+ Nuevo cálculo</button>{% endif %}
+    <div class="agu-top-actions">
+      {% if user.role != 'empresa' %}<button class="btn primary" type="button" data-modal-open="aguinaldoModal">+ Nuevo cálculo</button>{% endif %}
+      {% if user.role in ["administrador","contador"] %}
+      <button class="btn ghost" type="button" data-modal-open="aguinaldoImportModal">Importar Excel</button>
+      {% if selected_company_id %}
+      <a class="btn ghost" href="/app/aguinaldo?workspace=reop&amp;company_id={{ selected_company_id }}&amp;year={{ [suggested_year,today_year]|min }}#aguinaldo-reop-workspace">Exportar Excel</a>
+      <a class="btn primary" href="/app/aguinaldo?workspace=reop&amp;company_id={{ selected_company_id }}&amp;year={{ [suggested_year,today_year]|min }}#aguinaldo-reop-workspace">Comunicar a REOP</a>
+      {% else %}
+      <button class="btn ghost" type="button" data-modal-open="aguinaldoReopModal">Exportar Excel</button>
+      <button class="btn primary" type="button" data-modal-open="aguinaldoReopModal">Comunicar a REOP</button>
+      {% endif %}
+      {% endif %}
+    </div>
   </header>
   {% if request.query_params.get('duplicate') %}<p class="agu-alert" role="alert">Ya existe un cálculo para ese trabajador y ejercicio. Consultá su historial antes de guardar otra versión.</p>{% endif %}
+  {% if bonus_workspace %}
+    {% with company=bonus_workspace.company, year=bonus_workspace.year, employee_id=bonus_workspace.employee_id, groups=bonus_workspace.groups, ready_count=bonus_workspace.ready_count, total=bonus_workspace.total, ready_amount=bonus_workspace.ready_amount, reop_assistant_id=bonus_workspace.reop_assistant_id, reop_assistant_version=bonus_workspace.reop_assistant_version, embedded_bonus=true %}
+      {% include "components/aguinaldo_reop_workspace.html" %}
+    {% endwith %}
+  {% else %}
   <section class="agu-panel" aria-labelledby="agu-context-title">
     <h2 id="agu-context-title" class="ui-sr">Seleccionar empresa, funcionario y ejercicio</h2>
     <form method="get" action="/app/aguinaldo" id="aguinaldoFilters" class="agu-context" data-module-selection>
@@ -171,7 +192,7 @@
       <div class="agu-metric"><small>Registros no anulados</small><strong>{{ company_saved_count }}</strong></div>
       <div class="agu-metric accent"><small>Total de aguinaldos registrados (incluye borradores)</small><strong>Gs. {{ company_total|gs }}</strong></div>
     </div>
-    <div class="agu-company-tools"><a href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ selected_company_id }}&amp;year={{ suggested_year }}">Preparar aguinaldos para REOP</a></div>
+    <div class="agu-company-tools"><a href="/app/aguinaldo?workspace=reop&amp;company_id={{ selected_company_id }}&amp;year={{ suggested_year }}#aguinaldo-reop-workspace">Preparar aguinaldos para REOP</a></div>
     <p class="agu-caption">Revisá la base anual de cada funcionario y seleccioná los que quieras guardar. Los importes sugeridos son preliminares, no prueban pago. No se excluye a trabajadores por no aportar al IPS.</p>
     <form method="post" action="/app/aguinaldo/empresa" class="agu-batch-form" id="aguCompanyForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -249,6 +270,46 @@
     </div>
     {{ render_pagination(pager, 'aguinaldoFilters', 'aguinaldoHistory', 'aguinaldos') }}
   </section>
+  {% endif %}
+  {% if user.role in ["administrador","contador"] %}
+  <div class="modal" id="aguinaldoImportModal" aria-hidden="true">
+    <div class="modal-backdrop" data-modal-close></div>
+    <section class="modal-card" aria-labelledby="agu-import-title">
+      <button class="modal-x" type="button" data-modal-close aria-label="Cerrar">×</button>
+      <h2 id="agu-import-title">Importar aguinaldos desde Excel</h2>
+      <form method="post" enctype="multipart/form-data" action="/app/reports/liquidaciones-aguinaldo/reop/import" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="return_to" value="calculo">
+        <label class="span-2">Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="all">
+          <option value="">Seleccioná una empresa</option>
+          {% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id else '' }}>{{ company.legal_name }}</option>{% endfor %}
+        </select></label>
+        <label>Ejercicio<input type="number" name="year" min="1900" max="{{ today_year }}" value="{{ [suggested_year,today_year]|min }}" required></label>
+        <label>Planilla (.xlsx)<input type="file" name="spreadsheet" accept=".xlsx" required></label>
+        <label class="span-2"><input type="checkbox" name="assume_cash" value="yes"> Si falta la forma de pago, confirmar Efectivo (1)</label>
+        <label class="span-2"><input type="checkbox" name="confirm" value="yes" required> Registrar como borradores, sin aprobar ni comunicar</label>
+        <p class="agu-modal-help span-2">Se validan cédulas, patronales, importes y duplicados antes de guardar el lote.</p>
+        <div class="form-actions span-2"><button type="button" class="btn ghost" data-modal-close>Cancelar</button><button type="submit" class="btn primary">Validar e importar</button></div>
+      </form>
+    </section>
+  </div>
+  <div class="modal" id="aguinaldoReopModal" aria-hidden="true">
+    <div class="modal-backdrop" data-modal-close></div>
+    <section class="modal-card" aria-labelledby="agu-reop-title">
+      <button class="modal-x" type="button" data-modal-close aria-label="Cerrar">×</button>
+      <h2 id="agu-reop-title">Exportar y comunicar aguinaldos</h2>
+      <form method="get" action="/app/aguinaldo" class="form-grid">
+        <input type="hidden" name="workspace" value="reop">
+        <label class="span-2">Empresa<select name="company_id" required data-searchable-entity="company" data-entity-scope="all">
+          <option value="">Seleccioná una empresa</option>
+          {% for company in companies|entity_choices %}<option value="{{ company.id }}" {{ 'selected' if selected_company_id == company.id else '' }}>{{ company.legal_name }}</option>{% endfor %}
+        </select></label>
+        <label>Ejercicio<input type="number" name="year" min="1900" max="{{ today_year }}" value="{{ [suggested_year,today_year]|min }}" required></label>
+        <div class="form-actions span-2"><button class="btn primary" type="submit">Abrir preparación REOP</button></div>
+      </form>
+    </section>
+  </div>
+  {% endif %}
   <div class="modal" id="aguinaldoModal" aria-hidden="true">
     <div class="modal-backdrop" data-modal-close></div>
     <section class="modal-card" aria-labelledby="agu-modal-title">
