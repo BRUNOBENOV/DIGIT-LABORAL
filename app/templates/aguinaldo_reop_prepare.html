@@ -6,6 +6,7 @@
 <div class="panel">
   <a class="btn ghost" href="/app/compliance?company_id={{ company.id }}">← Cumplimiento REI/REOP</a>
   <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo?company_id={{ company.id }}&year={{ year }}">Recibos de aguinaldo</a>
+  {% if ready_count and not employee_id %}<a class="btn ghost" data-download-action href="/app/reports/liquidaciones-aguinaldo/recibos.zip?company_id={{ company.id }}&year={{ year }}">Descargar recibos ZIP ({{ ready_count }})</a>{% endif %}
   <form method="get" action="/app/compliance/aguinaldo-import"><input type="hidden" name="company_id" value="{{ company.id }}"><label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ year }}" required></label><button class="btn ghost">Consultar</button></form>
   <h1>Preparar aguinaldos para REOP</h1>
   <p>{{ company.legal_name }} · Ejercicio {{ year }}</p>
@@ -36,7 +37,10 @@
   </form>
 </section>
 {% endif %}
+{% if request.query_params.get("approved") %}<p role="status" class="panel">Aguinaldos aprobados: {{ request.query_params.get("approved") }}. La aprobación no acredita comunicación a REOP.</p>{% endif %}
 {% for patronal,rows in groups.items() %}
+{% set approval_form_id = 'bonus-approval-' ~ loop.index %}
+{% set approvable = rows|selectattr("batch_approvable")|list %}
 <section class="panel">
   <h2>Patronal {{ patronal or 'sin registrar' }}</h2>
   {% set ready_rows=rows|selectattr("ready")|list %}
@@ -54,10 +58,20 @@
     <small>Se excluyen los registros observados. El archivo se prepara localmente; su aceptación depende de REOP.</small>
   </form>
   {% endif %}
+  {% if approvable and not employee_id and user.role in ["administrador","contador"] %}
+  <form id="{{ approval_form_id }}" method="post" action="/app/reports/liquidaciones-aguinaldo/reop/approve" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="company_id" value="{{ company.id }}">
+    <input type="hidden" name="year" value="{{ year }}">
+    <label><input type="checkbox" name="confirm" value="yes" required> Confirmo los importes, pagos reales y ausencia de pagos anteriores para los seleccionados.</label>
+    <div class="form-actions"><button type="button" class="btn ghost" data-bonus-select="{{ approval_form_id }}">Seleccionar aptos ({{ approvable|length }})</button><button class="btn primary" type="submit">Aprobar seleccionados</button></div>
+    <small>Los egresos, reingresos y registros con inconsistencias quedan fuera de la aprobación masiva.</small>
+  </form>
+  {% endif %}
   <div class="trace-workspace" style="overflow:auto">
   <table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Cédula</th><th>Fecha de pago</th><th>Importe Gs.</th><th>Estado de revisión</th><th>Acción</th></tr></thead><tbody>
     {% for row in rows %}
-    <tr><td>{{ row.employee_name }}</td><td>{{ row.employee_ci }}</td><td>{{ row.payment_date|fecha if row.payment_date else 'Pendiente' }}</td><td>{{ row.amount|gs }}</td>
+    <tr><td>{% if row.batch_approvable and not employee_id and user.role in ["administrador","contador"] %}<label><input type="checkbox" name="record_ids" form="{{ approval_form_id }}" value="{{ row.id }}" aria-label="Seleccionar {{ row.employee_name }}"> {{ row.employee_name }}</label>{% else %}{{ row.employee_name }}{% endif %}</td><td>{{ row.employee_ci }}</td><td>{{ row.payment_date|fecha if row.payment_date else 'Pendiente' }}</td><td>{{ row.amount|gs }}</td>
     <td>{% if row.ready %}Listo para cotejo REOP{% else %}{{ row.issues|join(' · ') }}{% endif %}</td>
     <td><a href="/app/reports/liquidaciones-aguinaldo/{{ row.source_kind }}/{{ row.id }}">Ver / revisar recibo</a></td></tr>
     {% endfor %}
@@ -69,6 +83,14 @@
 {% endfor %}
 <script>
 (() => {
+  for (const button of document.querySelectorAll("[data-bonus-select]")) {
+    button.addEventListener("click", () => {
+      const form = document.getElementById(button.dataset.bonusSelect);
+      const boxes = Array.from(form.elements).filter(input => input.name === "record_ids");
+      const check = boxes.some(input => !input.checked);
+      boxes.forEach(input => { input.checked = check; });
+    });
+  }
   const extensionId = {{ reop_assistant_id|tojson }};
   function send(message) {
     return new Promise((resolve,reject)=>{
