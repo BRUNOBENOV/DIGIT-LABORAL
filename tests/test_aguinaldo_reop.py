@@ -206,11 +206,21 @@ def test_bulk_approval_and_receipt_zip(web_case, monkeypatch):
     db.commit()
     form = {"csrf_token": token(client), "company_id": str(company.id), "year": "2026",
             "assume_cash": "yes", "confirm": "yes"}
+    initial = client.get("/app/aguinaldo")
+    assert initial.status_code == 200
+    assert 'data-modal-open="aguinaldoImportModal"' in initial.text
+    assert "Exportar Excel" in initial.text and "Comunicar a REOP" in initial.text
+    form["return_to"] = "calculo"
     raw = bonus_file(("12345", "1234567", today, 1200000))
     result = client.post(ROOT+"/reop/import", data=form, files={
         "spreadsheet": ("lote.xlsx", raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     }, follow_redirects=False)
     assert result.status_code == 303, result.text
+    assert result.headers["location"].startswith("/app/aguinaldo?workspace=reop&")
+    embedded = client.get(result.headers["location"])
+    assert embedded.status_code == 200, embedded.text
+    assert 'id="aguinaldo-reop-workspace"' in embedded.text
+    assert "Aprobar seleccionados" in embedded.text
     item = db.scalar(select(Aguinaldo).where(Aguinaldo.employee_id == employee.id, Aguinaldo.year == 2026))
     params = {"company_id": company.id, "year": 2026}
     page = client.get(ROOT+"/reop", params=params)
@@ -227,6 +237,10 @@ def test_bulk_approval_and_receipt_zip(web_case, monkeypatch):
     db.commit()
     response = client.post(ROOT+"/reop/approve", data=approve, follow_redirects=False)
     assert response.status_code == 303, response.text
+    assert response.headers["location"].startswith("/app/aguinaldo?workspace=reop&")
+    embedded = client.get(response.headers["location"])
+    assert embedded.status_code == 200
+    assert "Preparar carga directa en REOP" in embedded.text
     db.refresh(item)
     assert item.status == "Aprobado" and item.calculated_amount == 1200000 and item.total_remunerations is None
     assert client.post(ROOT+"/reop/approve", data=approve).status_code == 409
