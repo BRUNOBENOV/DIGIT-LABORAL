@@ -5,6 +5,7 @@ No submission or external validation is inferred from this read-only view.
 from collections import Counter
 from sqlalchemy import select, func
 import re
+import unicodedata
 
 from .models import Aguinaldo, AguinaldoReceiptDetail, CalculationRecord, Employee
 from .aguinaldo_receipt_service import AGUINALDO_CALC_TYPES, receipt_model
@@ -17,6 +18,40 @@ def normalized_patronal(value):
     if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+", value):
         return value.replace(".", "")
     return value
+
+
+def bonus_data_sheet(workbook):
+    """Accept the first data sheet and an optional payment-code guide.
+
+    Never silently skip a second payroll worksheet. Preserve the original
+    workbook and guide when exporting.
+    """
+    sheets = workbook.worksheets
+    if len(sheets) == 1:
+        return sheets[0]
+    if len(sheets) != 2:
+        raise ValueError("Modelo no reconocido: se admite una hoja de datos y una guía de pago.")
+    guide = sheets[1]
+    if not guide.max_row or not guide.max_column or guide.max_row > 200 or guide.max_column > 30:
+        raise ValueError("Dimensiones de la guía de pago no admitidas.")
+    def normalize(value):
+        raw = unicodedata.normalize("NFKD", str(value or "").casefold())
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", "".join(
+            c for c in raw if not unicodedata.combining(c))).split())
+    text = []
+    for row in guide.iter_rows():
+        if any(cell.data_type == "f" for cell in row):
+            raise ValueError("La guía de pago contiene fórmulas no admitidas.")
+        labels = [normalize(cell.value) for cell in row if cell.value not in (None, "")]
+        if (any(re.search(r"\b(ci|cedula|documento)\b", label) for label in labels)
+                and any("fecha" in label for label in labels)
+                and any(re.search(r"\b(monto|importe|aguinaldo)\b", label) for label in labels)):
+            raise ValueError("La segunda hoja contiene otro encabezado de pagos; separá los lotes.")
+        text.extend(labels)
+    combined = " ".join([normalize(guide.title), *text])
+    if "efectivo" not in combined or not re.search(r"\b(forma|medio|codigo|guia|tipo|pago)\b", combined):
+        raise ValueError("La segunda hoja no se reconoce como guía de formas de pago.")
+    return sheets[0]
 
 
 def prepare_rows(db, company, year, today, employee_id=None):
@@ -98,9 +133,7 @@ def fill_template(raw, rows, patronal, year):
         workbook=load_workbook(io.BytesIO(raw),keep_links=False)
     except (zipfile.BadZipFile,InvalidFileException,KeyError,OSError) as exc:
         raise ValueError("No se pudo leer la plantilla XLSX.") from exc
-    if len(workbook.worksheets)!=1:
-        raise ValueError("Plantilla no reconocida: se requiere una sola hoja.")
-    sheet=workbook.active
+    sheet=bonus_data_sheet(workbook)
     if sheet.max_column>50 or sheet.max_row>10000:
         raise ValueError("Dimensiones de plantilla no admitidas.")
     candidates=[]
