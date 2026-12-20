@@ -8,3 +8,10 @@ test("module search ignores accents and supports multiple terms",()=>{
   assert.deepEqual(filterModules(items,""),items);
   assert.deepEqual(filterModules(items,"ips"),[]);
 });
+test("module aliases are scoped to the available links and combine with category terms",()=>{
+  const salary={label:"Salario",group:"Cálculo",terms:"sueldos recibos"};
+  const employees={label:"Funcionarios",group:"Mantenimientos",terms:"legajos personal"};
+  assert.deepEqual(filterModules([salary,employees],"sueldos calculo"),[salary]);
+  assert.deepEqual(filterModules([employees],"sueldos"),[]);
+  assert.deepEqual(filterModules([salary,employees],"legajo"),[employees]);
+});

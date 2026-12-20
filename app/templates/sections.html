@@ -52,9 +52,7 @@
 
 <header class="page-header">
   <div>
-    <span class="eyebrow">MANTENIMIENTOS · ESTRUCTURA ORGANIZATIVA</span>
     <h1>Secciones</h1>
-    <p>Administrá las áreas y departamentos de cada empresa, y vinculalos con los legajos de funcionarios.</p>
   </div>
   {% if can_manage_sections and selected_company_id %}
   <div class="header-actions">
@@ -67,9 +65,9 @@
 </header>
 
 <nav class="section-module-subnav" aria-label="Subsecciones de mantenimiento">
-  <a href="/app/companies">Empresas<span>Directorio patronal</span></a>
-  <a href="/app/employees">Funcionarios<span>Legajos laborales</span></a>
-  <a class="is-active" href="/app/sections" aria-current="page">Secciones<span>Áreas internas</span></a>
+  <a href="/app/companies">Empresas</a>
+  <a href="/app/employees">Funcionarios</a>
+  <a class="is-active" href="/app/sections" aria-current="page">Secciones <span>Áreas internas</span></a>
 </nav>
 
 {% if user.role in ['abogado','auxiliar','empresa'] %}

@@ -40,7 +40,7 @@
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-polish-2744.css') }}?v={{ app_version }}">{% endif %}
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='workspace-refine-285.css') }}?v={{ app_version }}-ui1">{% endif %}
   {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='minimal-workspace.css') }}?v={{ app_version }}-compact1">{% endif %}
-  {% if user %}<link rel="stylesheet" href="{{ url_for('static', path='visual-design.css') }}?v={{ app_version }}-visual2">{% endif %}
+  {% if user or request.url.path == '/login' %}<link rel="stylesheet" href="{{ url_for('static', path='visual-design.css') }}?v={{ app_version }}-visual3">{% endif %}
   {% if kind == 'salary' and active_path.startswith('/app/liquidaciones') %}<link rel="stylesheet" href="{{ url_for('static', path='salary-novelties.css') }}?v={{ app_version }}-novedades3">{% endif %}
   <style>
     .app-version-indicator{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;margin-left:auto;padding:7px 10px;border:1px solid #E1E7F0;border-radius:9px;background:#F2F5FA;color:#667085;font:650 .64rem/1.1 "Aptos","Segoe UI",Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -76,6 +76,7 @@
 {% if user %}
   <a class="app-skip-link" href="#app-main-content">Saltar al contenido principal</a>
   <header class="modern-topbar">
+    <button class="workspace-toggle" type="button" data-workspace-toggle hidden aria-label="Ocultar menú" aria-controls="modernMobileNav" aria-expanded="true"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 8h.1M6 11h.1"/></svg></button>
     <a class="modern-brand" href="{{ '/admin' if user.role == 'superadmin' else '/app' }}">
       <img class="modern-brand-full-logo" src="/static/branding/digit-laboral-logo-267.webp?v={{ app_version }}" alt="Digit Laboral" width="500" height="207">
     </a>
@@ -85,41 +86,41 @@
       <span class="app-version-divider" aria-hidden="true"></span>
       <small>BUILD {{ app_build }}</small>
     </div>
+      <button type="button" class="workspace-quick-open" data-workspace-quick hidden aria-label="Buscar módulo" title="Buscar módulo (Alt + K)" aria-haspopup="dialog" aria-controls="workspaceQuickDialog" aria-keyshortcuts="Alt+K">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+        <span>Buscar módulo</span><kbd>Alt K</kbd>
+      </button>
     <div class="modern-actions">
       {% if studio and user.role != 'superadmin' %}<a class="workspace-pill" href="/app/companies" title="Abrir empresas del estudio"><small>{{ 'EMPRESA' if user.role == 'empresa' else 'ESTUDIO' }}</small><b>{{ studio.name }}</b></a>{% endif %}
       {% if user.role != 'superadmin' %}
-        <a class="workspace-notice" href="/app/notifications" aria-label="Notificaciones"><span aria-hidden="true">♢</span><span>Notificaciones</span><span class="notification-count" {% if not notification_unread_count %}hidden{% endif %}>{{ notification_unread_count if notification_unread_count < 100 else '99+' if notification_unread_count else '' }}</span></a>
+        <a class="workspace-notice" href="/app/notifications" aria-label="Notificaciones" title="Notificaciones"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0"/></svg><span class="notification-count" {% if not notification_unread_count %}hidden{% endif %}>{{ notification_unread_count if notification_unread_count < 100 else '99+' if notification_unread_count else '' }}</span></a>
       {% endif %}
       <a class="modern-user" href="{{ '/admin' if user.role == 'superadmin' else '/app/security' }}" title="{{ 'Administración' if user.role == 'superadmin' else 'Seguridad de la cuenta' }}"><span class="avatar">{{ user.full_name[:2]|upper }}</span><span><b>{{ user.full_name }}</b><small>{{ user.role|replace('superadmin','Administrador general')|capitalize }}</small></span></a>
-      <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="modern-logout" type="submit">Salir</button></form>
-      <button class="modern-menu" type="button" data-modern-menu aria-label="Abrir menú de navegación" aria-controls="modernMobileNav" aria-expanded="false">☰</button>
+      <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="modern-logout" type="submit" title="Cerrar sesión" aria-label="Salir"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M16 7l5 5-5 5M8 12h13"/></svg><span>Salir</span></button></form>
+      <button class="modern-menu" type="button" data-modern-menu aria-label="Abrir menú de navegación" aria-controls="modernMobileNav" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
     </div>
   </header>
 
   <div class="app-shell">
     <button class="workspace-sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Cerrar menú"></button>
     <nav class="modern-mobile-nav workspace-sidebar" id="modernMobileNav" aria-label="Secciones de Digit Laboral">
-      <div class="workspace-sidebar-label">MENÚ PRINCIPAL</div>
-      <button type="button" class="workspace-quick-open" data-workspace-quick hidden aria-haspopup="dialog" aria-controls="workspaceQuickDialog" aria-keyshortcuts="Alt+K">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-        <span>Ir a un módulo</span><kbd>Alt K</kbd>
-      </button>
+
       {% if user.role == 'superadmin' %}
-        <a class="workspace-home-link {{ 'active' if active_path.startswith('/admin') else '' }}" href="/admin"><span class="workspace-home-symbol">⌂</span><span>Administración general</span></a>
+        <a class="workspace-home-link {{ 'active' if active_path.startswith('/admin') else '' }}" href="/admin"><span class="workspace-home-symbol"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10H15v-7H9v7H3z"/></svg></span><span>Administración general</span></a>
       {% else %}
-        <a class="workspace-home-link {{ 'active' if active_path == '/app' else '' }} {{ 'home-in-section-context' if active_path.startswith('/app/') else '' }}" href="/app"><span class="workspace-home-symbol">⌂</span><span class="workspace-home-label">Inicio</span></a>
+        <a class="workspace-home-link {{ 'active' if active_path == '/app' else '' }} {{ 'home-in-section-context' if active_path.startswith('/app/') else '' }}" href="/app"><span class="workspace-home-symbol"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10H15v-7H9v7H3z"/></svg></span><span class="workspace-home-label">Inicio</span></a>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/companies') or active_path.startswith('/app/employees') or active_path.startswith('/app/users') or active_path.startswith('/app/parameters') or active_path.startswith('/app/sections') or active_path.startswith('/app/medical-exams') or active_path.startswith('/app/maintenance/post-import') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="18" rx="2"/><path d="M7 7h2m4 0h1M7 11h2m4 0h1M7 15h2m4 0h1M17 9h4v12H3"/></svg></span><span class="workspace-group-name">Mantenimientos</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="18" rx="2"/><path d="M7 7h2m4 0h1M7 11h2m4 0h1M7 15h2m4 0h1M17 9h4v12H3"/></svg></span><span class="workspace-group-name">Mantenimientos</span><span class="workspace-group-chevron"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></summary>
           <div class="workspace-submenu">
-            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/companies') else '' }}" href="/app/companies">{{ 'Mi empresa' if user.role == 'empresa' else 'Empresas' }}</a>
-            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/employees') else '' }}" href="/app/employees">Funcionarios</a>
+            <a data-search-terms="empleadores patronales ruc" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/companies') else '' }}" href="/app/companies">{{ 'Mi empresa' if user.role == 'empresa' else 'Empresas' }}</a>
+            <a data-search-terms="legajos empleados trabajadores personal fichas" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/employees') else '' }}" href="/app/employees">Funcionarios</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/sections') else '' }}" href="/app/sections">Secciones</a>
             {% if user.role in ['administrador', 'contador'] %}
               <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/medical-exams') else '' }}" href="/app/medical-exams">Exámenes Médicos</a>
             {% endif %}
             {% if user.role == 'administrador' %}
-              {% if post_import_reactivation_enabled %}<a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/maintenance/post-import') else '' }}" href="/app/maintenance/post-import">Herramientas de mantenimiento · Post-importación</a>{% endif %}
+              {% if post_import_reactivation_enabled %}<a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/maintenance/post-import') else '' }}" href="/app/maintenance/post-import">Post-importación</a>{% endif %}
               <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/users') else '' }}" href="/app/users">Usuarios y permisos</a>
               <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/parameters') else '' }}" href="/app/parameters">Parámetros</a>
             {% endif %}
@@ -128,17 +129,17 @@
 
         {% if user.role in ['administrador', 'contador', 'auxiliar'] %}
         <details class="workspace-nav-group" {% if active_path.startswith('/app/liquidaciones') or active_path.startswith('/app/vacations') or active_path.startswith('/app/aguinaldo') or active_path.startswith('/app/calculations') or active_path.startswith('/app/payrolls') or active_path.startswith('/app/calculation-operations') or active_path.startswith('/app/employee-history') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 10h2m4 0h2M8 14h2m4 0h2M8 18h2m4 0h2"/></svg></span><span class="workspace-group-name">Cálculo</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 10h2m4 0h2M8 14h2m4 0h2M8 18h2m4 0h2"/></svg></span><span class="workspace-group-name">Cálculo</span><span class="workspace-group-chevron"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></summary>
           <div class="workspace-submenu">
-            <a class="workspace-nav-link {{ 'active' if (active_path.startswith('/app/calculations') or active_path == '/app/liquidaciones') and request.query_params.get('tipo') == 'salary' else '' }}" href="/app/liquidaciones?tipo=salary&amp;fast=1">Salario</a>
-            <a class="workspace-nav-link {{ 'active' if active_path == '/app/liquidaciones' and request.query_params.get('tipo', 'settlement') == 'settlement' else '' }}" href="/app/liquidaciones?tipo=settlement">Liquidación final</a>
-            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/payrolls') else '' }}" href="/app/payrolls">Nóminas mensuales</a>
+            <a data-search-terms="salarios sueldo sueldos liquidacion mensual recibos" class="workspace-nav-link {{ 'active' if (active_path.startswith('/app/calculations') or active_path == '/app/liquidaciones') and request.query_params.get('tipo') == 'salary' else '' }}" href="/app/liquidaciones?tipo=salary&amp;fast=1">Salario</a>
+            <a data-search-terms="egreso despido renuncia indemnizacion finiquito" class="workspace-nav-link {{ 'active' if active_path == '/app/liquidaciones' and request.query_params.get('tipo', 'settlement') == 'settlement' else '' }}" href="/app/liquidaciones?tipo=settlement">Liquidación final</a>
+            <a data-search-terms="planillas pagos recibos" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/payrolls') else '' }}" href="/app/payrolls">Nóminas mensuales</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculations') and request.query_params.get('tipo') == 'hours' else '' }}" href="/app/calculations?tipo=hours">Horas y recargos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculations') and request.query_params.get('tipo') == 'notice' else '' }}" href="/app/calculations?tipo=notice">Preaviso</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculations') and not request.query_params.get('tipo') else '' }}" href="/app/calculations">Calculadoras laborales</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/aguinaldo') else '' }}" href="/app/aguinaldo">Aguinaldo</a>
-            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/vacations') else '' }}" href="/app/vacations">Vacaciones</a>
-            <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'reposo' else '' }}" href="/app/calculation-operations?tipo=reposo">Reposos</a>
+            <a data-search-terms="descanso anual" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/vacations') else '' }}" href="/app/vacations">Vacaciones</a>
+            <a data-search-terms="reposos medicos subsidios" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'reposo' else '' }}" href="/app/calculation-operations?tipo=reposo">Reposos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'advance' else '' }}" href="/app/calculation-operations?tipo=advance">Anticipos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'discipline' else '' }}" href="/app/calculation-operations?tipo=discipline">Amonestaciones / Suspensión / Permisos</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calculation-operations') and request.query_params.get('tipo') == 'telegram' else '' }}" href="/app/calculation-operations?tipo=telegram">Telegrama colacionado</a>
@@ -148,27 +149,27 @@
         {% endif %}
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/reports') or (user.role != 'empresa' and active_path.startswith('/app/compliance')) or (user.role == 'administrador' and active_path.startswith('/app/audit')) %}open{% endif %}>
-          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM13 2v7h7M8 17v-3m4 3v-6m4 6v-4"/></svg></span><span class="workspace-group-name">Informes</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM13 2v7h7M8 17v-3m4 3v-6m4 6v-4"/></svg></span><span class="workspace-group-name">Informes</span><span class="workspace-group-chevron"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/reports') else '' }}" href="/app/reports" title="Abrir catálogo de informes laborales">Centro de informes</a>
             {% if user.role != 'empresa' %}
-              <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/compliance') else '' }}" href="/app/compliance">Cumplimiento REI / REOP</a>
+              <a data-search-terms="ips mtess presentaciones" class="workspace-nav-link {{ 'active' if active_path.startswith('/app/compliance') else '' }}" href="/app/compliance">Cumplimiento REI / REOP</a>
             {% endif %}
             {% if user.role == 'administrador' %}<a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/audit') else '' }}" href="/app/audit">Auditoría</a>{% endif %}
           </div>
         </details>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/certificates') or active_path.startswith('/app/documents') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M7 7h10M7 10h6m2 5 2 6 2-2 2 1-2-6"/><circle cx="17" cy="13" r="3"/></svg></span><span class="workspace-group-name">Certificados</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M7 7h10M7 10h6m2 5 2 6 2-2 2 1-2-6"/><circle cx="17" cy="13" r="3"/></svg></span><span class="workspace-group-name">Certificados</span><span class="workspace-group-chevron"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></summary>
           <div class="workspace-submenu">
-            <a class="workspace-nav-link {{ 'active' if active_path == '/app/certificates' else '' }}" href="/app/certificates">Documentos laborales</a>
+            <a data-search-terms="contratos constancias" class="workspace-nav-link {{ 'active' if active_path == '/app/certificates' else '' }}" href="/app/certificates">Documentos laborales</a>
             {% if user.role in ['administrador', 'contador', 'auxiliar'] %}<a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/certificates/mtess') else '' }}" href="/app/certificates/mtess">Protocolos y Declaraciones MTESS</a>{% endif %}
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/documents') else '' }}" href="/app/documents">Archivo documental</a>
           </div>
         </details>
 
         <details class="workspace-nav-group" {% if active_path.startswith('/app/requests') or active_path.startswith('/app/notifications') or active_path.startswith('/app/calendar') or active_path.startswith('/app/labor-code') or active_path.startswith('/app/ai') or active_path.startswith('/herramientas/comparar') or active_path.startswith('/app/security') or active_path.startswith('/app/guia') %}open{% endif %}>
-          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6a5 5 0 0 0-6 6L3 17a2.1 2.1 0 0 0 3 3l5-5a5 5 0 0 0 6-6l-3 3-3-3z"/><path d="m17 3 4 4"/></svg></span><span class="workspace-group-name">Utilitarios</span><span class="workspace-group-chevron">⌄</span></summary>
+          <summary><span class="workspace-group-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6a5 5 0 0 0-6 6L3 17a2.1 2.1 0 0 0 3 3l5-5a5 5 0 0 0 6-6l-3 3-3-3z"/><path d="m17 3 4 4"/></svg></span><span class="workspace-group-name">Utilitarios</span><span class="workspace-group-chevron"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></summary>
           <div class="workspace-submenu">
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/requests') else '' }}" href="/app/requests">Solicitudes y trámites</a>
             <a class="workspace-nav-link {{ 'active' if active_path.startswith('/app/calendar') else '' }}" href="/app/calendar">Agenda laboral</a>
@@ -190,11 +191,11 @@
     <main class="main-content" id="app-main-content" tabindex="-1">{% block content %}{% endblock %}</main>
   </div>
   <dialog id="workspaceQuickDialog" class="workspace-quick-dialog" aria-labelledby="workspaceQuickTitle">
-    <div class="workspace-quick-head"><div><small>ACCESO RÁPIDO</small><h2 id="workspaceQuickTitle">Ir a un módulo</h2></div><button type="button" class="workspace-quick-close" data-workspace-close aria-label="Cerrar">×</button></div>
-    <label class="workspace-quick-search">Buscar módulo<input type="search" data-workspace-query autocomplete="off" placeholder="Ej. vacaciones, salarios, REOP…" aria-controls="workspaceQuickResults"></label>
+    <div class="workspace-quick-head"><div><h2 id="workspaceQuickTitle">Buscar módulo</h2></div><button type="button" class="workspace-quick-close" data-workspace-close aria-label="Cerrar">×</button></div>
+    <label class="workspace-quick-search"><input aria-label="Nombre o tarea" type="search" data-workspace-query autocomplete="off" placeholder="Ej. sueldos, legajos, REOP…" aria-controls="workspaceQuickResults"></label>
     <p class="workspace-quick-count" data-workspace-count aria-live="polite"></p>
     <div id="workspaceQuickResults" class="workspace-quick-results"></div>
-    <div class="workspace-quick-footer"><button type="button" class="workspace-density-toggle" data-workspace-density aria-pressed="false">Vista compacta de tablas</button><small>Preferencia de este navegador · Esc para cerrar</small></div>
+    <div class="workspace-quick-footer"><button type="button" class="workspace-density-toggle" data-workspace-density aria-pressed="false">Vista compacta de tablas</button><small>Esc para cerrar</small></div>
   </dialog>
 {% else %}
   {% block public_content %}{% endblock %}

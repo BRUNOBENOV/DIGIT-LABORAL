@@ -72,15 +72,14 @@
 <div class="agu-v2">
   <header class="agu-head">
     <div>
-      <span class="eyebrow">CÁLCULO · AGUINALDO</span>
       <h1>Cálculo de aguinaldo</h1>
-      <p>Calculá individualmente o por empresa, con las remuneraciones computables del ejercicio ÷ 12.</p>
+      <p>Remuneraciones computables del ejercicio ÷ 12.</p>
     </div>
-    {% if user.role != 'empresa' %}<button class="btn" type="button" data-modal-open="aguinaldoModal">+ Nuevo cálculo</button>{% endif %}
+    {% if user.role != 'empresa' %}<button class="btn primary" type="button" data-modal-open="aguinaldoModal">+ Nuevo cálculo</button>{% endif %}
   </header>
   {% if request.query_params.get('duplicate') %}<p class="agu-alert" role="alert">Ya existe un cálculo para ese trabajador y ejercicio. Consultá su historial antes de guardar otra versión.</p>{% endif %}
   <section class="agu-panel" aria-labelledby="agu-context-title">
-    <h2 id="agu-context-title">Seleccionar empresa, funcionario y ejercicio</h2>
+    <h2 id="agu-context-title" class="ui-sr">Seleccionar empresa, funcionario y ejercicio</h2>
     <form method="get" action="/app/aguinaldo" id="aguinaldoFilters" class="agu-context" data-module-selection>
       <label>Empresa
         <select name="company_id" data-module-company data-searchable-entity="company" data-entity-scope="all">
@@ -101,7 +100,7 @@
       <label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ history_year if history_year is not none else '' }}" placeholder="Todos"></label>
       <button class="btn primary" type="submit">Consultar</button>
     </form>
-    <p class="agu-context-help">Elegí solamente la empresa para calcular en conjunto, o seleccioná un funcionario para consultar su detalle.</p>
+    <p class="agu-context-help">Para calcular en lote, elegí solo la empresa.</p>
   </section>
   {% if selected_employee %}
   <div class="agu-details">
@@ -220,8 +219,6 @@
       </div>
     </div>
   </section>
-  {% else %}
-  <p class="agu-caption">Seleccioná una empresa para comenzar. El funcionario es opcional.</p>
   {% endif %}
   <section class="agu-panel trace-workspace" aria-labelledby="agu-records-title">
     <div class="agu-history-head"><h2 id="agu-records-title">Historial de aguinaldos guardados · {{ history_year if history_year is not none else "Todos los ejercicios" }}</h2>
@@ -232,19 +229,19 @@
       <div class="agu-metric"><small>Base anual pendiente de informar</small><strong>{{ history_missing_base }}</strong></div>
     </div>
     <div class="agu-table-wrap">
-      <table id="aguinaldoHistory" class="trace-data-table" data-server-paginated>
+      <table id="aguinaldoHistory" class="trace-data-table" data-mobile-list data-server-paginated>
         <thead><tr><th>Funcionario</th><th>Empresa</th><th>Ejercicio</th><th>Remuneraciones informadas</th><th>Aguinaldo calculado</th><th>Estado</th><th>Observaciones</th><th>Recibo</th></tr></thead>
         <tbody>
           {% for item in items %}
           <tr>
-            <td><strong>{{ item.employee.full_name }}</strong><small class="agu-record-meta">Legajo {{ item.employee.employee_code if item.employee.employee_code is not none else "—" }} · CI {{ item.employee.document_number }}</small></td>
-            <td>{{ item.employee.company.legal_name }}</td>
-            <td>{{ item.year }}</td>
-            <td class="num">{{ ('Gs. ' ~ (item.total_remunerations|gs)) if item.total_remunerations is not none else 'No informadas' }}</td>
-            <td class="num"><strong>Gs. {{ item.calculated_amount|gs }}</strong></td>
-            <td>{{ history_state(item.status) }}</td>
-            <td>{{ operational_notes.get(item.id) or '—' }}</td>
-            <td><div class="agu-record-actions"><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Recibo</a><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}/pdf">PDF</a></div></td>
+            <td data-label="Funcionario"><strong>{{ item.employee.full_name }}</strong><small class="agu-record-meta">Legajo {{ item.employee.employee_code if item.employee.employee_code is not none else "—" }} · CI {{ item.employee.document_number }}</small></td>
+            <td data-label="Empresa">{{ item.employee.company.legal_name }}</td>
+            <td data-label="Ejercicio">{{ item.year }}</td>
+            <td data-label="Remuneraciones" class="num">{{ ('Gs. ' ~ (item.total_remunerations|gs)) if item.total_remunerations is not none else 'No informadas' }}</td>
+            <td data-label="Aguinaldo" class="num"><strong>Gs. {{ item.calculated_amount|gs }}</strong></td>
+            <td data-label="Estado">{{ history_state(item.status) }}</td>
+            <td data-label="Observaciones">{{ operational_notes.get(item.id) or '—' }}</td>
+            <td data-label="Recibo"><div class="agu-record-actions"><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Recibo</a><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}/pdf">PDF</a></div></td>
           </tr>
           {% else %}<tr><td colspan="8">Aún no hay cálculos registrados para estos filtros.</td></tr>{% endfor %}
         </tbody>

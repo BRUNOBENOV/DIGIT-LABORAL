@@ -22,10 +22,10 @@
   @media(max-width:900px){.company-maintenance-filters{grid-template-columns:1fr 1fr}.company-maintenance-filters .search-field{grid-column:1/-1}}
   @media(max-width:560px){.company-maintenance-filters{grid-template-columns:1fr}.company-maintenance-filters .search-field{grid-column:auto}.company-card-actions{display:grid;grid-template-columns:1fr 1fr}.company-card-actions .btn{width:100%}}
 </style>
-<div class="page-header"><div><span class="eyebrow">MANTENIMIENTOS</span><h1>Empresas</h1></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
+<div class="page-header"><div class="directory-title"><h1>Empresas</h1> <span class="result-total" title="Límite del estudio · {{ studio.company_limit }} empresas">{{ pager.total }}</span></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
 <nav class="maintenance-subnav" aria-label="Subsecciones de mantenimiento">
-  <a class="is-active" href="/app/companies" aria-current="page">Empresas <span>Directorio patronal</span></a>
-  <a href="/app/employees">Funcionarios <span>Legajos y secciones</span></a>
+  <a class="is-active" href="/app/companies" aria-current="page">Empresas </a>
+  <a href="/app/employees">Funcionarios </a>
   <a href="/app/sections">Secciones <span>Áreas internas</span></a>
 </nav>
 {% if request.query_params.get('form_error') %}<div class="alert danger v24-form-error" role="alert">{{ request.query_params.get('form_error') }}</div>{% endif %}
@@ -33,16 +33,16 @@
 {% if request.query_params.get('duplicate') %}<div class="alert danger" role="alert">Ya existe una empresa con ese RUC dentro del estudio.</div>{% endif %}
 {% if request.query_params.get('code_duplicate') %}<div class="alert danger" role="alert">Ese Código Empresa ya existe en el estudio. Ingresá otro código.</div>{% endif %}
 {% if request.query_params.get('archived') %}<div class="alert success" role="status">Empresa archivada. Historial conservado.</div>{% endif %}
-<form method="get" action="/app/companies" id="companyFilters" data-paginated-filters class="company-maintenance-filters" role="search" aria-label="Filtros de empresas">
+<form method="get" action="/app/companies" id="companyFilters" data-optional-filters="city department" data-paginated-filters class="company-maintenance-filters" role="search" aria-label="Filtros de empresas">
   <input type="hidden" name="direction" value="{{ sort_direction }}">
   <input type="hidden" name="company_quick" value="{{ company_quick }}">
   <label class="search-field">Código, nombre o RUC<input type="search" name="q" value="{{ q }}" placeholder="Ej.: 1024, Comercial Norte o RUC" autocomplete="off"></label>
   <label>Ciudad<select name="city"><option value="">Todas las ciudades</option>{% for city_option in cities %}<option value="{{ city_option.name }}" {{ 'selected' if selected_city == city_option.name }}>{{ city_option.name }} · {{ city_option.department }}</option>{% endfor %}</select></label>
   <label>Departamento<select name="department"><option value="">Todos los departamentos</option>{% for department_option in departments %}<option value="{{ department_option }}" {{ 'selected' if selected_department == department_option }}>{{ department_option }}</option>{% endfor %}</select></label>
   <label class="filter-check"><input type="checkbox" name="hide_archived" value="true" {{ 'checked' if hide_archived }}> Ocultar archivadas</label>
-  <button class="btn primary" type="submit">Filtrar</button>
+  <div class="list-submit"><button class="btn primary" type="submit">Filtrar</button>
+  {% if q or selected_city or selected_department or hide_archived or company_quick != 'all' %}<a href="/app/companies">Limpiar</a>{% endif %}</div>
 </form>
-<div class="plan-counter"><b>{{ pager.total }}</b><span>empresas en el resultado · <b id="companyVisibleCount">{{ companies|length }}</b> en esta página · límite del estudio: {{ studio.company_limit }}</span></div>
 <div class="maintenance-list-toolbar" aria-label="Herramientas del directorio de empresas">
   <div class="maintenance-filter-chips" aria-label="Filtros rápidos de empresas">
     {% for key, label in [('all','Todas'),('active','Activas'),('archived','Archivadas'),('no-logo','Sin logo'),('no-patronal','Sin patronal completa')] %}

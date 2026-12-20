@@ -41,17 +41,25 @@
 @media(max-width:650px){.salary-reports-hero{flex-direction:column;padding:20px}.salary-reports-count{display:flex;align-items:center;gap:8px;padding:9px 12px}.salary-reports-count b{font-size:1.2rem}.salary-report-filters{grid-template-columns:1fr 1fr}.salary-report-filters label:first-child{grid-column:1/-1}}
 @media print{.salary-reports-hero,.salary-report-filters,.salary-report-pagination,.salary-report-help,.workspace-sidebar,.modern-topbar{display:none!important}.salary-report-table-shell{border:none}.salary-report-scroll{overflow:visible}.salary-report-table{min-width:0;font-size:8pt}.salary-report-table th,.salary-report-table td{padding:5px;color:#000!important}}
 </style>
-<section class="salary-reports-hero">
-  <div><span class="eyebrow">INFORMES · REMUNERACIONES</span><h1>Liquidación de Salarios</h1><p>Consultá juntos los registros salariales de DIGIT LABORAL, incluidos los antecedentes ya incorporados al historial. Los recibos y PDF se emiten únicamente desde liquidaciones operativas que cuentan con sus datos completos.</p></div>
-  <div class="salary-reports-count"><b>{{ total }}</b><span>registros encontrados</span></div>
-</section>
+<header class="salary-reports-hero">
+  <h1>Liquidación de Salarios</h1>
+  <div class="task-tools">
+    <a class="btn ghost" href="/app/reports/liquidaciones-salarios{{ '?' ~ history_toggle_query if history_toggle_query else '' }}">{{ 'Ocultar versiones anteriores' if show_superseded else 'Ver versiones anteriores' }}</a>
+    <a class="btn primary" href="/app/liquidaciones/salarios/importar-reop">Importar Excel REOP</a>
+  </div>
+</header>
 {% if request.query_params.get('deleted') %}<div class="salary-report-notice" role="status"><strong>Carga eliminada:</strong> ya no figura entre los salarios operativos. Podés consultarla desde el filtro «Eliminado»; su trazabilidad permanece en auditoría.</div>{% endif %}
 {% if request.query_params.get('imported') is not none %}<div class="salary-report-notice" role="status"><strong>Movimientos históricos incorporados:</strong> {{ request.query_params.get('imported') }}. Omitidos por existir: {{ request.query_params.get('existing', '0') }}. Sin vínculo: {{ request.query_params.get('rejected', '0') }}. Conflictos: {{ request.query_params.get('conflicts', '0') }}. Los antecedentes están disponibles en esta misma lista.</div>{% endif %}
-<div class="salary-report-notice"><strong>Recibo de liquidación salarial con formato inspirado en MTESS.</strong> Se presentan los importes guardados por Cálculo sin volver a calcularlos. El PDF contiene Original y Duplicado con numeración DIGIT-LABORAL, sin QR. Es un documento interno, no un formulario oficial del MTESS ni constancia de pago.</div>
-<div style="display:flex;justify-content:flex-end;gap:10px;margin:9px 0 15px">
-  <a class="btn primary" href="/app/liquidaciones/salarios/importar-reop">Importar Excel REOP</a>
+<div class="salary-report-tools">
+  <details class="dl-compact-info">
+    <summary>Recibos y PDF</summary>
+    <p>Los recibos usan los importes guardados, sin recalcular. Solo se emiten con datos completos de una liquidación operativa. El PDF incluye original y duplicado con numeración de Digit Laboral, sin QR. No es un formulario oficial del MTESS ni una constancia de pago.</p>
+  </details>
+  <details class="dl-compact-info">
+    <summary>Revisar e importar antecedentes</summary>
+    <div class="task-tools">
   <a class="btn outline" href="/app/import/historical-review">Auditar MOV / LIQ</a>
-  {% if user.role in ['administrador','contador'] %}<a class="btn primary" href="/app/mov-conciliation">Conciliar MOV</a>{% endif %}
+  {% if user.role in ['administrador','contador'] %}<a class="btn outline" href="/app/mov-conciliation">Conciliar MOV</a>{% endif %}
   {% if user.role in ['administrador','contador'] %}
   <details style="position:relative;min-width:170px">
     <summary class="btn outline" style="cursor:pointer;list-style:none">Importar base antigua</summary>
@@ -64,7 +72,8 @@
     </form>
   </details>
   {% endif %}
-  <a class="btn ghost" href="/app/reports/liquidaciones-salarios{{ '?' ~ history_toggle_query if history_toggle_query else '' }}">{{ 'Ocultar versiones anteriores' if show_superseded else 'Ver versiones anteriores' }}</a>
+    </div>
+  </details>
 </div>
 {% if request.query_params.get("operational_year") %}
 <div class="salary-report-summary" role="status">
@@ -72,7 +81,7 @@
   <span>{{ request.query_params.get("operational_existing", "0") }} existentes · {{ request.query_params.get("operational_review", "0") }} para revisar · {{ request.query_params.get("operational_incomplete", "0") }} de mes en curso</span>
 </div>
 {% endif %}
-<form method="get" action="/app/reports/liquidaciones-salarios" id="salaryReportFilters" data-paginated-filters class="salary-report-filters">
+<form method="get" action="/app/reports/liquidaciones-salarios" id="salaryReportFilters" data-optional-filters="employee_id status sort" data-paginated-filters class="salary-report-filters">
 <input type="hidden" name="direction" value="{{ filters.direction }}">
 {% if show_superseded %}<input type="hidden" name="history_all" value="1">{% endif %}
     <label>Buscar<input type="search" name="q" value="{{ filters.q }}" placeholder="Empresa, RUC o funcionario"></label>
@@ -83,19 +92,20 @@
 
   <label>Ordenar por<select name="sort" id="salaryReportSort" data-sort-control data-sort-server="true" data-sort-direction="{{ filters.direction|default('asc') }}">{% for key,label in [('period','Período'),('date','Fecha'),('company','Empresa'),('employee','Funcionario'),('amount','Importe'),('status','Estado')] %}<option value="{{ key }}" {{ 'selected' if filters.sort|default('period') == key }}>{{ label }}</option>{% endfor %}</select></label>
   <button class="btn primary" type="submit">Aplicar filtros</button>
+  <a class="btn ghost" href="/app/reports/liquidaciones-salarios">Limpiar</a>
 </form>
 {% if selected_company and filters.period %}
 <div style="display:flex;justify-content:flex-end;margin:0 0 12px">
   <a class="btn primary" href="/app/reports/liquidaciones-salarios/recibos.zip?company_id={{ selected_company }}&amp;period={{ filters.period }}">Descargar recibos del mes (ZIP)</a>
 </div>
 {% endif %}
-<div class="salary-report-summary"><span><strong>{{ total }}</strong> movimientos de remuneración {{ 'incluidas las versiones anteriores' if show_superseded else 'vigentes y borradores' }} · página {{ page }} de {{ pages }}</span><span>Historial único de remuneraciones, sin duplicar la emisión</span></div>
-<section class="salary-report-table-shell trace-workspace"><div class="salary-report-scroll"><table class="salary-report-table trace-data-table" id="salaryReportTable" data-server-paginated data-sort-selector="salaryReportSort">
+<div class="salary-report-summary"><span><strong>{{ total }}</strong> movimientos de remuneración {{ 'incluidas las versiones anteriores' if show_superseded else 'vigentes y borradores' }} · página {{ page }} de {{ pages }}</span></div>
+<section class="salary-report-table-shell trace-workspace"><div class="salary-report-scroll"><table class="salary-report-table trace-data-table" id="salaryReportTable" data-mobile-list data-server-paginated data-sort-selector="salaryReportSort">
 <thead><tr><th data-sort-key="date">Registro / fecha</th><th data-sort-key="company">Empresa</th><th data-sort-key="employee">Funcionario</th><th data-sort-key="period">Período</th><th data-sort-key="status">Estado</th><th data-sort-key="amount">Salario bruto registrado</th><th>Acciones</th></tr></thead>
 <tbody>
 {% for item in items %}
 <tr>
-  <td>
+  <td data-label="Registro">
     {% if item.origin == 'current' %}
       <a href="/app/reports/liquidaciones-salarios/{{ item.id }}">DL-LS-{{ "%06d"|format(item.id) }}</a>
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }} · #{{ item.id }}</span>
@@ -105,19 +115,19 @@
       <span class="salary-report-sub">{{ item.created_at|fecha if item.created_at else 'Fecha no registrada' }}</span>
     {% endif %}
   </td>
-  <td>{{ item.company.legal_name }}<span class="salary-report-sub">RUC {{ item.company.ruc }}</span></td>
-  <td><span class="salary-report-name">{{ item.employee.full_name }}</span><span class="salary-report-sub">{{ item.employee.position or 'Cargo no registrado' }} · CI {{ item.employee.document_number }}</span></td>
-  <td>{{ item.reference_period or 'Sin período' }}</td>
-  <td>{{ history_state(item.status, 'Eliminado' if item.status == 'Anulado' else item.status) }}
+  <td data-label="Empresa">{{ item.company.legal_name }}<span class="salary-report-sub">RUC {{ item.company.ruc }}</span></td>
+  <td data-label="Funcionario"><span class="salary-report-name">{{ item.employee.full_name }}</span><span class="salary-report-sub">{{ item.employee.position or 'Cargo no registrado' }} · CI {{ item.employee.document_number }}</span></td>
+  <td data-label="Período">{{ item.reference_period or 'Sin período' }}</td>
+  <td data-label="Estado">{{ history_state(item.status, 'Eliminado' if item.status == 'Anulado' else item.status) }}
 
   </td>
-  <td class="salary-report-money">
+  <td data-label="Salario bruto" class="salary-report-money">
     {% if item.origin == 'current' %}{% if item.display_amount is none %}— <span class="salary-report-sub">Bruto no registrado</span>{% else %}Gs. {{ item.display_amount|gs }}{% endif %}
     {% elif item.raw_values and item.raw_values.get('SALARI') %}Gs. {{ item.raw_values.get('SALARI') }}
     {% else %}—{% endif %}
     {% if item.origin == 'historical' %}<span class="salary-report-sub">Importe registrado · neto sin validar</span>{% endif %}
   </td>
-  <td>
+  <td data-label="Acciones">
     {% if item.origin == 'current' %}
       <a href="/app/reports/liquidaciones-salarios/{{ item.id }}">Ver recibo</a>
       <span class="salary-report-sub"><a href="/app/reports/liquidaciones-salarios/{{ item.id }}/pdf" title="{{ 'Copia histórica sin vigencia' if item.status == 'Anulado' else 'Original y duplicado, PDF' }}">{{ 'Copia histórica PDF' if item.status == 'Anulado' else 'PDF · 2 copias' }}</a></span>

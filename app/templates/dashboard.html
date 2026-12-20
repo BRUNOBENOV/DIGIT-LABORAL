@@ -3,63 +3,22 @@
 {% block content %}
 {% set is_company = user.role == 'empresa' %}
 {% set is_lawyer = user.role == 'abogado' %}
-{% if monthly_work is not none %}
-<style>
-/* Scoped to accounting home: do not change other workspaces. */
-.home-operational{--home-ink:#17304f;--home-blue:#2454af;--home-border:#dce5f0;display:grid;gap:16px}
-.home-operational .home-welcome{background:transparent!important;border:0!important;box-shadow:none!important;padding:8px 0!important}
-.home-operational .home-welcome h1{font-size:clamp(1.6rem,2.5vw,2rem)!important;letter-spacing:-.035em;line-height:1.18;color:var(--home-ink)}
-.home-operational .home-quick-work{margin:0;gap:10px}
-.home-operational .home-quick-work>a:hover{border-color:#a8bfe6;background:#f5f8ff;box-shadow:0 4px 12px #17304f0a}
-.home-operational .home-welcome-actions .btn{min-height:36px}
-.home-operational .home-quick-work>a:focus-visible{outline:2px solid #2454af;outline-offset:3px}
-.home-operational .home-quick-work>a{display:flex!important;align-items:center;gap:12px;padding:14px!important;min-height:65px;border-radius:12px;box-shadow:0 2px 8px #17304f08}
-.home-operational .home-quick-work>a b{font-size:.9rem!important;flex:1}
-.home-operational .home-quick-work>a span{flex:none}
-.home-operational .home-quick-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;background:#edf3ff;color:var(--home-blue);border-radius:10px}
-.home-operational .home-quick-icon svg{width:22px;height:22px}
-.home-operational .work-center{background:transparent!important;border:0!important;padding:0!important;gap:14px;box-shadow:none!important}
-.home-operational .work-center-header{padding:16px;background:#fff;border:1px solid var(--home-border);border-radius:12px}
-.home-operational .work-center-header h2{font-size:1.1rem}
-.home-operational .work-overview{gap:12px}
-.home-operational .work-overview .work-kpi{background:#fff;min-height:114px;padding:15px;border-radius:13px;box-shadow:0 2px 8px #17304f08}
-.home-operational .work-overview .work-progress{background:#f0f5ff}
-.home-operational .work-kpi strong{letter-spacing:-.03em}
-.home-operational .home-more,.home-operational .work-priority-detail{border:1px solid var(--home-border);border-radius:10px;background:#fff;padding:10px 14px}
-.home-operational .home-more>summary,.home-operational .work-priority-detail>summary{cursor:pointer;color:var(--home-ink);font-size:.84rem;font-weight:650}
-.home-operational .work-reop-summary>summary small{font-weight:400;color:#53657d;margin-left:10px}
-.home-operational .home-more[open]>summary,.home-operational .work-priority-detail[open]>summary{margin-bottom:12px}
-.home-operational .work-table-head{margin-top:8px}
-.home-operational .work-table-wrap{background:#fff;border-radius:12px}
-.home-operational .work-table-wrap table{min-width:580px;table-layout:fixed}
-.home-operational .work-table-wrap th:nth-child(1){width:31%}
-.home-operational .work-table-wrap th:nth-child(2){width:25%}
-.home-operational .work-table-wrap th:nth-child(3){width:25%}
-.home-operational .work-table-wrap th:nth-child(4){width:19%}
-.home-operational .work-table-wrap :is(td,th){padding:12px!important}
-.home-operational .home-row-status{font-size:.76rem;font-weight:650;color:#226447}
-.home-operational .home-row-status.pending{color:#95631e}
-.home-operational .home-row-status.urgent{color:#a52c34}
-.home-operational .home-row-detail{margin-top:6px;font-size:.76rem}
-.home-operational .home-row-detail summary{cursor:pointer;color:#52647d;font-weight:500}
-.home-operational .home-row-detail a{display:block;margin-top:6px}
-.home-operational .work-primary-action{background:#eef4ff;border:0;border-radius:7px;padding:8px}
-.home-operational .work-actions{gap:5px}
-.home-operational .home-inline-actions{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:.72rem}
-.home-operational .home-priority-links{display:flex;flex-wrap:wrap;gap:8px}
-.home-operational .home-priority-links a{padding:9px 12px;border:1px solid #ead8bd;background:#fffaf1;color:#835119;border-radius:8px;font-size:.8rem;font-weight:600;text-decoration:none}
-.home-operational .home-priority-links a:hover{background:#fff0d8}
-@media(max-width:650px){.home-operational{gap:12px}.home-operational .home-quick-work>a{gap:8px;padding:10px!important}.home-operational .home-quick-icon{flex-basis:32px;width:32px;height:32px}.home-operational .work-table-wrap :is(td,th){padding:9px!important}.home-operational .work-reop-summary>summary small{display:block;margin:5px 0 0 15px}}
-</style>
-{% endif %}
-
 <div class="home-dashboard{{ ' home-operational' if monthly_work is not none else '' }}">
   <section class="home-welcome">
     <div class="home-welcome-copy">{% if monthly_work is none %}<span class="eyebrow">Digit Laboral / Inicio</span>{% endif %}
-      <h1>{% if is_company %}Mi empresa{% elif is_lawyer %}Espacio jurídico{% else %}Centro de operaciones laborales{% endif %}</h1>
-      <p>{% if is_company %}Consultá el expediente de tu empresa, revisá documentos y seguí tus solicitudes desde un solo lugar.{% elif is_lawyer %}Consultá expedientes, revisá la normativa laboral, prepará documentos y seguí los trámites asignados sin entrar en tareas de nómina que no corresponden a tu rol.{% else %}Gestioná salarios, nóminas y obligaciones desde un solo lugar.{% endif %}</p>
+      {% if monthly_work is not none %}
+        <h1 id="monthly-work-title">Resumen mensual</h1>
+        <p>Al {{ monthly_work.cutoff|fecha }} · {{ monthly_work.company_count }} {{ 'empresa activa' if monthly_work.company_count == 1 else 'empresas activas' }}</p>
+      {% else %}
+        <h1>{{ 'Mi empresa' if is_company else 'Espacio jurídico' if is_lawyer else 'Inicio' }}</h1>
+      {% endif %}
     </div>
-    <div class="home-welcome-actions"><a class="btn outline" href="/app/guia">Guía de uso</a>
+    <div class="home-welcome-actions">
+      {% if monthly_work is not none %}
+      <label class="home-period">Período
+        <input form="workFilters" type="month" name="work_period" value="{{ monthly_work.period }}" max="{{ monthly_work.today.strftime('%Y-%m') }}" min="2000-01" required>
+      </label>
+      {% else %}<a class="btn outline" href="/app/guia">Guía de uso</a>{% endif %}
       {% if is_company %}<a class="btn primary" href="/app/requests">+ Nueva solicitud</a>{% elif is_lawyer %}<a class="btn primary" href="/app/requests?assigned_filter=mine">Mis trámites asignados</a>{% elif user.role in ['administrador', 'contador'] %}<a class="btn primary" href="/app/companies?open=companyModal">+ Nueva empresa</a>{% else %}<a class="btn primary" href="/app/employees?open=employeeModal">+ Nuevo funcionario</a>{% endif %}
     </div>
   </section>
@@ -70,10 +29,11 @@
 
   {% if monthly_work is not none %}
   <nav class="home-quick-work" aria-label="Accesos de trabajo diario">
-    <a href="/app/payrolls?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></svg></i><b>Nóminas mensuales</b><span aria-hidden="true">→</span></a>
-    <a href="/app/reports/liquidaciones-salarios?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.1m11.9 0h.1"/></svg></i><b>Salarios</b><span aria-hidden="true">→</span></a>
-    {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5"/></svg></i><b>REOP mensual</b><span aria-hidden="true">→</span></a>{% endif %}
-    <a href="/app/reports"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M6 16v-4m6 4V8m6 8V4"/></svg></i><b>Informes</b><span aria-hidden="true">→</span></a>
+    <a href="/app/liquidaciones?tipo=salary&amp;fast=1&amp;month={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="3"/><path d="M8 6h8M8 11h1m3 0h.1m3.9 0h.1M8 15h1m3 0h.1m3.9 0v3M8 18h4"/></svg></i><b>Calcular salario</b></a>
+    <a href="/app/payrolls?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></svg></i><b>Nóminas mensuales</b></a>
+    <a href="/app/reports/liquidaciones-salarios?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.1m11.9 0h.1"/></svg></i><b>Ver salarios</b></a>
+    {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/reop-month?period={{ monthly_work.period }}"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5"/></svg></i><b>REOP mensual</b></a>{% endif %}
+    <a href="/app/reports"><i class="home-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M6 16v-4m6 4V8m6 8V4"/></svg></i><b>Informes</b></a>
   </nav>
   {% include 'monthly_dashboard.html' %}
   {% endif %}
