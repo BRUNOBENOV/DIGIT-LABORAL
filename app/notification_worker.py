@@ -6,12 +6,44 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from .database import SessionLocal, apply_session_tenant_context
+from .labor_alerts import TEAM, labor_alerts, sync_labor_alerts
+from .period_coverage import current_paraguay_date
 from .models import Company, CompanyRequest, OfficialCertificateRecord, RequestWorkflow, Studio, User
 from .official_certificates import OFFICIAL_CERTIFICATE_TYPES, official_certificate_state
 from .notification_service import create_notification, dispatch_notification_outbox
 
 logger = logging.getLogger("digit.notification_worker")
 CLOSED_STATUSES = {"Resuelta", "Rechazada", "Aplicada"}
+
+
+def sync_studio_reminders(today: date | None = None) -> int:
+    """Refresh team inboxes without enqueueing messages for external delivery."""
+    today = today or current_paraguay_date()
+    # RLS permits only the trusted scheduler to enumerate active studio IDs.
+    with SessionLocal() as registry:
+        registry.info["is_superadmin"] = True
+        apply_session_tenant_context(registry)
+        studio_ids = list(registry.scalars(select(Studio.id).where(
+            Studio.active.is_(True), Studio.payment_status == "Activo"
+        ).order_by(Studio.id)))
+    total = 0
+    for studio_id in studio_ids:
+        with SessionLocal() as db:
+            # Scoped administrator access is required to enumerate this team's users.
+            db.info.update(studio_id=studio_id, is_superadmin=False, user_role="administrador")
+            apply_session_tenant_context(db)
+            team = list(db.scalars(select(User).where(
+                User.studio_id == studio_id, User.active.is_(True), User.role.in_(TEAM)
+            ).order_by(User.id)))
+            if not team:
+                continue
+            alerts = list(labor_alerts(db, studio_id, today))
+            for user in team:
+                sync_labor_alerts(db, user, today, alerts=alerts)
+            db.commit()
+            total += len(alerts)
+    logger.info("Labor reminder sweep completed: studios=%s active_events=%s", len(studio_ids), total)
+    return total
 
 
 def create_due_request_notifications(today: date | None = None) -> int:
@@ -129,6 +161,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     created = create_due_request_notifications()
     certificate_created = create_due_official_certificate_notifications()
+    sync_studio_reminders()
     delivered = dispatch_notification_outbox()
     logger.info(
         "Notification sweep done: requests=%s official_certificates=%s deliveries=%s",

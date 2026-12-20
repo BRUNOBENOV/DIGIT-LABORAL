@@ -708,11 +708,7 @@ def test_copy_calculation_preserves_original_and_needs_recalculation(web_case):
 def test_calendar_handles_february_29_admission(web_case, monkeypatch):
     from app import main as core
     client, db, _, company, employee, _ = web_case
-    class FixedDate(date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 1, 15)
-    monkeypatch.setattr(core, "date", FixedDate)
+    monkeypatch.setattr(core, "current_paraguay_date", lambda: date(2026, 1, 15))
     employee.admission_date = date(2024, 2, 29)
     db.commit()
     response = client.get("/app/calendar", params={"company_id": company.id})

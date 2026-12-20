@@ -1,53 +1,88 @@
 {% extends "base.html" %}
+{% from "components/pagination.html" import render_pagination %}
 {% block title %}Notificaciones | Digit Laboral{% endblock %}
 {% block page_name %}Notificaciones{% endblock %}
 {% block content %}
-<div class="page-header">
-  <div><span class="eyebrow">CENTRO DE AVISOS</span><h1>Notificaciones</h1><p>Seguimiento de asignaciones, respuestas, decisiones y plazos de los trámites.</p></div>
-  {% if unread_count %}<form method="post" action="/app/notifications/read-all"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn outline" type="submit">Marcar todas como leídas</button></form>{% endif %}
-</div>
-<div class="notification-toolbar">
-  <div class="notification-filters">
-    <a class="{{ 'active' if filter_value == 'all' else '' }}" href="/app/notifications?filter_value=all">Todas</a>
-    <a class="{{ 'active' if filter_value == 'unread' else '' }}" href="/app/notifications?filter_value=unread">No leídas ({{ unread_count }})</a>
-    <a class="{{ 'active' if filter_value == 'read' else '' }}" href="/app/notifications?filter_value=read">Leídas</a>
-  </div>
-  <span class="eyebrow">{{ items|length }} avisos mostrados</span>
-</div>
-<section class="notification-list">
-{% for item in items %}
-  <article class="notification-item {{ 'unread' if not item.read_at else '' }}">
-    <div class="notification-mark">{% if item.event_type in ['solicitud_creada','solicitud_asignada'] %}✉{% elif item.event_type in ['decision_solicitud','estado_solicitud','solicitud_aplicada'] %}✓{% elif item.event_type == 'adjunto_solicitud' %}▤{% else %}•{% endif %}</div>
-    <div>
-      <h3>{% if not item.read_at %}<span class="notification-unread-dot"></span>{% endif %}{{ item.title }}</h3>
-      <p>{{ item.body }}</p>
-      <time datetime="{{ item.created_at.isoformat() }}">{{ item.created_at.strftime('%d/%m/%Y %H:%M') }}{% if not item.read_at %} · No leída{% else %} · Leída{% endif %}</time>
+<div class="labor-inbox">
+  <header class="page-header">
+    <div><h1>Notificaciones</h1>
+      {% if topics %}<p>Te avisamos seis meses antes de que cada funcionario cumpla 5 o 10 años.</p>{% endif %}
     </div>
-    <form method="post" action="/app/notifications/{{ item.id }}/open">
+    {% if unread_count and not topic and not q and filter_value != 'read' %}
+    <form method="post" action="/app/notifications/read-all">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="btn outline" type="submit">{{ 'Abrir trámite' if item.related_request_id else 'Abrir' }}</button>
+      <button class="btn outline" type="submit">Marcar todas como leídas</button>
     </form>
-  </article>
-{% else %}
-  <div class="notification-empty"><h2>No hay notificaciones en esta vista</h2><p>Los avisos nuevos aparecerán acá cuando haya actividad en tus trámites.</p></div>
-{% endfor %}
-</section>
-<script>
-(function () {
-  const badges = document.querySelectorAll('.notification-count');
-  if (!badges.length) return;
-  const refresh = async () => {
-    try {
-      const response = await fetch('/app/notifications/unread-count', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
-      if (!response.ok) return;
-      const data = await response.json();
-      badges.forEach(badge => {
-        badge.textContent = data.count > 99 ? '99+' : String(data.count);
-        badge.hidden = !data.count;
-      });
-    } catch (_) { /* La bandeja continúa funcionando si falla el sondeo. */ }
-  };
-  window.setInterval(refresh, 60000);
-})();
-</script>
+    {% endif %}
+  </header>
+
+  <div class="inbox-tools">
+    <nav class="inbox-views" aria-label="Estado de lectura">
+      {% for code, label in [('all','Todas'), ('unread','No leídas'), ('read','Leídas')] %}
+      <a href="{{ pager.url(page=1, filter_value=code) }}" {% if filter_value == code %}aria-current="page"{% endif %}>{{ label }}{% if code == "unread" %} <b>{{ unread_count }}</b>{% endif %}</a>
+      {% endfor %}
+    </nav>
+    <form method="get" id="inbox-search" action="/app/notifications" data-paginated-filters>
+      <input type="hidden" name="filter_value" value="{{ filter_value }}">
+      <input type="hidden" name="topic" value="{{ topic }}">
+      <input type="search" name="q" value="{{ q }}" maxlength="120" placeholder="{{ 'Funcionario, legajo o empresa' if topics else 'Buscar avisos' }}" aria-label="Buscar notificaciones">
+      <button class="btn outline" type="submit">Buscar</button>
+      {% if q %}<a href="{{ pager.url(page=1, q='') }}">Limpiar</a>{% endif %}
+    </form>
+  </div>
+  {% if topics %}
+    <nav class="inbox-topics" aria-label="Tipo de aviso">
+      {% for code, count in totals.items() %}
+        {% if count or code in ('', '5', '10', topic) %}
+        <a href="{{ pager.url(page=1, topic=code) }}" {% if topic == code %}aria-current="page"{% endif %}>{{ 'Todos los avisos' if not code else 'Otros' if code == 'otros' else topics[code][1] }} <b>{{ count }}</b></a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+  {% endif %}
+
+  <section id="inbox-results" class="notification-list" aria-label="Avisos" data-server-search>
+  {% for item in items %}
+    {% set info = detail.get(item.id) %}
+    <article class="notification-item{{ ' unread' if not item.read_at }}" data-topic="{{ item.event_type }}">
+      {% if info %}
+        <div class="inbox-date" data-tone="{{ info.tone }}">
+          {% if info.due %}<time datetime="{{ info.due.isoformat() }}">{{ info.due|fecha }}</time>{% endif %}
+          <span>{{ info.when }}</span>
+        </div>
+      {% else %}
+        <div class="inbox-date"><time datetime="{{ item.created_at.isoformat() }}">{{ item.created_at|fecha }}</time><span>{{ item.created_at.strftime('%H:%M') }}</span></div>
+      {% endif %}
+      <div class="inbox-copy">
+        <div class="inbox-meta">
+          {% if not item.read_at %}<span class="notification-unread-dot" aria-hidden="true"></span>{% endif %}
+          <b>{% if info %}{{ info.label }}{% elif item.related_request_id %}Trámite{% else %}Aviso{% endif %}</b>
+          <span>· {{ 'Leída' if item.read_at else 'No leída' }}</span>
+        </div>
+        <h2>{{ item.title }}</h2>
+        <p>{{ item.body }}</p>
+      </div>
+      <div class="inbox-actions">
+        <form method="post" action="/app/notifications/{{ item.id }}/open">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn outline" type="submit">{{ info.action if info else 'Abrir trámite' if item.related_request_id else 'Abrir' }}</button>
+        </form>
+        {% if not item.read_at %}
+        <form method="post" action="/app/notifications/{{ item.id }}/read">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="back" value="{{ pager.url() }}">
+          <button class="inbox-read" type="submit" aria-label="Marcar como leída la notificación de {{ item.title }}">Marcar leída</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+  {% else %}
+    <div class="notification-empty"><h2>{{ 'Sin coincidencias' if q else 'No hay avisos en esta vista' }}</h2>
+      {% if q or topic or filter_value != 'all' %}<a href="/app/notifications">Ver todas las notificaciones</a>{% endif %}
+    </div>
+  {% endfor %}
+  </section>
+  {% if pager.pages > 1 or pager.page_size != 25 %}
+    {{ render_pagination(pager, 'inbox-search', 'inbox-results', 'avisos') }}
+  {% endif %}
+</div>
 {% endblock %}
