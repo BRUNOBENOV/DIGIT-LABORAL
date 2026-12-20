@@ -40,6 +40,11 @@
   .employee-action-panel .employee-delete-action{color:#b2333d;font-weight:750}
   .employee-action-panel .employee-no-settlement{font-size:.75rem;color:var(--text-secondary,#9eacbf)}
   .exit-modal-notice{border:1px solid var(--border-color,#334155);padding:12px 14px;border-radius:9px;line-height:1.5}
+  #employeeForm .form-actions{position:sticky;bottom:0;z-index:2;background:var(--visual-surface,#fff);border-top:1px solid var(--visual-line,#dce5f0);padding:12px 0;margin-bottom:0}
+  #employeeForm .employee-form-section{scroll-margin-top:12px}
+  #employeeForm .form-section-nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+  #employeeForm .form-section-nav button{font:inherit;font-size:.78rem;padding:7px 10px;border-radius:7px;border:1px solid var(--visual-line,#dce5f0);background:var(--visual-surface,#fff);color:var(--visual-ink,#17304f);cursor:pointer}
+  #employeeForm .form-section-nav button:focus-visible{outline:2px solid #3569bd;outline-offset:2px}
 </style>
 {% if request.query_params.get('deleted') == '1' %}<div class="alert success" role="status">Funcionario eliminado definitivamente. La acción quedó registrada en auditoría.</div>{% endif %}
 <div class="page-header">
@@ -200,7 +205,7 @@
     <span class="eyebrow" id="employeeFormEyebrow">MANTENIMIENTOS · FUNCIONARIOS</span>
     <h2 id="employeeFormTitle">Registrar funcionario</h2>
     <p class="modal-intro" id="employeeFormIntro">Seleccioná la empresa y completá los datos del funcionario.</p>
-    <form method="post" action="/app/employees" id="employeeForm" class="form-grid" novalidate>
+    <form method="post" action="/app/employees" id="employeeForm" class="form-grid" data-section-navigation=".employee-form-section" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="employee-form-section">IDENTIFICACIÓN DEL LEGAJO</div>
       <label>Código Legajo<input name="employee_code" id="employeeCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" placeholder="Automático" aria-describedby="employeeCodeFeedback"><small class="employee-field-help">Se asigna al guardar. Opcional para consultar un legajo existente.</small></label>
@@ -455,10 +460,12 @@
     if (!field("full_name").value.trim() || !field("document_number").value.trim() || !field("position").value.trim()) {
       event.preventDefault();
       setFeedback("Completá el nombre, la cédula y el cargo.", "error");
+      ["full_name", "document_number", "position"].map(field).find(input => !input.value.trim())?.focus();
       return;
     }
     if (!companySelect.value || (code && checkedKey !== companySelect.value + ":" + code)) {
-      setFeedback("Confirmá el Código Legajo y esperá la consulta antes de guardar.", "error");
+      setFeedback("Confirmá la empresa y el Código Legajo antes de guardar.", "error");
+      (companySelect.value ? codeInput : companySelect).focus();
       return;
     }
     if (!form.checkValidity()) { form.reportValidity(); return; }
@@ -482,6 +489,7 @@
       window.location.href = "/app/employees/" + result.id;
     } catch(error) {
       setFeedback(error.message || "No se confirmó el guardado.", "error");
+      feedback.scrollIntoView({block:"nearest"});
       submit.disabled = false;
       submit.textContent = label;
     }

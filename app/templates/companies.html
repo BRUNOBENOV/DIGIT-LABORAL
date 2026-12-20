@@ -21,6 +21,11 @@
   .company-field-help{display:block;font-size:.7rem;line-height:1.4;color:var(--text-secondary,#aab8cc);font-weight:500;margin-top:4px}
   @media(max-width:900px){.company-maintenance-filters{grid-template-columns:1fr 1fr}.company-maintenance-filters .search-field{grid-column:1/-1}}
   @media(max-width:560px){.company-maintenance-filters{grid-template-columns:1fr}.company-maintenance-filters .search-field{grid-column:auto}.company-card-actions{display:grid;grid-template-columns:1fr 1fr}.company-card-actions .btn{width:100%}}
+  #companyForm .form-actions{position:sticky;bottom:0;z-index:2;background:var(--visual-surface,#fff);border-top:1px solid var(--visual-line,#dce5f0);padding:12px 0;margin-bottom:0}
+  #companyForm .company-form-section{scroll-margin-top:12px}
+  #companyForm .form-section-nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+  #companyForm .form-section-nav button{font:inherit;font-size:.78rem;padding:7px 10px;border-radius:7px;border:1px solid var(--visual-line,#dce5f0);background:var(--visual-surface,#fff);color:var(--visual-ink,#17304f);cursor:pointer}
+  #companyForm .form-section-nav button:focus-visible{outline:2px solid #3569bd;outline-offset:2px}
 </style>
 <div class="page-header"><div class="directory-title"><h1>Empresas</h1> <span class="result-total" title="Límite del estudio · {{ studio.company_limit }} empresas">{{ pager.total }}</span></div>{% if user.role in ['administrador','contador'] %}<button class="btn primary" type="button" data-modal-open="companyModal">+ Nueva empresa</button>{% endif %}</div>
 <nav class="maintenance-subnav" aria-label="Subsecciones de mantenimiento">
@@ -85,7 +90,7 @@
 
 {% if user.role in ['administrador','contador'] %}
 <div class="modal" id="companyModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div><section class="modal-card"><button class="modal-x" type="button" data-modal-close aria-label="Cerrar formulario">×</button><span class="eyebrow" id="companyFormEyebrow">MANTENIMIENTOS · EMPRESAS</span><h2 id="companyFormTitle">Registrar empresa</h2><p class="modal-intro">El código recupera empresas existentes.</p>
-<form method="post" action="/app/companies" id="companyForm" class="form-grid" novalidate>
+<form method="post" action="/app/companies" id="companyForm" class="form-grid" data-section-navigation=".company-form-section" novalidate>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="company-form-section">IDENTIFICACIÓN</div>
 <label>Código Empresa<input name="company_code" id="companyCode" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required aria-describedby="companyCodeFeedback"><small class="company-field-help">Único en el estudio.</small></label>
@@ -243,6 +248,7 @@
     if (checkedCode !== codeInput.value.trim() || !checkedCode) {
       event.preventDefault();
       setFeedback("Consultá el código y confirmá su disponibilidad antes de guardar.", "error");
+      codeInput.focus();
       return;
     }
     if (!form.checkValidity()) {
@@ -289,6 +295,7 @@
       if (!response.ok) {
         const message = typeof result.detail === "string" ? result.detail : "No se pudieron guardar los datos. Revisá los campos e intentá otra vez.";
         setFeedback(message, "error");
+        feedback.scrollIntoView({block:"nearest"});
         submit.disabled = false;
         submit.textContent = oldLabel;
         return;
@@ -296,6 +303,7 @@
       window.location.href = "/app/companies/" + result.id + "?company_saved=1";
     } catch (error) {
       setFeedback("No se pudo conectar con el servidor. No se confirmó ningún cambio; volvé a intentar.", "error");
+      feedback.scrollIntoView({block:"nearest"});
       submit.disabled = false;
       submit.textContent = oldLabel;
     }
