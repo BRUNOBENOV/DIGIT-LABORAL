@@ -901,6 +901,8 @@ def test_notification_cron_endpoint_requires_bearer_token(monkeypatch):
         "settings",
         replace(main_module.settings, notification_cron_token="test-scheduler-secret"),
     )
+    refreshed = []
+    monkeypatch.setattr(main_module, "sync_studio_reminders", lambda: refreshed.append(True))
     monkeypatch.setattr(main_module, "create_due_request_notifications", lambda: 2)
     monkeypatch.setattr(main_module, "create_due_official_certificate_notifications", lambda: 1)
     monkeypatch.setattr(main_module, "dispatch_notification_outbox", lambda: {"sent": 3, "failed": 0, "checked": 3})
@@ -908,11 +910,13 @@ def test_notification_cron_endpoint_requires_bearer_token(monkeypatch):
     with TestClient(app) as client:
         unauthorized = client.post("/internal/cron/notifications")
         assert unauthorized.status_code == 401
+        assert refreshed == []
         authorized = client.post(
             "/internal/cron/notifications",
             headers={"Authorization": "Bearer test-scheduler-secret"},
         )
         assert authorized.status_code == 200
+        assert refreshed == [True]
         assert authorized.json() == {
             "ok": True,
             "request_notices_created": 2,

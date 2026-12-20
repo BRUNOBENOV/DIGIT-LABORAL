@@ -38,7 +38,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .ai_service import generate_assistance
 from .auth import hash_password, verify_password
-from .labor_calculator import amount as round_gs, anniversary as labor_anniversary
+from .labor_calculator import amount as round_gs
+from .labor_alerts import TEAM, anniversary_alerts, notification_scope, sync_labor_alerts
+from .notification_inbox import inbox_context
 from .labor_wage_rules import minimum_wage_for_period
 from .salary_history import record_salary_change, salary_amount_on, salary_at, salary_for_period, salary_from_history
 from .certificate_autofill import certificate_dossier_data, missing_contract_fields, has_pending_marker
@@ -139,6 +141,7 @@ from .official_certificates import (
     official_certificate_state,
 )
 from .notification_worker import (
+    sync_studio_reminders,
     create_due_official_certificate_notifications,
     create_due_request_notifications,
 )
@@ -288,6 +291,10 @@ async def _periodic_notification_sweep() -> None:
             await asyncio.to_thread(dispatch_notification_outbox)
         except Exception:
             logger.exception("Scheduled notification sweep failed")
+        try:
+            await asyncio.to_thread(sync_studio_reminders)
+        except Exception:
+            logger.exception("Labor reminder sweep failed")
         await asyncio.sleep(60 * 60)
 
 
@@ -1283,7 +1290,7 @@ def render(request: Request, template: str, db: Session, user: User | None = Non
     if user and user.role != "superadmin":
         data["notification_unread_count"] = db.scalar(
             select(func.count(Notification.id)).where(
-                Notification.recipient_user_id == user.id,
+                *notification_scope(user),
                 Notification.read_at.is_(None),
             )
         ) or 0
@@ -4494,7 +4501,7 @@ def calendar_page(
     employees_query = select(Employee).where(Employee.company_id.in_(company_ids)) if company_ids else select(Employee).where(False)
     if company_id and company_id in company_ids:
         employees_query = employees_query.where(Employee.company_id == company_id)
-    employees = list(db.scalars(employees_query.order_by(Employee.full_name)))
+    employees = seed_choices(db, employees_query.order_by(Employee.full_name), Employee, request=request)
     query = select(LaborDeadline).where(LaborDeadline.company_id.in_(company_ids)) if company_ids else select(LaborDeadline).where(False)
     if company_id and company_id in company_ids:
         query = query.where(LaborDeadline.company_id == company_id)
@@ -4503,31 +4510,33 @@ def calendar_page(
     if status_filter:
         query = query.where(LaborDeadline.status == status_filter)
     deadlines = list(db.scalars(query.order_by(LaborDeadline.due_date, LaborDeadline.priority)))
-    today_value = date.today()
+    today_value = current_paraguay_date()
     horizon = today_value + timedelta(days=60)
-    automatic_alerts: list[dict] = []
-    for employee in employees:
-        anniversary = labor_anniversary(employee.admission_date, today_value.year - employee.admission_date.year)
-        if anniversary < today_value:
-            anniversary = labor_anniversary(employee.admission_date, today_value.year + 1 - employee.admission_date.year)
-        if anniversary <= horizon:
-            automatic_alerts.append({
-                "date": anniversary, "type": "Aniversario laboral", "title": employee.full_name,
-                "detail": f"Ingreso: {format_date(employee.admission_date)} · {employee.company.legal_name}",
-                "employee_id": employee.id,
-            })
-    vacation_query = select(Vacation).join(Employee).where(Employee.company_id.in_(company_ids), Vacation.start_date.is_not(None)) if company_ids else select(Vacation).where(False)
-    for vacation in db.scalars(vacation_query):
-        if vacation.start_date and today_value <= vacation.start_date <= horizon:
-            automatic_alerts.append({
-                "date": vacation.start_date, "type": "Vacaciones", "title": vacation.employee.full_name,
-                "detail": f"Periodo {vacation.period_year} · {vacation.status}", "employee_id": vacation.employee_id,
-            })
+    selected_ids = [company_id] if company_id and company_id in company_ids else company_ids
+    automatic_alerts = list(anniversary_alerts(
+        db, user.studio_id, today_value, company_ids=selected_ids, employee_id=employee_id,
+        calendar=True, extended=user.role in TEAM,
+    ))
+    vacation_query = (
+        select(Vacation.start_date, Vacation.period_year, Vacation.status, Vacation.employee_id, Employee.full_name)
+        .join(Employee, Employee.id == Vacation.employee_id)
+        .join(Company, Company.id == Employee.company_id)
+        .where(Employee.company_id.in_(selected_ids), Employee.status == "Activo", Company.status == "Activa",
+               Vacation.start_date.between(today_value, horizon),
+               Vacation.status.notin_(("Anulada", "Rechazada", "Cancelada")))
+    )
+    if employee_id is not None:
+        vacation_query = vacation_query.where(Vacation.employee_id == employee_id)
+    for vacation in db.execute(vacation_query):
+        automatic_alerts.append({
+            "date": vacation.start_date, "type": "Vacaciones", "title": vacation.full_name,
+            "detail": f"Período {vacation.period_year} · {vacation.status}", "employee_id": vacation.employee_id,
+        })
     automatic_alerts.sort(key=lambda item: item["date"])
     overdue_count = sum(item.status == "Pendiente" and item.due_date < today_value for item in deadlines)
     upcoming_count = sum(item.status == "Pendiente" and today_value <= item.due_date <= today_value + timedelta(days=7) for item in deadlines)
     return render(
-        request, "calendar.html", db, user, companies=companies, employees=employees, deadlines=deadlines,
+        request, "calendar.html", db, user, today=today_value, companies=companies, employees=employees, deadlines=deadlines,
         automatic_alerts=automatic_alerts, selected_company=company_id, selected_employee=employee_id,
         status_filter=status_filter, overdue_count=overdue_count, upcoming_count=upcoming_count,
     )
@@ -4824,6 +4833,7 @@ def run_notification_cron(request: Request):
 
     request_notices = create_due_request_notifications()
     certificate_notices = create_due_official_certificate_notifications()
+    sync_studio_reminders()
     deliveries = dispatch_notification_outbox()
     return JSONResponse({
         "ok": True,
@@ -4838,6 +4848,7 @@ def notifications_page(
     request: Request,
     background_tasks: BackgroundTasks,
     filter_value: str = "all",
+    topic: str = "", q: str = "", page: int = 1, page_size: int = 25,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
@@ -4845,29 +4856,33 @@ def notifications_page(
         return RedirectResponse("/admin", status_code=303)
     # Materialize due-date notices when the recipient opens the inbox. A daily
     # worker can do the same sweep proactively; dedupe keys prevent repeats.
+    today = current_paraguay_date()
+    alerts = sync_labor_alerts(db, user, today)
     _sync_due_notifications_for_user(db, background_tasks, user)
     db.commit()
-    query = select(Notification).where(Notification.recipient_user_id == user.id)
-    if filter_value == "unread":
-        query = query.where(Notification.read_at.is_(None))
-    elif filter_value == "read":
-        query = query.where(Notification.read_at.is_not(None))
-    elif filter_value != "all":
-        filter_value = "all"
-    items = list(db.scalars(query.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(100)))
-    unread_count = db.scalar(select(func.count(Notification.id)).where(
-        Notification.recipient_user_id == user.id, Notification.read_at.is_(None)
-    )) or 0
-    return render(
-        request, "notifications.html", db, user,
-        items=items, filter_value=filter_value, unread_count=unread_count,
-    )
+    if user.role in TEAM and user.studio_id:
+        request.session["labor_reminders"] = f"{user.studio_id}:{user.id}:{today}"
+    context = inbox_context(db, user, alerts, today, filter_value=filter_value, topic=topic,
+                            q=q, page=page, page_size=page_size)
+    return render(request, "notifications.html", db, user, **context)
 
 
 @app.get("/app/notifications/unread-count")
-def notifications_unread_count(user: User = Depends(require_user), db: Session = Depends(get_db)):
+def notifications_unread_count(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    # Refresh once per local day when the service wakes, off the dashboard request.
+    if user.role in TEAM and user.studio_id:
+        today = current_paraguay_date()
+        marker = f"{user.studio_id}:{user.id}:{today}"
+        if request.session.get("labor_reminders") != marker:
+            try:
+                sync_labor_alerts(db, user, today)
+                db.commit()
+                request.session["labor_reminders"] = marker
+            except Exception:
+                db.rollback()
+                logger.exception("Could not refresh labor reminders for the bell")
     count = db.scalar(select(func.count(Notification.id)).where(
-        Notification.recipient_user_id == user.id,
+        *notification_scope(user),
         Notification.read_at.is_(None),
     )) or 0
     return JSONResponse({"count": count})
@@ -4876,7 +4891,7 @@ def notifications_unread_count(user: User = Depends(require_user), db: Session =
 @app.post("/app/notifications/read-all")
 def notifications_read_all(user: User = Depends(require_user), db: Session = Depends(get_db)):
     items = list(db.scalars(select(Notification).where(
-        Notification.recipient_user_id == user.id,
+        *notification_scope(user),
         Notification.read_at.is_(None),
     )))
     now = datetime.now(UTC)
@@ -4894,7 +4909,7 @@ def notification_open(
 ):
     item = db.scalar(select(Notification).where(
         Notification.id == notification_id,
-        Notification.recipient_user_id == user.id,
+        *notification_scope(user),
     ))
     if not item:
         raise HTTPException(404, "Notificación no encontrada.")
@@ -4910,18 +4925,21 @@ def notification_open(
 @app.post("/app/notifications/{notification_id}/read")
 def notification_mark_read(
     notification_id: int,
+    back: Annotated[str, Form()] = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     item = db.scalar(select(Notification).where(
         Notification.id == notification_id,
-        Notification.recipient_user_id == user.id,
+        *notification_scope(user),
     ))
     if not item:
         raise HTTPException(404, "Notificación no encontrada.")
     if item.read_at is None:
         item.read_at = datetime.now(UTC)
         db.commit()
+    if back.startswith("/app/notifications?") and len(back) <= 2048:
+        return RedirectResponse(back, status_code=303)
     return RedirectResponse("/app/notifications", status_code=303)
 
 

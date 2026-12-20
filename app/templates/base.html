@@ -14,7 +14,7 @@
   {% if request.url.path == '/app' %}<link rel="stylesheet" href="{{ url_for('static', path='monthly-dashboard-2747.css') }}?v={{ app_version }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static', path='v23.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='v24.css') }}?v={{ app_version }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='notifications.css') }}?v={{ app_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='notifications.css') }}?v={{ app_version }}-inbox1">
   <link rel="stylesheet" href="{{ url_for('static', path='labor-suite.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='traceability-2691.css') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='history-workspace.css') }}?v={{ app_version }}-history1">
@@ -216,7 +216,7 @@
 {% if kind == 'settlement' and private %}<script src="{{ url_for('static', path='payroll-average.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind == 'settlement' %}<script src="{{ url_for('static', path='payroll-annual.js') }}?v={{ app_version }}" defer></script>{% endif %}
 {% if kind in ['salary','settlement'] %}<script src="{{ url_for('static', path='calculator-quick.js') }}?v={{ app_version }}-vacation-proration3-cycle1" defer></script>{% endif %}
-<script src="{{ url_for('static', path='experience.js') }}?v={{ app_version }}"></script>
+<script src="{{ url_for('static', path='experience.js') }}?v={{ app_version }}-inbox1"></script>
 <script>
 (function () {
   const badges = document.querySelectorAll('.notification-count');
@@ -226,12 +226,15 @@
       const response = await fetch('/app/notifications/unread-count', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
       if (!response.ok) return;
       const data = await response.json();
+      const bell = document.querySelector('.workspace-notice');
+      if (bell) bell.setAttribute('aria-label', 'Notificaciones, ' + data.count + ' sin leer');
       badges.forEach(badge => {
         badge.textContent = data.count > 99 ? '99+' : (data.count ? String(data.count) : '');
         badge.hidden = !data.count;
       });
     } catch (_) { /* Se mantiene el último contador si falla la consulta. */ }
   };
+  {% if active_path == '/app' %}refresh();{% endif %}
   window.setInterval(refresh, 60000);
 })();
 </script>

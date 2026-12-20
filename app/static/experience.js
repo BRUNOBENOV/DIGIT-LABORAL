@@ -81,7 +81,7 @@
   // Búsqueda por texto en solicitudes y notificaciones; los filtros por estado siguen funcionando.
   const installCardFilter = (selector, kind, itemSelector) => {
     document.querySelectorAll(selector).forEach(container => {
-      if (container.querySelector(".experience-filter")) return;
+      if (container.hasAttribute("data-server-search") || container.querySelector(".experience-filter")) return;
       const items = [...container.querySelectorAll(itemSelector)];
       if (!items.length) return;
       makeFilter((bar, empty) => {
