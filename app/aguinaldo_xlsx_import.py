@@ -12,7 +12,7 @@ from sqlalchemy import select, func
 from .models import Aguinaldo, AguinaldoReceiptDetail, CalculationRecord, Employee
 from .aguinaldo_receipt_service import AGUINALDO_CALC_TYPES
 from .official_salary_import import _patronal
-from .aguinaldo_reop import normalized_patronal
+from .aguinaldo_reop import bonus_data_sheet, normalized_patronal
 
 ALIASES = {
     "patronal": {"numero patronal", "nro patronal", "patronal"},
@@ -81,9 +81,7 @@ def parse_bonus_xlsx(raw, year, today, assume_cash=False):
     except (zipfile.BadZipFile, InvalidFileException, OSError, KeyError) as exc:
         raise ValueError("No se pudo leer el XLSX.") from exc
     try:
-        if len(book.worksheets) != 1:
-            raise ValueError("Se requiere una sola hoja.")
-        sheet = book.active
+        sheet = bonus_data_sheet(book)
         if not sheet.max_row or not sheet.max_column or sheet.max_row > 1001 or sheet.max_column > 20:
             raise ValueError("Dimensiones de planilla no admitidas.")
         candidates = []
