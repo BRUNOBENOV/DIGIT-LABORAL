@@ -114,6 +114,7 @@ def prepare_rows(db, company, year, today, employee_id=None):
             row["source_kind"] == "registro" and row["status"] == "Borrador"
             and row["notes"].startswith("Importación de planilla de aguinaldo;")
             and row["issues"] == ["Liquidación no aprobada"]
+            and row["payment_method"] == "Efectivo"
             and row["payment_date"] and row["payment_date"].year == year
             and worker.status == "Activo" and not worker.termination_date
             and worker.id not in closed_ids and worker.admission_date
@@ -195,6 +196,7 @@ def fill_template(raw, rows, patronal, year):
                 cell.data_type="s"
             elif field=="date":
                 cell.number_format="dd/mm/yyyy"
+    workbook.active = 0
     output=io.BytesIO()
     workbook.save(output)
     return output.getvalue()
