@@ -67,7 +67,9 @@
       loadButton.disabled = navigating || pending.size > 0;
       help.textContent = navigating || pending.size ? "Cargando selección…"
         : mismatch() ? (employee.value ? "Pulsá Cargar selección para continuar." : "Seleccioná el funcionario para cargar sus datos.")
-        : "Selección lista. Podés completar los datos.";
+        : !company.value ? "Elegí una empresa y un funcionario para traer los datos del legajo."
+        : !employee.value ? "Elegí un funcionario para traer sus datos."
+        : "";
     }
     salaryContext.addEventListener("digit:selection-pending", event => {
       if (event.detail?.pending) pending.add(event.target);

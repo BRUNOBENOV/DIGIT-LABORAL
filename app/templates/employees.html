@@ -43,21 +43,26 @@
 </style>
 {% if request.query_params.get('deleted') == '1' %}<div class="alert success" role="status">Funcionario eliminado definitivamente. La acción quedó registrada en auditoría.</div>{% endif %}
 <div class="page-header">
-  <div><span class="eyebrow">MANTENIMIENTOS</span><h1>Funcionarios</h1></div>
+  <div class="directory-title"><h1>Funcionarios</h1> <span class="result-total" aria-label="Resultados">{{ total_count }}</span></div>
   <div class="header-actions">
-    <a class="btn outline" href="/app/export/employees.csv">Exportar CSV</a>
+    <details class="task-options" data-more-actions>
+        <summary>Importar y administrar</summary>
+        <div class="task-links">    <a class="btn outline" href="/app/export/employees.csv">Exportar CSV</a>
     <a class="btn outline" href="/app/compliance/portal-reconciliation{% if selected_company %}?company_id={{ selected_company }}{% endif %}">Traer trabajadores IPS / REOP</a>
     {% if user.role in ['administrador', 'contador', 'auxiliar'] %}
       <a class="btn outline" href="/app/import/legacy-employees">Incorporar registros laborales</a>
       <button class="btn outline" type="button" data-modal-open="importEmployeesModal">Importar Excel</button>
       {% if user.role in ['administrador','contador'] %}<button class="btn outline" type="button" data-modal-open="sectionsModal">Administrar secciones</button>{% endif %}
+    {% endif %}</div>
+      </details>
+    {% if user.role in ['administrador', 'contador', 'auxiliar'] %}
       <button class="btn primary" type="button" data-modal-open="employeeModal" id="newEmployeeButton">+ Nuevo funcionario</button>
     {% endif %}
   </div>
 </div>
 <nav class="maintenance-subnav" aria-label="Subsecciones de mantenimiento">
-  <a href="/app/companies">Empresas <span>Directorio patronal</span></a>
-  <a class="is-active" href="/app/employees" aria-current="page">Funcionarios <span>Legajos y secciones</span></a>
+  <a href="/app/companies">Empresas </a>
+  <a class="is-active" href="/app/employees" aria-current="page">Funcionarios </a>
   <a href="/app/sections{% if selected_company %}?company_id={{ selected_company }}{% endif %}">Secciones <span>Áreas internas</span></a>
 </nav>
 {% if request.query_params.get('form_error') %}<div class="alert danger v24-form-error" role="alert">{{ request.query_params.get('form_error') }}</div>{% endif %}
@@ -68,7 +73,7 @@
 {% if request.query_params.get('import_error') %}<div class="alert danger" role="alert">{{ request.query_params.get('import_error') }}</div>{% endif %}
 {% if request.query_params.get('imported') is not none %}<div class="alert success" role="status">Importación finalizada: {{ request.query_params.get('imported') }} creados, {{ request.query_params.get('updated') or 0 }} actualizados y {{ request.query_params.get('skipped') or 0 }} omitidos.</div>{% endif %}
 {% if request.query_params.get('salary_changes')|int > 0 %}<div class="alert warning">{{ request.query_params.get('salary_changes') }} {{ 'cambio salarial no se aplicó' if request.query_params.get('salary_changes')|int == 1 else 'cambios salariales no se aplicaron' }}. El salario vigente se conserva y debe tramitarse mediante <a href="/app/requests">una solicitud salarial</a>.</div>{% endif %}
-<form method="get" action="/app/employees" data-paginated-filters id="employeeFilters" class="employee-maintenance-filters" role="search" aria-label="Filtros de funcionarios">
+<form method="get" action="/app/employees" data-paginated-filters id="employeeFilters" data-optional-filters="section_id status_filter show_archived" class="employee-maintenance-filters" role="search" aria-label="Filtros de funcionarios">
   <input type="hidden" name="direction" value="{{ sort_direction }}">
   <input type="hidden" name="employee_quick" value="{{ employee_quick }}">
   <label class="search-field">Legajo, nombre, cédula o cargo<input type="search" name="q" value="{{ q }}" placeholder="Ej.: 1024, Juan Pérez o 4.123.456" autocomplete="off"></label>
@@ -76,14 +81,12 @@
   <label>Sección<select name="section_id"><option value="">Todas las secciones</option>{% for section in sections %}<option value="{{ section.id }}" {{ 'selected' if selected_section == section.id }}>{{ section.name }}{% if not section.active %} · Inactiva{% endif %}</option>{% endfor %}</select></label>
   <label>Estado<select name="status_filter"><option value="">Todos los estados</option>{% for state in ['Activo','Inactivo','Desvinculado','Archivado'] %}<option value="{{ state }}" {{ 'selected' if status_filter == state }}>{{ state }}</option>{% endfor %}</select></label>
   <label class="filter-check"><input type="checkbox" name="show_archived" value="true" {{ 'checked' if show_archived }}> Incluir archivados</label>
-  <button class="btn primary" type="submit">Filtrar</button>
+  <div class="list-submit"><button class="btn primary" type="submit">Filtrar</button>
+  {% if q or selected_company or selected_section or status_filter or show_archived or employee_quick != 'all' %}<a href="/app/employees">Limpiar</a>{% endif %}</div>
 </form>
 {% if user.role == 'abogado' %}
   <div class="v24-professional-note"><span class="v24-note-icon">§</span><div><b>Vista de consulta jurídica.</b> Revisá identidad, ingreso, estado y antecedentes autorizados. Las modificaciones del legajo corresponden al equipo habilitado.</div></div>
-{% elif user.role in ['administrador','contador','auxiliar'] %}
-  <details class="dl-compact-info"><summary>Reglas de mantenimiento</summary><div class="v24-professional-note"><span class="v24-note-icon">✓</span><div><b>Control del legajo.</b> El Código Legajo es único dentro de cada empresa. Los cambios de salario siguen requiriendo una solicitud aprobada y quedan registrados en el historial.</div></div></details>
 {% endif %}
-<div class="plan-counter"><b>{{ total_count }}</b><span>funcionarios en el resultado · <b id="employeeResultCount">{{ employees|length }}</b> en esta página</span></div>
 <div class="maintenance-list-toolbar" aria-label="Herramientas del directorio de funcionarios">
   <div class="maintenance-filter-chips" aria-label="Filtros rápidos de funcionarios">
     {% for key, label in [('all','Todos'),('active','Activos'),('ips','Con IPS'),('no-section','Sin sección'),('no-ips','Sin IPS'),('exited','Desvinculados')] %}
@@ -97,17 +100,16 @@
       {% endfor %}
     </select>
   </label>
-  <p class="maintenance-live-count" id="employeeVisibleCount" aria-live="polite">{{ employees|length }} funcionarios visibles</p>
 </div>
-<section class="panel table-panel maintenance-table-panel"><div class="table-wrap"><table id="employeeTable" data-server-paginated data-sort-selector="employeeSort">
+<section class="panel table-panel maintenance-table-panel" data-server-search><div class="table-wrap"><table id="employeeTable" data-mobile-list data-server-paginated data-sort-selector="employeeSort">
   <thead><tr><th data-sort-key="name">Legajo / funcionario</th><th data-sort-key="company">Empresa</th><th data-sort-key="document">Cédula</th><th data-sort-key="section">Sección</th><th data-sort-key="position">Cargo</th><th data-sort-key="admission">Ingreso</th><th data-sort-key="salary">Salario base</th><th data-sort-key="ips">IPS</th><th data-sort-key="status">Estado</th><th></th></tr></thead>
   <tbody>
   {% for employee in employees %}
     {% set profile = employee_profiles.get(employee.id) %}
     {% set current_salary = salaries_by_employee[employee.id] %}
     <tr data-employee-row data-employee-name="{{ employee.full_name|lower }}" data-employee-code="{{ employee.employee_code if employee.employee_code is not none else 0 }}" data-employee-company="{{ employee.company.legal_name|lower }}" data-employee-document="{{ employee.document_number|lower }}" data-employee-section="{{ employee.section.name|lower if employee.section else 'sin sección' }}" data-employee-position="{{ employee.position|lower }}" data-employee-admission="{{ employee.admission_date.isoformat() if employee.admission_date else '' }}" data-employee-salary="{{ current_salary }}" data-employee-status="{{ employee.status|lower }}" data-employee-ips="{{ 'yes' if employee.ips_contributor else 'no' }}">
-      <td><span class="employee-code-pill">Legajo {{ employee.employee_code if employee.employee_code is not none else 'Sin asignar' }}</span><br><b>{{ employee.full_name }}</b><small class="table-sub">{{ employee.email or employee.phone or 'Sin contacto' }}</small></td>
-      <td class="employee-company-cell"><strong>{{ employee.company.legal_name }}</strong>
+      <td data-label="Funcionario"><span class="employee-code-pill">Legajo {{ employee.employee_code if employee.employee_code is not none else 'Sin asignar' }}</span><br><b>{{ employee.full_name }}</b><small class="table-sub">{{ employee.email or employee.phone or '' }}</small></td>
+      <td data-label="Empresa" class="employee-company-cell"><strong>{{ employee.company.legal_name }}</strong>
         {% set same_document_companies = document_company_counts.get(employee.document_number|replace('.','')|replace(' ',''), 1) %}
         {% if same_document_companies > 1 %}
         {% if user.role in ['administrador','contador'] %}
@@ -115,17 +117,16 @@
         {% else %}<span class="employee-company-more">{{ same_document_companies }} empresas registradas</span>{% endif %}
         {% endif %}
       </td>
-      <td>{{ employee.document_number }}</td>
-      <td>{{ employee.section.name if employee.section else 'Sin sección' }}</td>
-      <td>{{ employee.position }}</td>
-      <td>{{ employee.admission_date|fecha }}</td>
-      <td>Gs. {{ current_salary|gs }}{% if minimum_salary and current_salary < minimum_salary.value %}<small class="salary-alert">Revisar referencia mínima general</small>{% endif %}</td>
-      <td>{{ 'Sí' if employee.ips_contributor else 'No' }}</td>
-      <td><span class="status-pill {{ employee.status|lower }}">{{ employee.status }}</span></td>
-      <td><div class="table-actions"><a class="table-save" href="/app/employees/{{ employee.id }}">Expediente</a>
+      <td data-label="Cédula">{{ employee.document_number }}</td>
+      <td data-label="Sección">{{ employee.section.name if employee.section else 'Sin sección' }}</td>
+      <td data-label="Cargo">{{ employee.position }}</td>
+      <td data-label="Ingreso">{{ employee.admission_date|fecha }}</td>
+      <td data-label="Salario base">Gs. {{ current_salary|gs }}{% if minimum_salary and current_salary < minimum_salary.value %}<small class="salary-alert">Revisar referencia mínima general</small>{% endif %}</td>
+      <td data-label="IPS">{{ 'Sí' if employee.ips_contributor else 'No' }}</td>
+      <td data-label="Estado"><span class="status-pill {{ employee.status|lower }}">{{ employee.status }}</span></td>
+      <td data-label="Acciones"><div class="table-actions"><a class="table-save" href="/app/employees/{{ employee.id }}">Expediente</a>
       <details class="employee-action-menu"><summary aria-label="Acciones de {{ employee.full_name }}">⋯ Acciones</summary><div class="employee-action-panel">
         {% if user.role in ['administrador','contador','auxiliar'] and employee.status != 'Archivado' %}<button type="button" data-modal-open="employeeModal" data-employee-code="{{ employee.employee_code }}" data-employee-company="{{ employee.company_id }}">Editar ficha</button>{% endif %}
-        <a href="/app/employees/{{ employee.id }}">Ver expediente</a>
         {% if user.role in ['administrador','contador'] %}<a href="/app/employees/{{ employee.id }}/change-company">Nuevo empleador / cambiar empresa</a>{% endif %}
         {% if user.role in ['administrador','contador','auxiliar'] and employee.status != 'Archivado' and employee.company.status != 'Archivada' %}
           <a href="/app/employees/{{ employee.id }}/salary-change">{{ salary_action_label }}</a>
@@ -160,6 +161,7 @@
   </tbody>
 </table></div></section>
 {{ render_pagination(pager, 'employeeFilters', 'employeeTable', 'funcionarios') }}
+{% if user.role in ['administrador','contador','auxiliar'] %}  <details class="dl-compact-info"><summary>Reglas de mantenimiento</summary><div class="v24-professional-note"><span class="v24-note-icon">✓</span><div><b>Control del legajo.</b> El Código Legajo es único dentro de cada empresa. Los cambios de salario siguen requiriendo una solicitud aprobada y quedan registrados en el historial.</div></div></details>{% endif %}
 
 {% if user.role in ['administrador','contador'] %}
 <div class="modal" id="registerExitModal" aria-hidden="true"><div class="modal-backdrop" data-modal-close></div>

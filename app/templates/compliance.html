@@ -7,9 +7,9 @@
   {% set can_prepare = can_manage or user.role == 'auxiliar' %}
   <header class="compliance-hero">
     <div>
-      <span class="eyebrow">INFORMES · CUMPLIMIENTO LABORAL</span>
+
       <h1>Centro REI y REOP</h1>
-      <p>Prepará las declaraciones de cada empresa y registrá el resultado del portal oficial.</p>
+
     </div>
     {% if selected_company %}
     <form method="get" action="/app/compliance" class="compliance-company-switcher">
