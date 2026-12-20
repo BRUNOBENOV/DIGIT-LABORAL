@@ -3,8 +3,10 @@
 No submission or external validation is inferred from this read-only view.
 """
 from collections import Counter
+from datetime import date
 from sqlalchemy import select, func
 import re
+import unicodedata
 
 from .models import Aguinaldo, AguinaldoReceiptDetail, CalculationRecord, Employee
 from .aguinaldo_receipt_service import AGUINALDO_CALC_TYPES, receipt_model
@@ -17,6 +19,40 @@ def normalized_patronal(value):
     if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+", value):
         return value.replace(".", "")
     return value
+
+
+def bonus_data_sheet(workbook):
+    """Accept the first data sheet and an optional payment-code guide.
+
+    Never silently skip a second payroll worksheet. Preserve the original
+    workbook and guide when exporting.
+    """
+    sheets = workbook.worksheets
+    if len(sheets) == 1:
+        return sheets[0]
+    if len(sheets) != 2:
+        raise ValueError("Modelo no reconocido: se admite una hoja de datos y una guía de pago.")
+    guide = sheets[1]
+    if not guide.max_row or not guide.max_column or guide.max_row > 200 or guide.max_column > 30:
+        raise ValueError("Dimensiones de la guía de pago no admitidas.")
+    def normalize(value):
+        raw = unicodedata.normalize("NFKD", str(value or "").casefold())
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", "".join(
+            c for c in raw if not unicodedata.combining(c))).split())
+    text = []
+    for row in guide.iter_rows():
+        if any(cell.data_type == "f" for cell in row):
+            raise ValueError("La guía de pago contiene fórmulas no admitidas.")
+        labels = [normalize(cell.value) for cell in row if cell.value not in (None, "")]
+        if (any(re.search(r"\b(ci|cedula|documento)\b", label) for label in labels)
+                and any("fecha" in label for label in labels)
+                and any(re.search(r"\b(monto|importe|aguinaldo)\b", label) for label in labels)):
+            raise ValueError("La segunda hoja contiene otro encabezado de pagos; separá los lotes.")
+        text.extend(labels)
+    combined = " ".join([normalize(guide.title), *text])
+    if "efectivo" not in combined or not re.search(r"\b(forma|medio|codigo|guia|tipo|pago)\b", combined):
+        raise ValueError("La segunda hoja no se reconoce como guía de formas de pago.")
+    return sheets[0]
 
 
 def prepare_rows(db, company, year, today, employee_id=None):
@@ -60,6 +96,32 @@ def prepare_rows(db, company, year, today, employee_id=None):
         if not row["issues"] and identities[(row["patronal"],row["employee_ci"])]>1:
             row["issues"].append("Documento repetido en la misma patronal")
         row["ready"] = not row["issues"]
+    # Only imported, unambiguous active-worker drafts are eligible for bulk
+    # approval. Exits/reentries require a separate review of final settlements.
+    from .models import EmploymentPeriod
+    worker_ids = {employee.id for _, _, employee in records}
+    closed_ids = set(db.scalars(select(EmploymentPeriod.employee_id).where(
+        EmploymentPeriod.employee_id.in_(worker_ids),
+        EmploymentPeriod.termination_date >= date(year, 1, 1),
+        EmploymentPeriod.termination_date <= date(year, 12, 31),
+    ))) if worker_ids else set()
+    workers = {employee.id: employee for _, _, employee in records}
+    record_counts = Counter(row["employee_id"] for row in rows)
+    identity_counts = Counter((row["patronal"], row["employee_ci"]) for row in rows)
+    for row in rows:
+        worker = workers[row["employee_id"]]
+        row["batch_approvable"] = bool(
+            row["source_kind"] == "registro" and row["status"] == "Borrador"
+            and row["notes"].startswith("Importación de planilla de aguinaldo;")
+            and row["issues"] == ["Liquidación no aprobada"]
+            and row["payment_method"] == "Efectivo"
+            and row["payment_date"] and row["payment_date"].year == year
+            and worker.status == "Activo" and not worker.termination_date
+            and worker.id not in closed_ids and worker.admission_date
+            and worker.admission_date <= row["payment_date"]
+            and record_counts[worker.id] == 1
+            and identity_counts[(row["patronal"], row["employee_ci"])] == 1
+        )
     return sorted(rows,key=lambda r:(r["patronal"],r["employee_name"],r["source_kind"],r["id"]))
 
 
@@ -98,9 +160,7 @@ def fill_template(raw, rows, patronal, year):
         workbook=load_workbook(io.BytesIO(raw),keep_links=False)
     except (zipfile.BadZipFile,InvalidFileException,KeyError,OSError) as exc:
         raise ValueError("No se pudo leer la plantilla XLSX.") from exc
-    if len(workbook.worksheets)!=1:
-        raise ValueError("Plantilla no reconocida: se requiere una sola hoja.")
-    sheet=workbook.active
+    sheet=bonus_data_sheet(workbook)
     if sheet.max_column>50 or sheet.max_row>10000:
         raise ValueError("Dimensiones de plantilla no admitidas.")
     candidates=[]
@@ -136,6 +196,7 @@ def fill_template(raw, rows, patronal, year):
                 cell.data_type="s"
             elif field=="date":
                 cell.number_format="dd/mm/yyyy"
+    workbook.active = 0
     output=io.BytesIO()
     workbook.save(output)
     return output.getvalue()

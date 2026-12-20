@@ -173,6 +173,111 @@ def aguinaldo_import_xlsx(
     return RedirectResponse(f"{BASE}/reop?company_id={company.id}&year={year}&imported={len(ids)}&warnings={warnings}", status_code=303)
 
 
+
+
+@router.post(BASE + "/reop/approve")
+async def approve_imported_aguinaldos(
+    request: Request,
+    user: User = Depends(core.require_roles("administrador", "contador")),
+    db: Session = Depends(core.get_db),
+):
+    from .models import Aguinaldo
+    from .aguinaldo_reop import prepare_rows
+    form = await request.form()
+    try:
+        company_id = int(str(form.get("company_id", "")))
+        year = int(str(form.get("year", "")))
+        ids = [int(str(value)) for value in form.getlist("record_ids")]
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Selección de aguinaldos inválida.") from None
+    today = core.current_paraguay_date()
+    if not 1900 <= year <= today.year or not 1 <= len(ids) <= 100 or len(set(ids)) != len(ids):
+        raise HTTPException(422, "Seleccioná hasta 100 aguinaldos distintos de un ejercicio válido.")
+    if form.get("confirm") != "yes":
+        raise HTTPException(422, "Confirmá la revisión de los importes y pagos previos.")
+    company = db.get(Company, company_id)
+    if not company or company.id not in core.company_ids_for_user(db, user):
+        raise HTTPException(404, "Empresa no encontrada.")
+    # Serialize updates of selected employees and annual records, then recheck
+    # eligibility across the complete company/year rather than trusting the UI.
+    workers = list(db.scalars(select(Employee).join(Aguinaldo, Aguinaldo.employee_id == Employee.id)
+        .where(Employee.company_id == company_id, Aguinaldo.year == year, Aguinaldo.id.in_(ids))
+        .order_by(Employee.id).with_for_update(of=Employee)))
+    items = list(db.scalars(select(Aguinaldo).where(Aguinaldo.employee_id.in_([w.id for w in workers]),
+        Aguinaldo.year == year, Aguinaldo.id.in_(ids)).order_by(Aguinaldo.id).with_for_update()))
+    if len(items) != len(ids):
+        raise HTTPException(404, "No se encontró todo el lote en la empresa y ejercicio seleccionados.")
+    rows = {r["id"]: r for r in prepare_rows(db, company, year, today)
+            if r["source_kind"] == "registro" and r["batch_approvable"]}
+    if any(item.id not in rows for item in items):
+        raise HTTPException(409, "El lote contiene registros no aptos, duplicados o egresos. No se aprobó ningún registro.")
+    for item in items:
+        item.status = "Aprobado"
+        worker = next(w for w in workers if w.id == item.employee_id)
+        core.ensure_compliance_event(db, company_id=company_id, employee_id=worker.id,
+            branch_id=worker.branch_id, authority="REOP", event_type="Aguinaldo",
+            event_date=date(year, 12, 31), due_date=None,
+            payload={"aguinaldo_id": item.id, "year": year, "amount": item.calculated_amount},
+            created_by=user.email, source_key=f"aguinaldo:{item.id}:reop")
+    core.write_audit(db, user, "aprobar_lote_aguinaldo", "aguinaldo", str(company_id),
+        json.dumps({"year": year, "ids": ids, "amount": sum(item.calculated_amount for item in items)}, ensure_ascii=False))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Hubo un conflicto; no se aprobó el lote.") from None
+    return RedirectResponse(f"{BASE}/reop?company_id={company_id}&year={year}&approved={len(items)}", status_code=303)
+
+
+@router.get(BASE + "/recibos.zip")
+def aguinaldo_receipt_zip(
+    company_id: int, year: int,
+    user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
+):
+    """Download approved, documented receipts without changing their state."""
+    from io import BytesIO
+    from zipfile import ZipFile, ZIP_DEFLATED
+    import re
+    import unicodedata
+    from .aguinaldo_reop import prepare_rows
+    company = db.get(Company, company_id)
+    if not company or company.id not in core.company_ids_for_user(db, user):
+        raise HTTPException(404, "Empresa no encontrada.")
+    if not 1900 <= year <= core.current_paraguay_date().year:
+        raise HTTPException(422, "Revisá el ejercicio.")
+    rows = [row for row in prepare_rows(db, company, year, core.current_paraguay_date()) if row["ready"]]
+    if not rows:
+        raise HTTPException(422, "No hay aguinaldos aprobados con datos de pago listos.")
+    if len(rows) > 250:
+        raise HTTPException(422, "El lote supera 250 recibos; descargá los recibos individualmente.")
+    def safe_name(value):
+        value = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii")
+        return re.sub(r"[^a-zA-Z0-9_-]+", "-", value).strip("-_")[:90] or "Aguinaldo"
+    stream = BytesIO()
+    with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
+        used = set()
+        for row in rows:
+            stem = safe_name(row["employee_name"])
+            name = stem + ".pdf"
+            if name.casefold() in used:
+                name = f"{stem}-{row['code']}.pdf"
+            while name.casefold() in used:
+                name = "_" + name
+            used.add(name.casefold())
+            pdf = build_aguinaldo_receipt_pdf(row)
+            if not pdf.startswith(b"%PDF"):
+                raise HTTPException(500, "No se pudo generar un recibo válido.")
+            archive.writestr(name, pdf)
+    core.write_audit(db, user, "descargar_zip_aguinaldo", "aguinaldo", str(company.id),
+                     json.dumps({"year": year, "records": [row["code"] for row in rows]}, ensure_ascii=False))
+    db.commit()
+    name = f"{safe_name(company.legal_name)}-Aguinaldos-{year}.zip"
+    return Response(stream.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @router.get(BASE + "/{source_kind}/{record_id}")
 def aguinaldo_report_detail(
     source_kind: str, record_id: int, request: Request,

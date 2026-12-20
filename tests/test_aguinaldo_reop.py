@@ -151,3 +151,88 @@ def test_normalized_patronal():
     assert normalized_patronal("97163") == "97163"
     assert normalized_patronal("58-604") == "58-604"
     assert normalized_patronal("58.60") == "58.60"
+
+
+def with_guide(raw, second_data=False):
+    book = load_workbook(BytesIO(raw))
+    sheet = book.create_sheet("Formas de pago")
+    if second_data:
+        sheet.append(["numero_patronal", "nro_ci", "fecha_pago", "monto_aguinaldo"])
+        sheet.append(["123", "456", "19/12/2026", 1000])
+    else:
+        sheet.append(["Código", "Forma de pago"])
+        sheet.append([1, "Efectivo"])
+        sheet.append([2, "Cheque"])
+    book.active = 1  # Data sheet selection must not depend on active tab.
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+def test_official_style_two_sheet_roundtrip():
+    from app.aguinaldo_xlsx_import import parse_bonus_xlsx
+    today = date(2026, 12, 19)
+    headers = ("numero_patronal", "nro_ci", "fecha_pago", "monto_aguinaldo", "forma_de_pago")
+    rows = [{"ready": True, "patronal": "123", "employee_ci": "456",
+             "payment_date": today, "amount": 1200000, "employee_name": "Persona",
+             "payment_method": "Efectivo"}]
+    template = with_guide(blank_template(headers))
+    payload = fill_template(template, rows, "123", 2026)
+    book = load_workbook(BytesIO(payload))
+    assert len(book.worksheets) == 2
+    assert book.worksheets[1]["B2"].value == "Efectivo"
+    assert book.worksheets[0]["E2"].value == 1
+    assert parse_bonus_xlsx(payload, 2026, today) == [
+        dict(patronal="123", ci="456", amount=1200000, payment_date=today)]
+    with pytest.raises(ValueError, match="segunda hoja"):
+        fill_template(with_guide(blank_template(headers), second_data=True), rows, "123", 2026)
+    with pytest.raises(ValueError, match="segunda hoja"):
+        parse_bonus_xlsx(with_guide(bonus_file(("123","456",today,1200000,1),
+            headers=headers), second_data=True), 2026, today)
+
+
+def test_bulk_approval_and_receipt_zip(web_case, monkeypatch):
+    from app.models import Aguinaldo
+    from sqlalchemy import select
+    from zipfile import ZipFile
+    client, db, _, company, employee, other = web_case
+    today = date(2026, 12, 19)
+    monkeypatch.setattr("app.main.current_paraguay_date", lambda: today)
+    company.mtess_employer_number = "12345"
+    employee.document_number = "1234567"
+    employee.status = "Activo"
+    employee.termination_date = None
+    employee.admission_date = date(2026, 1, 1)
+    db.commit()
+    form = {"csrf_token": token(client), "company_id": str(company.id), "year": "2026",
+            "assume_cash": "yes", "confirm": "yes"}
+    raw = bonus_file(("12345", "1234567", today, 1200000))
+    result = client.post(ROOT+"/reop/import", data=form, files={
+        "spreadsheet": ("lote.xlsx", raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    }, follow_redirects=False)
+    assert result.status_code == 303, result.text
+    item = db.scalar(select(Aguinaldo).where(Aguinaldo.employee_id == employee.id, Aguinaldo.year == 2026))
+    params = {"company_id": company.id, "year": 2026}
+    page = client.get(ROOT+"/reop", params=params)
+    assert "Aprobar seleccionados" in page.text
+    assert "<title>" in page.text and "<script>" not in page.text.split("</title>")[0]
+    approve = form | {"record_ids": str(item.id)}
+    assert client.post(ROOT+"/reop/approve", data=approve|{"confirm": ""}).status_code == 422
+    employee.termination_date = date(2026, 12, 1)
+    db.commit()
+    assert client.post(ROOT+"/reop/approve", data=approve).status_code == 409
+    db.refresh(item)
+    assert item.status == "Borrador"
+    employee.termination_date = None
+    db.commit()
+    response = client.post(ROOT+"/reop/approve", data=approve, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    db.refresh(item)
+    assert item.status == "Aprobado" and item.calculated_amount == 1200000 and item.total_remunerations is None
+    assert client.post(ROOT+"/reop/approve", data=approve).status_code == 409
+    response = client.get(ROOT+"/recibos.zip", params=params)
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert len(archive.namelist()) == 1
+        assert archive.read(archive.namelist()[0]).startswith(b"%PDF")
+    assert client.get(ROOT+"/recibos.zip", params={"company_id": other.company_id, "year": 2026}).status_code == 404
