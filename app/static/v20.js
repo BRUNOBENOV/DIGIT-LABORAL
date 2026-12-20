@@ -20,6 +20,24 @@
     rebuild();
   }
 
+  document.querySelectorAll('form[data-section-navigation]').forEach(form => {
+    const sections = Array.from(form.querySelectorAll(form.dataset.sectionNavigation));
+    if (sections.length < 2) return;
+    const nav = document.createElement('nav');
+    nav.className = 'form-section-nav';
+    nav.setAttribute('aria-label', 'Secciones del formulario');
+    sections.forEach(section => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = section.textContent.trim();
+      button.addEventListener('click', () => {
+        section.scrollIntoView({block:'start', behavior:'auto'});
+      });
+      nav.appendChild(button);
+    });
+    form.insertBefore(nav, sections[0]);
+  });
+
   // Only native navigation owns this loading state. AJAX and validation
   // handlers own their own buttons, including their error recovery.
   const pending = new Map();
