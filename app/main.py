@@ -10601,6 +10601,7 @@ def aguinaldo_page(
     page_size: int = 50,
     company_page: int = 1,
     status: str = "",
+    workspace: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
@@ -10693,9 +10694,24 @@ def aguinaldo_page(
         ).one()
     companies = seed_choices(db, select(Company).where(Company.id.in_(company_ids)).order_by(Company.legal_name), Company, request=request) if company_ids else []
     filter_employees = seed_choices(db, select(Employee).where(Employee.company_id.in_(company_ids)).order_by(Employee.full_name), Employee, request=request) if company_ids else []
+    bonus_workspace = None
+    if workspace == "reop" and selected_company_id:
+        if suggested_year > today.year:
+            raise HTTPException(422, "Revisá el ejercicio.")
+        from .aguinaldo_reop import prepare_rows
+        from .reop_assistant import REOP_ASSISTANT_ID, REOP_ASSISTANT_VERSION
+        bonus_company = db.get(Company, selected_company_id)
+        bonus_rows = prepare_rows(db, bonus_company, suggested_year, today)
+        groups = {}
+        for row in bonus_rows:
+            groups.setdefault(row["patronal"], []).append(row)
+        bonus_workspace = dict(company=bonus_company, year=suggested_year, employee_id=None,
+            groups=groups, ready_count=sum(row["ready"] for row in bonus_rows),
+            total=len(bonus_rows), ready_amount=sum(row["amount"] for row in bonus_rows if row["ready"]),
+            reop_assistant_id=REOP_ASSISTANT_ID, reop_assistant_version=REOP_ASSISTANT_VERSION)
     from .aguinaldo_receipt_service import operational_aguinaldo_notes
     return render(request, "aguinaldo.html", db, user, employees=employees, filter_employees=filter_employees,
-                  companies=companies, items=items, pager=pager,
+                  companies=companies, items=items, pager=pager, bonus_workspace=bonus_workspace,
                   operational_notes={item.id: operational_aguinaldo_notes(item.notes) for item in items},
                   history_count=history_count, history_total=history_total, history_missing_base=history_missing_base,
                   history_year=history_year, selected_status=status, selected_company_id=selected_company_id,
