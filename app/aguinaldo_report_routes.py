@@ -146,6 +146,7 @@ def aguinaldo_import_xlsx(
     spreadsheet: UploadFile = File(...),
     assume_cash: Annotated[str, Form()] = "",
     confirm: Annotated[str, Form()] = "",
+    return_to: Annotated[str, Form()] = "",
     user: User = Depends(core.require_roles("administrador", "contador")),
     db: Session = Depends(core.get_db),
 ):
@@ -170,7 +171,8 @@ def aguinaldo_import_xlsx(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "El lote entró en conflicto con registros existentes; no se guardó.") from None
-    return RedirectResponse(f"{BASE}/reop?company_id={company.id}&year={year}&imported={len(ids)}&warnings={warnings}", status_code=303)
+    target = "/app/aguinaldo?workspace=reop&" if return_to == "calculo" else f"{BASE}/reop?"
+    return RedirectResponse(f"{target}company_id={company.id}&year={year}&imported={len(ids)}&warnings={warnings}", status_code=303)
 
 
 
@@ -226,7 +228,8 @@ async def approve_imported_aguinaldos(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Hubo un conflicto; no se aprobó el lote.") from None
-    return RedirectResponse(f"{BASE}/reop?company_id={company_id}&year={year}&approved={len(items)}", status_code=303)
+    target = "/app/aguinaldo?workspace=reop&" if form.get("return_to") == "calculo" else f"{BASE}/reop?"
+    return RedirectResponse(f"{target}company_id={company_id}&year={year}&approved={len(items)}", status_code=303)
 
 
 @router.get(BASE + "/recibos.zip")
