@@ -3,6 +3,7 @@
 No submission or external validation is inferred from this read-only view.
 """
 from collections import Counter
+from datetime import date
 from sqlalchemy import select, func
 import re
 import unicodedata
@@ -95,6 +96,31 @@ def prepare_rows(db, company, year, today, employee_id=None):
         if not row["issues"] and identities[(row["patronal"],row["employee_ci"])]>1:
             row["issues"].append("Documento repetido en la misma patronal")
         row["ready"] = not row["issues"]
+    # Only imported, unambiguous active-worker drafts are eligible for bulk
+    # approval. Exits/reentries require a separate review of final settlements.
+    from .models import EmploymentPeriod
+    worker_ids = {employee.id for _, _, employee in records}
+    closed_ids = set(db.scalars(select(EmploymentPeriod.employee_id).where(
+        EmploymentPeriod.employee_id.in_(worker_ids),
+        EmploymentPeriod.termination_date >= date(year, 1, 1),
+        EmploymentPeriod.termination_date <= date(year, 12, 31),
+    ))) if worker_ids else set()
+    workers = {employee.id: employee for _, _, employee in records}
+    record_counts = Counter(row["employee_id"] for row in rows)
+    identity_counts = Counter((row["patronal"], row["employee_ci"]) for row in rows)
+    for row in rows:
+        worker = workers[row["employee_id"]]
+        row["batch_approvable"] = bool(
+            row["source_kind"] == "registro" and row["status"] == "Borrador"
+            and row["notes"].startswith("Importación de planilla de aguinaldo;")
+            and row["issues"] == ["Liquidación no aprobada"]
+            and row["payment_date"] and row["payment_date"].year == year
+            and worker.status == "Activo" and not worker.termination_date
+            and worker.id not in closed_ids and worker.admission_date
+            and worker.admission_date <= row["payment_date"]
+            and record_counts[worker.id] == 1
+            and identity_counts[(row["patronal"], row["employee_ci"])] == 1
+        )
     return sorted(rows,key=lambda r:(r["patronal"],r["employee_name"],r["source_kind"],r["id"]))
 
 
