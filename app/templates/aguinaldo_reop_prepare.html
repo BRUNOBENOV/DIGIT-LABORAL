@@ -1,36 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Preparar aguinaldos para REOP | Digit Laboral<script>
-(() => {
-  const extensionId = {{ reop_assistant_id|tojson }};
-  function send(message) {
-    return new Promise((resolve,reject)=>{
-      if (!window.chrome?.runtime?.sendMessage) return reject(Error("Instalá o actualizá el asistente REOP."));
-      chrome.runtime.sendMessage(extensionId,message,result=>{
-        if(chrome.runtime.lastError || !result?.ok) reject(Error(result?.message || "Instalá o actualizá el asistente REOP."));
-        else resolve(result);
-      });
-    });
-  }
-  for(const button of document.querySelectorAll("[data-bonus-handoff]")) {
-    button.addEventListener("click",async ()=>{
-      const form=button.closest("form"), status=form.querySelector("[data-bonus-status]");
-      if(!form.reportValidity()) return;
-      button.disabled=true;status.textContent="Preparando planilla...";
-      try{
-        const ping=await send({type:"bonus-ping"});
-        if(!ping.bonus) throw Error("Actualizá el asistente REOP.");
-        const body=new FormData(form);body.set("handoff","reop");
-        const response=await fetch(form.action,{method:"POST",body,credentials:"same-origin",headers:{Accept:"application/json"}});
-        const data=await response.json();
-        if(!response.ok) throw Error(typeof data.detail==="string"?data.detail:"No se pudo preparar el lote.");
-        await send({...data,type:"bonus-stage",protocol:1});
-        status.textContent="Lote preparado. Abrí Comunicaciones → Aguinaldo → Importar planilla en la patronal correcta y pulsá el icono del asistente. Revisá la validación y confirmá en REOP.";
-      }catch(error){status.textContent=error.message;}
-      finally{button.disabled=false;}
-    });
-  }
-})();
-</script>
+{% block title %}Preparar aguinaldos para REOP | Digit Laboral
 {% endblock %}
 {% block page_name %}Informes{% endblock %}
 {% block content %}
@@ -98,4 +67,36 @@
 {% else %}
 <p>No hay aguinaldos registrados para esta selección.</p>
 {% endfor %}
+<script>
+(() => {
+  const extensionId = {{ reop_assistant_id|tojson }};
+  function send(message) {
+    return new Promise((resolve,reject)=>{
+      if (!window.chrome?.runtime?.sendMessage) return reject(Error("Instalá o actualizá el asistente REOP."));
+      chrome.runtime.sendMessage(extensionId,message,result=>{
+        if(chrome.runtime.lastError || !result?.ok) reject(Error(result?.message || "Instalá o actualizá el asistente REOP."));
+        else resolve(result);
+      });
+    });
+  }
+  for(const button of document.querySelectorAll("[data-bonus-handoff]")) {
+    button.addEventListener("click",async ()=>{
+      const form=button.closest("form"), status=form.querySelector("[data-bonus-status]");
+      if(!form.reportValidity()) return;
+      button.disabled=true;status.textContent="Preparando planilla...";
+      try{
+        const ping=await send({type:"bonus-ping"});
+        if(!ping.bonus) throw Error("Actualizá el asistente REOP.");
+        const body=new FormData(form);body.set("handoff","reop");
+        const response=await fetch(form.action,{method:"POST",body,credentials:"same-origin",headers:{Accept:"application/json"}});
+        const data=await response.json();
+        if(!response.ok) throw Error(typeof data.detail==="string"?data.detail:"No se pudo preparar el lote.");
+        await send({...data,type:"bonus-stage",protocol:1});
+        status.textContent="Lote preparado. Abrí Comunicaciones → Aguinaldo → Importar planilla en la patronal correcta y pulsá el icono del asistente. Revisá la validación y confirmá en REOP.";
+      }catch(error){status.textContent=error.message;}
+      finally{button.disabled=false;}
+    });
+  }
+})();
+</script>
 {% endblock %}
