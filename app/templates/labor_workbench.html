@@ -36,6 +36,17 @@
   <div class="task-tools">
     <a class="dl-textlink" href="/app/calculations">Volver al módulo Cálculo</a>
     {% if kind == 'salary' %}
+      {% if user.role in ['administrador','contador','auxiliar'] %}<a id="salary-batch-link" class="btn primary" href="/app/salarios/automatizar{% if company_id %}?company_id={{ company_id }}&amp;period={{ values.get('month','')|urlencode }}{% endif %}">Preparar salarios del mes</a>
+      <script>
+      document.getElementById("salary-batch-link").addEventListener("click",function(){
+        const company=document.getElementById('ctx-company')?.value;
+        const month=document.querySelector('#labor-form [name="month"]')?.value;
+        const path=new URL('/app/salarios/automatizar',location.origin);
+        if(company)path.searchParams.set('company_id',company);
+        if(month)path.searchParams.set('period',month);
+        this.href=path.href;
+      });
+      </script>{% endif %}
       <details class="task-options" data-more-actions>
         <summary>Importar y conciliar</summary>
         <div class="task-links"><a class="dl-textlink" href="/app/liquidaciones/salarios/importar-reop">Importar salarios desde Excel REOP</a><a class="dl-textlink" href="/app/compliance/portal-reconciliation/importar-pdf">Importar planilla REI (PDF)</a><a class="dl-textlink" href="/app/liquidaciones/conciliar-planilla">Conciliar Excel de contabilidad</a></div>

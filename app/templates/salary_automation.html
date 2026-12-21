@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Salarios del mes | Digit Laboral{% endblock %}
+{% block page_name %}Preparación salarial{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/salary-automation.css?v=297">
+<div class="sa" id="salary-work" data-supervisor="{{ 'yes' if user.role in ['administrador','contador'] else 'no' }}">
+  <header class="sa-head">
+    <div><small>CÁLCULO / SALARIOS</small><h1>Salarios del mes</h1></div>
+    <nav><a href="/app/liquidaciones?tipo=salary" id="saSingle">Salario individual</a>
+      {% if user.role in ['administrador','contador'] %}<a href="/app/compliance/portal-reconciliation/importar-pdf">Importar PDF REI</a>{% endif %}
+    </nav>
+  </header>
+  <form id="saForm" method="post" action="/app/salarios/automatizar" class="sa-card sa-form" data-no-inline-validation>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Empresa<select name="company_id" id="saCompany" data-searchable-entity="company" data-entity-scope="all" required>
+      <option value="">Buscar por código o nombre</option>
+      {% for c in companies|entity_choices %}<option value="{{ c.id }}" {% if company_id == c.id %}selected{% endif %}>{{ c.legacy_code or c.company_code or c.id }} · {{ c.legal_name }}</option>{% endfor %}
+    </select></label>
+    <label>Período<input id="saPeriod" name="period" type="month" required value="{{ period }}" max="{{ today_month }}"></label>
+    <button id="saRun" type="submit" class="btn primary" data-keep-enabled="true">Analizar mes</button>
+  </form>
+  <div id="saMessage" class="sa-notice" role="status" aria-live="polite" hidden></div>
+  <section id="saIntro" class="sa-card">
+    <h2>Elegí la empresa para empezar</h2>
+    <p>Vas a ver el sueldo vigente, la asistencia, los anticipos y las vacaciones de cada funcionario. Podés agregar comisiones y otros conceptos antes de guardar.</p>
+    <p>El análisis es de solo lectura. Guardar un borrador no aprueba el salario ni realiza pagos o presentaciones.</p>
+  </section>
+  <section id="saPanel" hidden>
+    <div class="sa-title"><h2 id="saTitle"></h2><strong id="saCount"></strong></div>
+    <div class="sa-track"><i id="saProgress"></i></div>
+    <div class="sa-notice" role="status" id="saLocks" hidden></div>
+    <nav id="saLinks" class="sa-links"></nav>
+    <div class="sa-kpis">
+      <div><span>Para preparar</span><strong id="saNew">0</strong></div>
+      <div><span>Para revisar</span><strong id="saReview">0</strong></div>
+      <div><span>Borradores listos</span><strong id="saDrafts">0</strong></div>
+      <div><span id="saScope">Neto calculado</span><strong id="saNet">—</strong></div>
+    </div>
+    <div class="sa-card sa-roster">
+      <div class="sa-tools">
+        <form id="saSearchForm" data-no-inline-validation><input id="saSearch" type="search" aria-label="Buscar funcionario" placeholder="Nombre, cédula o legajo" maxlength="100"><button class="btn outline">Buscar</button></form>
+        <select aria-label="Filtrar esta página" id="saFilter"><option value="all">Todos los estados</option>
+          <option value="new">Para preparar</option><option value="update">Con cambios</option><option value="review">Para revisar</option>
+          <option value="draft">Borradores listos</option><option value="approved">Aprobados</option>
+        </select>
+      </div>
+      <div class="sa-row sa-table-head"><span>Funcionario</span><span>Asistencia</span><span>Haberes y descuentos</span><span>Neto y variación</span><span>Revisión</span></div>
+      <div id="saRows"></div>
+      <p id="saEmpty" hidden>No hay funcionarios con esos filtros.</p>
+      <div class="sa-page"><button type="button" class="btn outline" id="saPrev">Anterior</button><span id="saRange"></span><button type="button" class="btn outline" id="saNext">Siguiente</button></div>
+    </div>
+    <p class="sa-foot">El neto incluye los importes visibles de esta página con cálculo disponible. La variación compara cada neto con el último salario aprobado o la nómina cerrada del mes anterior. El calendario es una estimación de asistencia.</p>
+    <div class="sa-bar" id="saBar">
+      <div class="sa-picks"><button type="button" id="saChoose" class="sa-link">Marcar para preparar</button>
+        <button type="button" id="saChooseDraft" class="sa-link">Marcar para aprobar</button><button type="button" id="saClear" class="sa-link">Limpiar</button></div>
+      <div class="sa-balance" role="status" aria-live="polite"><span id="saSelection">Sin selección</span><b id="saTotal"></b></div>
+      <button type="button" class="btn primary" id="saSave" disabled>Revisar selección</button>
+    </div>
+  </section>
+  <dialog id="saEditor" aria-labelledby="saEditTitle">
+    <form method="dialog" id="saEditForm" data-no-inline-validation>
+      <small>CONCEPTOS DEL MES</small><h2 id="saEditTitle"></h2><p id="saEditHint"></p>
+      <div class="sa-fields">
+        <label id="saEntry" hidden>Días remunerados del ingreso<input name="entry_paid" inputmode="numeric" pattern="[0-9]{1,2}"></label>
+        <label id="saEvidence" hidden>Respaldo de días y asistencia<input name="entry_evidence" minlength="12" maxlength="180"></label>
+        <label id="saDaily" hidden>Jornal pactado en Gs.<input name="daily_rate" type="number" min="1" step="1"></label>
+        <label>Comisiones en Gs.<input name="commissions" type="number" min="0" step="1"></label>
+        <label>Bonificaciones en Gs.<input name="bonuses" type="number" min="0" step="1"></label>
+        <label>Rubro de bonificación<select name="reop_bonuses_category"><option value="">Elegir si corresponde</option>{% for k in bonuses %}<option value="{{ k }}">{{ k|capitalize }}</option>{% endfor %}</select></label>
+        <label>Medio de pago previsto<select name="payment_method">{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select></label>
+        <label>Jornadas verificadas<input name="days_worked" inputmode="numeric" pattern="[0-9]{1,2}"></label>
+        <label>Horas ordinarias verificadas<input name="hours_worked" inputmode="decimal"></label>
+        <label>Horas extra diurnas<input name="day_extra_hours" inputmode="decimal"></label>
+        <label>Horas extra nocturnas<input name="night_extra_hours" inputmode="decimal"></label>
+        <label>Régimen IPS<select name="ips_regime">{% for k,r in regimes.items() %}<option value="{{ k }}">{{ r[0] }}</option>{% endfor %}</select></label>
+        <label>Respaldo del régimen especial<input name="ips_reason" maxlength="180"></label>
+        <label class="sa-wide">Referencia del mes<input name="reference" maxlength="100"></label>
+      </div>
+      <div class="sa-dialog-actions"><button type="button" class="btn outline" data-close>Cancelar</button><button class="btn primary">Recalcular</button></div>
+    </form>
+  </dialog>
+  <dialog id="saConfirm" aria-labelledby="saConfirmTitle">
+    <form method="dialog" id="saConfirmForm" data-no-inline-validation>
+      <small id="saConfirmPeriod"></small><h2 id="saConfirmTitle"></h2>
+      <div class="sa-totals" id="saSummary"></div>
+      <div id="saSelectedList"></div>
+      <p id="saConfirmHint"></p>
+      <label class="sa-check"><input id="saAck" required type="checkbox"><span id="saAckLabel"></span></label>
+      <div class="sa-dialog-actions"><button type="button" class="btn outline" data-close>Volver</button><button id="saCommit" class="btn primary"></button></div>
+    </form>
+  </dialog>
+</div>
+<script src="/static/salary-automation.js?v=297" defer></script>
+{% endblock %}

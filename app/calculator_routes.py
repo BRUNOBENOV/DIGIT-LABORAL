@@ -1155,6 +1155,7 @@ def saved_page(request: Request, record_id: int, user: User = Depends(core.requi
         if origin and (origin.company_id != item.company_id or origin.employee_id != item.employee_id):
             origin = None
     revisions = []
+    rei_successor = None
     if item.calculation_type == "suite_salary" and item.employee_id:
         related = db.scalars(select(CalculationRecord).where(
             CalculationRecord.company_id == item.company_id,
@@ -1164,19 +1165,22 @@ def saved_page(request: Request, record_id: int, user: User = Depends(core.requi
             CalculationRecord.id != item.id,
         ).order_by(CalculationRecord.id.desc())).all()
         for candidate in related:
-            if candidate.status not in {"Aprobado", "Validado"}:
+            approved = candidate.status in {"Aprobado", "Validado"}
+            if not approved and item.status != "Rectificado":
                 continue
-            try:
-                candidate_inputs = json.loads(candidate.input_json or "{}")
-            except (ValueError, TypeError):
+            if str(core.json_dict(candidate.input_json).get("rectifies_record_id") or "") != str(item.id):
                 continue
-            if str(candidate_inputs.get("rectifies_record_id") or "") == str(item.id):
+            if approved:
                 revisions.append(candidate)
+            elif rei_successor is None and candidate.reference_period == item.reference_period:
+                revision = core.json_dict(candidate.result_json).get("rei_draft_replacement")
+                if isinstance(revision, dict) and revision.get("record_id") == item.id:
+                    rei_successor = candidate
     response = core.render(request, "liquidation_saved.html", db, user, item=item, result=result,
                            reop_document=match[0] if match else None, reop_url=match[1] if match else None,
                            reop_assistant_id=REOP_ASSISTANT_ID, reop_assistant_version=REOP_ASSISTANT_VERSION,
                            salary_next_url=core.next_salary_url(item),
-                           rectification_origin=origin, approved_rectifications=revisions)
+                           rectification_origin=origin, approved_rectifications=revisions, rei_successor=rei_successor)
     response.headers.update(HEADERS)
     return response
 

@@ -39,6 +39,12 @@ def validate_exception(db, worker, inputs, saved, nov):
     """Called again at approval and when a payroll uses an approved salary."""
     proof = saved.get("rei_pdf_evidence") or {}
     exceptional = proof.get("reconciliation")
+    if "salary_automation" in saved:
+        from .salary_automation import verify_source
+        verify_source(db, worker, inputs, saved, nov)
+    if "rei_draft_replacement" in saved:
+        from .rei_rectification import verify_replacement_origin
+        verify_replacement_origin(db, worker, inputs, saved)
     daily = inputs.get("pay_basis") == "daily"
     if not exceptional and not (daily and nov.get("reposo_requires_review")):
         if nov.get("reposo_requires_review"):
@@ -87,10 +93,14 @@ def validate_exception(db, worker, inputs, saved, nov):
                    and proof.get("confirmed_period") == nov["period"]
                    and bool(proof.get("confirmed_by"))
                    and proof["real"] == int(Decimal(str(defaults["salary"])) * days / 30))
-    elif exceptional == "regime":
+    elif exceptional in {"regime", "monthly_rectification"}:
         expected_days = nov["suggested_paid_days"] if nov["can_apply_paid_days"] else 30
-        matches = (not nov["requires_review"] and proof["days_ips"] == expected_days
-                   and inputs.get("ips_regime") not in (None, "general"))
+        if exceptional == "monthly_rectification":
+            mode_matches = (inputs.get("ips_regime") == "general" and inputs.get("pay_basis") == "monthly"
+                            and proof["real"] == int(Decimal(defaults["salary"]) * expected_days / 30))
+        else:
+            mode_matches = inputs.get("ips_regime") not in (None, "general")
+        matches = not nov["requires_review"] and proof["days_ips"] == expected_days and mode_matches
     if (daily or not matches or not monthly_profile_candidate(worker, profile)
             or not (monthly_salary_type(worker.payment_frequency) or monthly_salary_type(getattr(profile, "salary_type", None)))
             or changed or defaults["partial"] or defaults["salary"] != str(inputs.get("salary"))):
@@ -102,7 +112,7 @@ def verify_export_evidence(db, item, worker, inputs, saved):
     from .salary_novelties import salary_novelties
     from .salary_ips import verify_regime
     proof = saved.get("rei_pdf_evidence") or {}
-    if not proof.get("reconciliation"):
+    if not proof.get("reconciliation") and "salary_automation" not in saved:
         return
     if item.employee_id != worker.id or item.company_id != worker.company_id or item.reference_period != inputs["month"]:
         raise ValueError("La evidencia del REI corresponde a otro legajo o período.")
@@ -112,7 +122,9 @@ def verify_export_evidence(db, item, worker, inputs, saved):
                   inputs.get("ips_reason"))
 
 
-RECEIPT_NOTE = "Conciliación REI · recibo #"
+REI_NOTE = "Conciliación REI · recibo #"
+AUTOMATION_NOTE = "Salario mensual · recibo #"
+RECEIPT_NOTE = (REI_NOTE, AUTOMATION_NOTE)
 
 
 def approved_rei_line(db, worker, item):
@@ -127,6 +139,14 @@ def approved_rei_line(db, worker, item):
     from .salary_ips import REGIMES, verify_regime
     from .labor_calculator import amount
 
+    if item and "salary_automation" in object_json(item.result_json):
+        from .salary_automation import linked_line
+        return linked_line(db, worker, item)
+    if item and item.status == "Rectificado":
+        # The monthly selector keeps superseded records ahead of drafts to avoid
+        # reusing an earlier approval. Do not fall back to a full salary here.
+        from .rei_rectification import check_pending_replacement
+        check_pending_replacement(db, item)
     if not item or item.status not in APPROVED or item.source != "Centro laboral":
         return None
     saved = object_json(item.result_json)
@@ -157,7 +177,7 @@ def approved_rei_line(db, worker, item):
         raise ValueError("El recibo REI tiene ajustes adicionales. Conciliá el desglose antes de trasladarlo a nómina.")
     values = dict(employee_id=worker.id, base_salary=gross, gross=gross, ips_base=gross,
                   ips_rate=personal, ips_employee=contribution, total_discounts=contribution, net=item.amount,
-                  ips_basis_note=f"{RECEIPT_NOTE}{item.id} · {label} · {proof['days_ips']} días IPS")
+                  ips_basis_note=f"{REI_NOTE}{item.id} · {label} · {proof['days_ips']} días IPS")
     details = None
     if data["pay_basis"] == "daily":
         details = dict(period_start=date.fromisoformat(data["period_start"]), period_end=date.fromisoformat(data["period_end"]),
@@ -177,6 +197,10 @@ def verify_rei_line(db, line, item):
     saved = object_json(item.result_json)
     if not detail or detail.employer_ips != saved["employer_contribution"]:
         raise ValueError("Confirmá la asistencia y el aporte patronal del recibo REI.")
+    if "salary_automation" in saved:
+        if not source[1] or any(getattr(detail, k) != v for k, v in source[1].items()):
+            raise ValueError("La asistencia o los conceptos no coinciden con el recibo mensual aprobado.")
+        return
     paid = saved["rei_pdf_evidence"]["days_ips"]
     if source[1]:
         if (detail.days_paid not in (None, paid) or

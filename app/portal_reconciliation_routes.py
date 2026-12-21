@@ -170,6 +170,7 @@ async def portal_reconciliation_preview(
 from hashlib import sha256
 from fastapi import File, Form, UploadFile
 from .rei_pdf_salary import parse_rei_pdf, MAX_BYTES
+from . import rei_rectification as corrections
 
 REI_PDF_PATH = "/app/compliance/portal-reconciliation/importar-pdf"
 
@@ -232,13 +233,13 @@ def _rei_company_match(db, user, plan):
     raise HTTPException(422, f"{identity}. La patronal y el RUC no identifican una empresa autorizada: no se encontró ese RUC en tu estudio. Revisá Mantenimientos → Empresas.")
 
 
-def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
+def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None, previous=None):
     from .salary_ips import REGIMES, verify_regime
     from .salary_reconciliation import verified_daily, month31_match, validate_exception
     from .calculator_routes import context, calculate_scoped, private_context
     from .salary_month_defaults import salary_month_defaults
     from .salary_novelties import salary_novelties
-    from .salary_data import SALARY_TYPES, official_salary_period_submitted
+    from .salary_data import SALARY_TYPES
     from .labor_calculator import CalculationError
     from .payroll_calendar import monthly_salary_type, monthly_profile_candidate, unknown_profile_value
     from .labor_calculator import amount
@@ -258,13 +259,25 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
     for worker in workers:
         by_doc.setdefault(digits(worker.document_number), []).append(worker)
     ids = [w.id for w in workers]
-    existing = set(db.scalars(select(CalculationRecord.employee_id).where(
-        CalculationRecord.company_id==company.id, CalculationRecord.reference_period==period,
-        CalculationRecord.calculation_type.in_(SALARY_TYPES), CalculationRecord.status.notin_(("Anulado","Rectificado")),
-        CalculationRecord.employee_id.in_(ids))))
-    payroll_ids = set(db.scalars(select(PayrollLine.employee_id).join(Payroll).where(
-        Payroll.company_id==company.id,Payroll.period==period,PayrollLine.employee_id.in_(ids))))
-    submitted = official_salary_period_submitted(db,company.id,period)
+    existing = {}
+    obsolete = set()
+    incoming = {r["document"]: r for r in plan["rows"]}
+    existing_query = select(CalculationRecord).where(
+        CalculationRecord.company_id == company.id, CalculationRecord.reference_period == period,
+        CalculationRecord.calculation_type.in_(SALARY_TYPES), CalculationRecord.status != "Anulado",
+        CalculationRecord.employee_id.in_(ids)).order_by(CalculationRecord.id)
+    for record in db.scalars(existing_query.with_for_update() if lock else existing_query):
+        if record.status == "Rectificado":
+            prior = corrections.stored_declaration(record, plan)
+            if prior and prior["document"] in incoming and (prior["sha256"] == plan["sha256"]
+                    or (prior["plan_id"] == plan["plan_id"]
+                        and not corrections.differences(prior, incoming[prior["document"]]))):
+                obsolete.add(record.employee_id)
+        else:
+            existing.setdefault(record.employee_id, []).append(record)
+    linked = corrections.linked_documents(db, [r.id for group in existing.values() for r in group])
+    period_locks, employee_locks = corrections.period_protection(db, company.id, period, ids)
+    old_rows = {r["document"]: r for r in previous["rows"]} if previous else None
     out = []
     for row in plan["rows"]:
         item = dict(row, issues=[], data=None, result=None, employee_id=None,
@@ -286,9 +299,16 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
         if _rei_patronal_key(effective_patronal) != _rei_patronal_key(plan["patronal"]):
             item["issues"].append("El legajo pertenece a otra patronal IPS o no tiene patronal registrada. Revisá su sucursal antes de guardar.")
             continue
-        if worker.id in existing or worker.id in payroll_ids or submitted:
-            item["issues"].append("Ya existe liquidación, nómina o presentación oficial; no se reemplaza.")
+        replace_origin = None
+        locks = period_locks + employee_locks[worker.id]
+        if worker.id in obsolete and worker.id not in existing:
+            item["issues"].append("Esta planilla ya fue sustituida. Verificá el historial del funcionario.")
             continue
+        if locks or worker.id in existing:
+            replace_origin = corrections.review_record(
+                item, existing.get(worker.id, []), locks, linked, plan, old_rows, obsolete)
+            if replace_origin is None:
+                continue
         try:
             profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
             missing={}
@@ -426,12 +446,13 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                 or result.get("vacation_separate_pending")):
                 raise ValueError("El motor no coincide con el salario real/imponible; revisar los conceptos sin inventar diferencias.")
             result["rei_pdf_evidence"]={"plan_id":plan["plan_id"],"sha256":plan["sha256"],
-                "period":period,"patronal":plan["patronal"],"days_ips":row["days_ips"],
+                "period":period,"patronal":plan["patronal"],"document":row["document"],"days_ips":row["days_ips"],
                 "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
             if code != "general" and not (daily or monthly_verified):
                 raise ValueError("Confirmá la modalidad salarial del régimen especial en el legajo.")
-            if daily or reconciled31 or (code != "general" and not pending_reposo):
-                kind = "daily" if daily else "month31" if reconciled31 else "regime"
+            if daily or reconciled31 or ((code != "general" or replace_origin is not None) and not pending_reposo):
+                kind = ("daily" if daily else "month31" if reconciled31 else
+                        "regime" if code != "general" else "monthly_rectification")
                 result["rei_pdf_evidence"].update(reconciliation=kind, novelties=nov["fingerprint"],
                                                   document=row["document"])
                 validate_exception(db, worker, data, result, nov)
@@ -440,6 +461,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                     "daily": "Jornal pactado y asistencia aprobada confirmados.",
                     "month31": "Reposo de mes de 31 días conciliado con los días y el salario real de la planilla REI.",
                     "regime": "Régimen especial conciliado con los datos del legajo y la planilla REI.",
+                    "monthly_rectification": "La nómina usará el recibo corregido después de su aprobación. Verificá la asistencia al cerrar.",
                 }[kind])
             if pending_reposo and monthly_verified and code == "general" and not missing and all(
                     op["status"] == "Aprobado" for op in item["reposo_candidates"]):
@@ -457,6 +479,8 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None):
                     "reposo_pending": pending_reposo}
                 result["warnings"].extend(item["review_notes"])
             result["notes"].append("Planilla REI conciliada. Días IPS no equivalen a jornadas efectivas; verificar asistencia y pagos antes de aprobar.")
+            if replace_origin is not None:
+                corrections.prepare_replacement(db, replace_origin, item, data, result, plan)
             item.update(data=data,result=result)
         except (ValueError,CalculationError,ArithmeticError) as exc:
             item["issues"].append(str(exc))
@@ -576,10 +600,16 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
                          fingerprint: str=Form(""), legajo_document: str=Form(""), legajo_data: str=Form(""),
                          salary_reviews: str=Form("{}"), reposo_document: str=Form(""),
                          reposo_reference: str=Form(""), reposo_confirm: str=Form(""),
-                         reposo_batch_confirm: str=Form("")):
+                         reposo_batch_confirm: str=Form(""), rectify_ids: str=Form("[]"), include_new: str=Form("yes"),
+                         previous_upload: UploadFile | None=File(None)):
     from .calculator_routes import SOURCE
     try:
         plan=parse_rei_pdf(await upload.read(MAX_BYTES+1))
+        previous = parse_rei_pdf(await previous_upload.read(MAX_BYTES+1)) if previous_upload else None
+        if previous and (plan["period"] != previous["period"]
+                         or _rei_patronal_key(plan["patronal"]) != _rei_patronal_key(previous["patronal"])
+                         or not _rei_ruc_matches(previous["ruc"], plan["ruc"])):
+            raise SnapshotError("Los dos PDF deben corresponder al mismo RUC, patronal IPS y período.")
     except SnapshotError as exc:
         raise HTTPException(422,str(exc)) from None
     try:
@@ -597,12 +627,21 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         raise HTTPException(422, "Revisión por funcionario inválida. Analizá nuevamente la planilla.") from None
     if reposo_document and (confirm or legajo_document):
         raise HTTPException(422,"Confirmá una sola operación por solicitud.")
-    if legajo_document or reposo_document:
+    write = confirm == "yes" or bool(legajo_document or reposo_document)
+    if write:
         selected,_=_rei_company_match(db,user,plan)
         db.scalar(select(Company).where(Company.id==selected.id).with_for_update())
-    company,rows=_rei_pdf_proposals(db,user,plan,lock=confirm=="yes" or bool(legajo_document or reposo_document), reviews=reviews)
-    ready=[r for r in rows if r["result"] is not None]
-    digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
+    def analyze(lock=False):
+        company, rows = _rei_pdf_proposals(db, user, plan, lock=lock, reviews=reviews, previous=previous)
+        if previous and not _rei_ruc_matches(company.ruc, previous["ruc"]):
+            raise HTTPException(422, "El PDF anterior no corresponde al RUC registrado.")
+        missing = corrections.missing_records(db, company.id, plan) if not previous else []
+        snapshot = {"plan": plan["sha256"], "company": company.id, "rows": rows,
+                    "previous": previous["sha256"] if previous else None, "missing": missing}
+        digest = sha256(json.dumps(snapshot, sort_keys=True, default=str).encode()).hexdigest()
+        return company, rows, [r for r in rows if r["result"] is not None], digest, missing
+
+    company, rows, ready, digest, missing = analyze(write)
     legajo_saved=None
     reposo_saved=False
     if reposo_document:
@@ -649,13 +688,11 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
             core._save_labor_operation(db,user,allowed_company,employee,values,op)
             core.write_audit(db,user,"conciliar_rei","operacion_laboral",str(op.id),
                 "Tratamiento sin remuneración patronal confirmado · planilla "+plan["plan_id"]+" · "+plan["sha256"])
-        company,rows=_rei_pdf_proposals(db,user,plan,reviews=reviews)
+        company, rows, ready, digest, missing = analyze()
         updated=next((r for r in rows if r["document"]==reposo_document),None)
         if not updated or not updated["result"] or updated.get("reposo_candidates"):
             db.rollback()
             raise HTTPException(409,"El tratamiento no produce una conciliación válida; no se guardaron cambios.")
-        ready=[r for r in rows if r["result"] is not None]
-        digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
         db.commit()
         reposo_saved=True
     if legajo_document:
@@ -669,14 +706,22 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
         except (ValueError,TypeError):
             raise HTTPException(422,"No se pudieron leer los datos del legajo.") from None
         legajo_saved=_rei_save_legajo(db,user,company,plan,row,fields)
-        company,rows=_rei_pdf_proposals(db,user,plan,reviews=reviews)
-        ready=[r for r in rows if r["result"] is not None]
-        digest=sha256(json.dumps({"plan":plan["sha256"],"company":company.id,"rows":rows},sort_keys=True,default=str).encode()).hexdigest()
+        company, rows, ready, digest, missing = analyze()
     created=[]
     created_by_document={}
     if confirm=="yes":
         if fingerprint!=digest:
             raise HTTPException(409,"Los datos o novedades cambiaron desde la vista previa; consultá nuevamente.")
+        try:
+            selected_ids = corrections.selected_records(rectify_ids, ready)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if include_new not in {"yes", "no"}:
+            raise HTTPException(422, "Revisá la selección de salarios nuevos.")
+        ready = [r for r in ready if (r.get("replace_draft_id") in selected_ids
+                                      or (not r.get("replace_draft_id") and include_new == "yes"))]
+        if not ready and (include_new == "no" or any(r.get("replace_draft_id") for r in rows)):
+            raise HTTPException(409, "Seleccioná los borradores que querés rectificar.")
         for row in ready:
             result=row["result"]
             if reposo_batch_confirm == "yes" and row.get("reposo_batch_proof"):
@@ -688,19 +733,31 @@ async def rei_pdf_import(request: Request, user: Operator, db: Database,
                 result["notes"].append("Tratamiento del período confirmado en lote con la planilla REI; no modifica reposos ni acredita subsidio.")
                 row["review_notes"] = []
                 row["reposo_reconciled"] = True
+            result["rei_pdf_evidence"]["inputs_sha256"] = corrections.input_signature(row["data"])
             record=CalculationRecord(company_id=company.id,employee_id=row["employee_id"],
                 calculation_type="suite_salary",reference_period=plan["period"],
                 input_json=json.dumps(row["data"],ensure_ascii=False),result_json=json.dumps(result,ensure_ascii=False),
                 amount=result["net"],status="Borrador",source=SOURCE,notes="",created_by=user.full_name)
             db.add(record)
             db.flush()
+            if row.get("replace_draft_id"):
+                origin = db.get(CalculationRecord,row["replace_draft_id"])
+                if (not origin or corrections.replacement_issue(origin)
+                        or calculation_fingerprint(origin) != result["rei_draft_replacement"]["fingerprint"]):
+                    raise HTTPException(409,"Cambió el borrador anterior. Analizá nuevamente.")
+                origin.status = "Rectificado"
+                core.write_audit(db,user,"rectificar_borrador_rei","liquidacion",str(origin.id),
+                    "Borrador sustituido por #"+str(record.id)+" · planilla "+plan["plan_id"]+" · "+plan["sha256"])
             core.write_audit(db,user,"crear","liquidacion",str(record.id),
-                "Conciliación planilla IPS "+plan["plan_id"]+" · "+plan["sha256"])
+                ("Rectifica borrador #" + str(row["replace_draft_id"]) + " · " if row.get("replace_draft_id") else "")
+                + "Conciliación planilla IPS "+plan["plan_id"]+" · "+plan["sha256"])
             created.append(record.id)
             created_by_document[row["document"]]=record.id
         db.commit()
     return {"company":company.legal_name,"period":plan["period"],"total":plan["total"],
+            "previous": corrections.compare_files(previous, plan) if previous else None,
+            "missing": missing, "patronal": plan["patronal"],
             "plan_id":plan["plan_id"],"fingerprint":digest,"ready":len(ready),"created":created,"created_by_document":created_by_document,"legajo_saved":legajo_saved,"reposo_saved":reposo_saved,"company_id":company.id,
             "rows":[{**{k:v for k,v in row.items() if k not in {"data","result","reposo_batch_proof"}},
-                     "reposo_batch_eligible":bool(row.get("reposo_batch_proof")),
+                     "reposo_batch_eligible":bool(row.get("reposo_batch_proof") and row["result"]),
                      "net":row["result"]["net"] if row["result"] else None} for row in rows]}
