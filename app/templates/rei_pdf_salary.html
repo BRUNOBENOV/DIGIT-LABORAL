@@ -16,21 +16,62 @@
 .rei-notice{padding:12px;border-radius:8px;background:#eef4ff;color:#214579;overflow-wrap:anywhere}
 .rei-notice[data-state="error"]{background:#fff2ed;color:#923b23}
 .rei-notice[data-state="success"]{background:#edf7f0;color:#1b633e}
-.rei-table{overflow-x:auto}
-.rei-table table{width:100%;min-width:860px}
-.rei-table td{vertical-align:middle}
-.rei-table th:nth-child(n+3):nth-child(-n+7),.rei-table td:nth-child(n+3):nth-child(-n+7){text-align:right;white-space:nowrap}
-.rei-table .trace-data-table{table-layout:auto!important;min-width:1050px}
-.rei-table .trace-data-table th:first-child,.rei-table .trace-data-table td:first-child{min-width:170px;max-width:250px;white-space:normal;overflow-wrap:normal}
-.rei-table .trace-data-table th:last-child,.rei-table .trace-data-table td:last-child{min-width:180px;max-width:250px;white-space:normal;overflow-wrap:normal}
-.rei-table .trace-data-table td{padding:9px 10px}
-.rei-table details{font-weight:400;margin-top:4px}
-.rei-table details summary{cursor:pointer;font-size:.8rem;color:#526b87}
-.rei-table details p{font-size:.8rem;margin:5px 0;overflow-wrap:break-word}
-.rei-state.provisional{color:#936318}
-.rei-state{font-weight:600;color:#226447}
-.rei-state.review{color:#936318}
-.rei-caption{font-size:.85rem;color:#63768d;margin:8px 0}
+.rei-caption,.rei-meta{font-size:.83rem;color:#536982;line-height:1.45;margin:5px 0}
+.rei-work,.rei-work .panel,.rei-work .rei-upload{min-width:0}
+.rei-work input[type=file]{width:100%;min-width:0}
+.rei-reference{border-top:1px solid #dbe4ef;padding-top:12px;margin-top:6px;width:100%}
+.rei-reference summary,.rei-work details summary{cursor:pointer;color:#214c83;font-weight:650}
+.rei-reference .rei-actions{margin-top:8px}
+.rei-work .rei-actions label,.rei-work .rei-pick{display:flex;align-items:center;gap:8px;font-size:.87rem;line-height:1.4;margin:0}
+.rei-work input[type=checkbox]{width:18px;height:18px;min-height:0;flex:none;accent-color:#164d97}
+.rei-metrics strong{font-variant-numeric:tabular-nums}
+.rei-compare,.rei-confirm{margin:12px 0;padding:14px 16px;background:#f4f8ff;border-radius:12px;border:1px solid #dce6f3}
+.rei-compare ul{margin:8px 0;padding-left:20px;display:grid;gap:8px}
+.rei-compare li{overflow-wrap:anywhere;font-size:.87rem}
+.rei-confirm .rei-actions{justify-content:space-between;gap:10px 18px}
+.rei-confirm .rei-caption{margin:8px 0 0}
+.rei-work .rei-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:15px 0 10px}
+.rei-toolbar input,.rei-toolbar select{width:auto;min-width:0;max-width:100%}
+.rei-toolbar input{flex:1 1 175px}
+.rei-table{border:1px solid #dae4ef;border-radius:10px;overflow:hidden}
+.rei-work .rei-table table{width:100%;table-layout:fixed;min-width:0;border-collapse:collapse;margin:0}
+.rei-work .rei-table table :is(th,td){font-size:.87rem;text-align:left;padding:12px;vertical-align:top;overflow-wrap:anywhere;white-space:normal}
+.rei-table td{border-top:1px solid #e0e8ef;line-height:1.48;color:#223c55}
+.rei-work .rei-table table th{background:#eef4fa;color:#344e69;font-size:.8rem}
+.rei-table th:nth-child(1){width:21%}.rei-table th:nth-child(2){width:21%}.rei-table th:nth-child(3){width:20%}
+.rei-table .rei-meta{display:block;font-size:.79rem;margin:3px 0}
+.rei-table details{font-weight:400;margin:6px 0}
+.rei-table details summary{font-size:.82rem}
+.rei-table details p{font-size:.82rem;margin:5px 0;overflow-wrap:anywhere}
+.rei-table .rei-state{display:inline-block;border-radius:6px;font-size:.82rem;padding:4px 8px;font-weight:650;color:#176343;background:#e4f5ec}
+.rei-state.review,.rei-state.provisional{background:#fff0d6;color:#865014}
+.rei-state.same{background:#eef2f6;color:#4b6074}
+.rei-state.changed{background:#e6effe;color:#164c9f}
+.rei-diff{display:grid;grid-template-columns:minmax(74px,1fr) auto;gap:3px 8px;line-height:1.45;align-items:baseline;padding:4px 0;font-size:.82rem;border-bottom:1px solid #e7edf5}
+.rei-diff b{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+.rei-diff del{font-weight:400;text-decoration:none;color:#5e6c82}
+.rei-work .rei-pick{margin:10px 0;padding:9px;border-radius:8px;background:#eaf2ff;font-weight:600;color:#174481;cursor:pointer}
+.rei-work .rei-table .rei-legajo-grid{grid-template-columns:minmax(0,1fr)}
+@media(max-width:1050px){
+  .rei-work .rei-table,.rei-work .rei-table table,.rei-table tbody{display:block;border:0;overflow:visible}
+  .rei-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .rei-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;border:1px solid #cedeee;border-radius:12px;margin-bottom:12px;padding:14px;background:#fff}
+  .rei-work .rei-table tbody tr td{display:block;width:auto;border:0;padding:0;min-width:0}
+  .rei-table td:first-child,.rei-table td:last-child{grid-column:1/-1}
+  .rei-work .rei-table td:first-child{font-size:.97rem}
+  .rei-work .rei-table td:last-child{border-top:1px solid #e5eaf2;padding-top:10px}
+  .rei-table td[data-label]::before{content:attr(data-label);display:block;font-size:.76rem;font-weight:600;color:#496079;margin-bottom:5px}
+}
+@media(max-width:600px){
+  .rei-work .rei-upload{padding:14px}
+  .rei-work .rei-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .rei-work .rei-metrics>div{padding:8px}
+  .rei-work .rei-metrics strong{font-size:.96rem;overflow-wrap:anywhere}
+  .rei-work .rei-confirm{padding:12px}
+  .rei-confirm .btn,.rei-toolbar select{width:100%}
+  .rei-diff{grid-template-columns:minmax(0,1fr);gap:1px}
+  .rei-diff b{text-align:left}
+}
 .rei-legajo{border:1px solid #cedaea;border-radius:12px;padding:24px;width:min(600px,94vw);max-height:85vh;overflow:auto;color:#243a54}
 .rei-legajo::backdrop{background:#16294166}
 .rei-legajo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}
@@ -42,13 +83,20 @@
 <div class="rei-work">
 <section class="panel">
 <h1>Importar planilla REI</h1>
-<p>Subí el PDF Detalle de Planilla del IPS. DIGIT identifica la empresa y calcula los salarios compatibles.</p>
+<p>Seleccioná el Detalle de Planilla del IPS. Vas a ver los cambios antes de guardar.</p>
 <form id="reiPdfForm" method="post" enctype="multipart/form-data" action="/app/compliance/portal-reconciliation/importar-pdf" data-no-inline-validation>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="rei-upload">
-<label for="reiFile"><strong>Seleccionar planilla del IPS</strong></label>
+<label for="reiFile"><strong>Planilla nueva o rectificativa</strong></label>
 <input id="reiFile" type="file" name="upload" accept="application/pdf,.pdf" required>
-<span class="rei-caption">PDF con texto seleccionable · hasta 5 MB. El análisis comienza al seleccionar el archivo.</span>
+<span class="rei-caption">PDF con texto seleccionable · hasta 5 MB por archivo. Se compara con las liquidaciones guardadas.</span>
+<details class="rei-reference" id="reiCompareInput">
+<summary>Comparar también con un PDF anterior</summary>
+<p class="rei-caption">Opcional. Permite detectar quién aparece o falta aunque no se haya guardado el lote completo.</p>
+<label for="reiPrevious">Planilla anterior de la misma patronal y mes</label>
+<div class="rei-actions"><input id="reiPrevious" type="file" name="previous_upload" accept="application/pdf,.pdf">
+<button type="button" class="btn outline" id="reiRemovePrevious" hidden>Quitar PDF anterior</button></div>
+</details>
 <div class="rei-actions">
 <button class="btn outline" type="submit" data-keep-enabled="true" id="reiAnalyze">Analizar nuevamente</button>
 <a href="/app/liquidaciones?tipo=salary" class="btn outline">Volver a Salarios</a>
@@ -61,21 +109,41 @@
 <section class="panel" id="reiResults" hidden>
 <h2 id="reiCompany">Resultado de la planilla</h2>
 <p id="reiPeriod" class="rei-caption"></p>
+<div id="reiComparison" class="rei-compare" hidden></div>
 <div class="rei-metrics">
 <div><small>Asegurados</small><strong id="reiCount">—</strong></div>
-<div><small>Total imponible IPS</small><strong id="reiTotal">—</strong></div>
-<div><small>Listos para guardar</small><strong id="reiReady">—</strong></div>
-<div><small>Requieren revisión</small><strong id="reiReview">—</strong></div>
-<div><small>Guardados en esta sesión</small><strong id="reiSavedCount">0</strong></div>
+<div><small>Imponible IPS</small><strong id="reiTotal">—</strong></div>
+<div><small>Nuevos listos</small><strong id="reiReady">—</strong></div>
+<div><small>Con diferencias</small><strong id="reiChanged">—</strong></div>
+<div><small>Sin cambios</small><strong id="reiUnchanged">—</strong></div>
+<div><small>Para revisar</small><strong id="reiReview">—</strong></div>
 </div>
-<div class="rei-actions">
-<button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores</button>
-<label><input type="checkbox" id="reiOnlyReview"> Mostrar solo pendientes</label>
-<span class="rei-caption" id="reiBatchNote" hidden></span>
+<div class="rei-confirm" id="reiConfirmPanel">
+  <div class="rei-actions">
+    <label id="reiIncludeLabel"><input type="checkbox" id="reiIncludeNew" checked> <span id="reiIncludeCount">Incluir nuevos</span></label>
+    <label id="reiSelectLabel"><input type="checkbox" id="reiSelectAll"> <span id="reiSelectCount">Rectificar todos los compatibles</span></label>
+    <button class="btn primary" type="button" id="reiSave" disabled>Guardar borradores</button>
+  </div>
+  <p class="rei-caption" id="reiSelection" aria-live="polite"></p>
+  <p class="rei-caption" id="reiBatchNote" hidden></p>
 </div>
-<div class="rei-table"><table class="trace-data-table"><thead><tr><th>Funcionario</th><th>Movimiento</th><th>Días IPS</th><th>Imponible</th><th>Jornadas / horas previstas</th><th>Jornadas / horas registradas</th><th>Neto calculado</th><th>Estado</th></tr></thead><tbody id="reiRows"></tbody></table></div>
-<p class="rei-caption">Revisá el régimen IPS por funcionario antes de guardar. Para jornaleros, confirmá el jornal y la asistencia en la fila. Las jornadas previstas incluyen los reposos registrados; no son asistencia efectiva. Los importes marcados (ref.) son referencias sin otros descuentos. Los borradores pendientes se pueden guardar, pero requieren conciliación antes de aprobar. No acreditan pago. No se sobrescriben liquidaciones existentes.</p>
-<div id="reiSaved" class="rei-actions" hidden></div>
+<div class="rei-toolbar">
+  <input type="search" id="reiSearch" placeholder="Buscar por nombre o cédula" aria-label="Buscar por nombre o cédula">
+  <select id="reiFilter" aria-label="Mostrar funcionarios">
+    <option value="all">Todos los funcionarios</option><option value="changed">Con diferencias</option>
+    <option value="eligible">Rectificables</option><option value="review">Para revisar</option>
+    <option value="new">Nuevos listos</option><option value="same">Sin cambios</option>
+    <option value="saved">Guardados en esta sesión</option>
+  </select>
+  <span class="rei-caption" id="reiVisible" role="status"></span>
+</div>
+<div class="rei-table"><table data-ui-no-enhance aria-label="Salarios de la planilla"><thead><tr><th>Funcionario</th><th>Declaración IPS</th><th>Cálculo y asistencia</th><th>Revisión y acciones</th></tr></thead><tbody id="reiRows"></tbody></table></div>
+<details class="rei-caption">
+  <summary>Cómo revisar los importes y la asistencia</summary>
+  <p>Revisá el régimen IPS. Para jornaleros, confirmá el jornal y la asistencia en cada fila. Las jornadas previstas incluyen los reposos registrados y requieren verificar la asistencia efectiva. Los importes con «ref.» son estimaciones sin otros descuentos.</p>
+  <p>Podés guardar borradores pendientes y conciliarlos antes de aprobar. Cada rectificación conserva el original y genera un borrador para revisar. Esta operación no confirma pagos ni realiza presentaciones ante IPS o REOP.</p>
+</details>
+
 </section>
 </div>
 <dialog id="reiLegajoDialog" class="rei-legajo">
@@ -93,9 +161,10 @@
 <script>
 (()=>{
 const $=id=>document.getElementById(id);
-const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),review=$("reiOnlyReview"),saved=$("reiSaved");
+const form=$("reiPdfForm"),file=$("reiFile"),save=$("reiSave"),analyze=$("reiAnalyze"),notice=$("reiNotice"),body=$("reiRows"),panel=$("reiResults"),filter=$("reiFilter"),previous=$("reiPrevious");
 let fingerprint="",busy=false,rows=[],companyId=null,activeRow=null;
-const savedByDocument=new Map();
+const savedByDocument=new Map(), chosen=new Set();
+const selectAll=$("reiSelectAll"),includeNew=$("reiIncludeNew"),search=$("reiSearch");
 const regimeOptions = {{ ips_options | tojson }};
 const salaryReviews = new Map();
 function reviewSalary(row,td){
@@ -178,7 +247,9 @@ const gs=x=>x==null?"—":"Gs. "+Number(x).toLocaleString("es-PY");
 const settings=$("reiCompanySettings");
 const notify=(message,state="info")=>{notice.hidden=false;notice.dataset.state=state;notice.textContent=message;settings.hidden=!(state==="error"&&message.includes("Mantenimientos"));};
 function reset(){
- fingerprint="";rows=[];savedByDocument.clear();$("reiSavedCount").textContent="0";save.disabled=true;body.replaceChildren();saved.replaceChildren();saved.hidden=true;panel.hidden=true;notice.hidden=true;settings.hidden=true;review.checked=false;
+ fingerprint="";rows=[];savedByDocument.clear();chosen.clear();save.disabled=true;
+ body.replaceChildren();panel.hidden=true;notice.hidden=true;settings.hidden=true;
+ filter.value="all";search.value="";includeNew.checked=true;
 }
 function reviewReposos(row,td){
  const ops=row.reposo_candidates||[];
@@ -198,36 +269,172 @@ function reviewReposos(row,td){
  });
  details.append(fields);td.append(details);
 }
-function renderRows(){
- const batch=rows.filter(r=>r.reposo_batch_eligible&&!savedByDocument.has(r.document)&&!r.issues.length).length;
- save.textContent=batch?"Conciliar y guardar borradores":"Guardar borradores";
+function node(tag,text,className){
+ const el=document.createElement(tag);
+ if(text!=null)el.textContent=text;
+ if(className)el.className=className;
+ return el;
+}
+function linkTo(id,label,suffix=""){
+ const a=node("a",label,"btn outline");
+ a.href="/app/liquidaciones/"+id+suffix;a.target="_blank";a.rel="noopener";
+ return a;
+}
+function changeLine(change){
+ const line=node("div",null,"rei-diff");
+ const value=v=>typeof v==="number"?v.toLocaleString("es-PY"):String(v);
+ const amount=node("b");
+ amount.append(node("del",value(change.before))," → "+value(change.after));
+ line.append(node("span",change.field),amount);
+ return line;
+}
+const countLabel=(count,singular,plural)=>count+" "+(count===1?singular:plural);
+function renderComparison(result){
+ const el=$("reiComparison"),prior=result.previous,missing=prior?.missing||result.missing||[];
+ el.replaceChildren();el.hidden=!prior&&!missing.length;
+ if(el.hidden)return;
+ if(prior){
+   el.append(node("strong","Cambios entre PDF · "+prior.plan_id+" → "+result.plan_id));
+   el.append(node("p","Imponible anterior "+gs(prior.total)+" · Variación "+gs(prior.delta),"rei-caption"));
+   el.append(node("p",prior.changed.length+" con diferencias · "+countLabel(prior.added.length,"nuevo","nuevos")+" en el PDF · "+countLabel(missing.length,"ausente","ausentes")+" · "+prior.unchanged+" sin cambios"));
+ }else el.append(node("strong","Hay salarios REI guardados que no figuran en este PDF"));
+ function group(title,items,open=false){
+   if(!items.length)return;
+   const details=node("details"),list=node("ul");
+   details.open=open;details.append(node("summary",title+" ("+items.length+")"),list);
+   for(const r of items){
+     const li=node("li");
+     li.append(node("b",r.name+" · CI "+r.document));
+     if(r.differences)for(const d of r.differences)li.append(changeLine(d));
+     else li.append(" · Imponible "+gs(r.salary_paid_ips));
+     if(r.record_id)li.append(" ",linkTo(r.record_id,"Ver #"+r.record_id));
+     list.append(li);
+   }
+   el.append(details);
+ }
+ if(prior){
+   group("Valores anteriores y nuevos",prior.changed);
+   group("Solo en la planilla nueva",prior.added);
+ }
+ group("No figuran en la planilla nueva",missing,missing.length<=3);
+ el.append(node("p", (missing.length?"Una ausencia no da de baja al funcionario ni anula su salario. ":"")+
+   (prior?"La tabla de abajo compara el PDF nuevo con Digit.":"Se compararon solo los salarios con respaldo REI de esta patronal."),"rei-caption"));
+}
+const eligible=r=>Boolean(r.replace_draft_id)&&!savedByDocument.has(r.document);
+const isNew=r=>r.net!=null&&!r.replace_draft_id&&!savedByDocument.has(r.document);
+const willSave=r=>eligible(r)?chosen.has(r.replace_draft_id):isNew(r)&&includeNew.checked;
+const needsReview=r=>{
+ const saved=savedByDocument.get(r.document);
+ return saved?saved.notes.length>0:Boolean(r.issues.length||(!r.reposo_batch_eligible&&r.review_notes?.length));
+};
+function updateSelection(){
+ const candidates=rows.filter(eligible).length,newCount=rows.filter(isNew).length;
+ const total=rows.filter(willSave).length;
+ const batch=rows.filter(r=>willSave(r)&&r.reposo_batch_eligible).length;
+ $("reiConfirmPanel").hidden=!candidates&&!newCount;
+ $("reiIncludeLabel").hidden=!newCount||!candidates;
+ $("reiIncludeCount").textContent="Incluir nuevos ("+newCount+")";
+ $("reiSelectLabel").hidden=!candidates;
+ $("reiSelectCount").textContent="Rectificar todos los compatibles ("+candidates+")";
+ selectAll.checked=candidates>0&&candidates===chosen.size;
+ selectAll.indeterminate=chosen.size>0&&chosen.size<candidates;
+ const parts=[];
+ if(total>chosen.size)parts.push(countLabel(total-chosen.size,"nuevo","nuevos"));
+ if(chosen.size)parts.push(countLabel(chosen.size,"rectificación","rectificaciones"));
+ save.textContent=total?(batch?"Conciliar y guardar":"Guardar")+" · "+parts.join(" + "):"Elegí los borradores";
+ save.disabled=!fingerprint||!total;
+ $("reiSelection").textContent=candidates?"Se incluyen solo las rectificaciones marcadas. Los filtros no cambian la selección. Se conserva el original, sin aprobar ni enviar al IPS o REOP.":"Se guardarán como borradores. No se realiza ningún envío.";
  $("reiBatchNote").hidden=!batch;
- $("reiBatchNote").textContent=batch+" reposo(s) compatible(s): al guardar confirmás el tratamiento sin remuneración patronal para los días declarados en este período, según REI. No acredita subsidio ni cambia otros meses.";
- body.replaceChildren();
+ $("reiBatchNote").textContent=countLabel(batch,"reposo compatible","reposos compatibles")+". Al guardar confirmás el tratamiento sin remuneración patronal para los días declarados en este período, según REI. No acredita subsidio ni cambia otros meses.";
+}
+function applyFilter(){
+ const needle=search.value.trim().toLocaleLowerCase(),key=filter.value;
+ let visible=0;
+ const entries=body.children;
+ rows.forEach((r,i)=>{
+   const state=r.existing_comparison?.state,saved=savedByDocument.has(r.document);
+   const show=key==="all"||(key==="eligible"&&eligible(r))||(key==="review"&&needsReview(r))||
+      (key==="new"&&isNew(r))||(key==="saved"&&saved)||(!saved&&state===key);
+   const match=(r.name+" "+r.document).toLocaleLowerCase().includes(needle)||
+     (/^[0-9. -]+$/.test(needle)&&r.document.includes(needle.replace(/\D/g,"")));
+   entries[i].hidden=!(show&&match);
+   if(!entries[i].hidden)visible++;
+ });
+ $("reiVisible").textContent=visible+" de "+rows.length;
+}
+function renderRows(){
+ $("reiUnchanged").textContent=rows.filter(r=>!savedByDocument.has(r.document)&&r.existing_comparison?.state==="same").length;
+ $("reiChanged").textContent=rows.filter(r=>!savedByDocument.has(r.document)&&r.existing_comparison?.state==="changed").length;
+ $("reiReview").textContent=rows.filter(needsReview).length;
+ $("reiReady").textContent=rows.filter(isNew).length;
+ updateSelection();body.replaceChildren();
  for(const row of rows){
   const savedRecord=savedByDocument.get(row.document),savedId=savedRecord?.id;
-  if(review.checked&&(savedId?!savedRecord.notes.length:(!row.issues.length&&(!row.review_notes?.length||row.reposo_batch_eligible))))continue;
-  const tr=document.createElement("tr");
+  const comparison=row.existing_comparison;
+  const unchanged=comparison?.state==="same",changed=comparison?.state==="changed";
+  const tr=node("tr"),person=node("td"),declared=node("td"),calculated=node("td");
   const pending=row.reposo_batch_eligible?[]:(row.review_notes||[]), blocked=row.issues||[];
-  const values=[row.name,(row.movement||"—")+(row.reposo_days?" · "+row.reposo_days+" días":""),
-    row.days_ips,gs(row.salary_paid_ips),[row.expected_days??"—",row.expected_hours??"—"].join(" / ")+(row.schedule_reference&&row.expected_days!=null?" (ref.)":""),
-    [row.observed_days??"—",row.observed_hours??"—"].join(" / "),
-    savedId?gs(savedRecord.net):row.net!=null?gs(row.net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"];
-  values.forEach(val=>{const td=document.createElement("td");td.textContent=val;tr.append(td);});
-  const td=document.createElement("td"),state=document.createElement("span");
-  state.className="rei-state"+(savedId?(savedRecord.notes.length?" provisional":""):blocked.length?" review":pending.length?" provisional":"");
-  state.textContent=savedId?(savedRecord.notes.length?"Borrador guardado · pendiente":"Borrador guardado"):blocked.length?"Revisar":pending.length?"Borrador · pendiente":row.reposo_batch_eligible?"Conciliable al guardar":"Compatible";
+  const meta=text=>node("span",text,"rei-meta");
+  person.append(node("b",row.name),meta("CI "+row.document));
+  declared.dataset.label="Declaración IPS";calculated.dataset.label="Cálculo y asistencia";
+  declared.append(node("b",gs(row.salary_paid_ips)),meta(row.days_ips+" días IPS · "+(row.movement||"—")));
+  if(row.salary_real_ips!==row.salary_paid_ips)declared.append(meta("Real "+gs(row.salary_real_ips)));
+  if(row.reposo_days)declared.append(meta("Reposo · "+row.reposo_days+" días"));
+  const net=savedRecord?.net??row.net;
+  calculated.append(node("b",net!=null?gs(net):row.preview_net!=null?gs(row.preview_net)+" (ref.)":"—"));
+  if(net!=null||row.preview_net!=null)calculated.append(meta("Neto calculado"));
+  if(row.expected_days!=null)calculated.append(meta("Previstas · "+row.expected_days+" jornadas / "+(row.expected_hours??"—")+" h"+(row.schedule_reference?" (ref.)":"")));
+  if(row.observed_days!=null)calculated.append(meta("Registro · "+row.observed_days+" jornadas / "+(row.observed_hours??"—")+" h"));
+  tr.append(person,declared,calculated);
+  const td=node("td"),state=node("span",null,"rei-state");
+  if(savedId)state.textContent=savedRecord.origin?"Borrador rectificado":savedRecord.notes.length?"Guardado · pendiente":"Borrador guardado";
+  else if(eligible(row)){state.textContent="Se puede rectificar";state.classList.add("changed");}
+  else if(unchanged){state.textContent="Sin cambios REI";state.classList.add("same");}
+  else if(changed)state.textContent="Diferencias para revisar";
+  else state.textContent=blocked.length?"Revisar":pending.length?"Borrador · pendiente":row.reposo_batch_eligible?"Conciliable al guardar":"Nuevo borrador";
+  if(needsReview(row))state.classList.add("review");
   td.append(state);
-  if(row.reposo_batch_eligible&&!savedId){const note=document.createElement("p");note.className="rei-caption";note.textContent="Reposos aprobados · "+row.reposo_days+" días coinciden con REI.";td.append(note);}
-  if(savedId){const a=document.createElement("a");a.className="btn outline";a.href="/app/liquidaciones/"+savedId;a.textContent="Abrir borrador";a.target="_blank";a.rel="noopener";td.append(a);}
-  if(savedId?savedRecord.notes.length:(blocked.length||pending.length)){
-    const details=document.createElement("details"),summary=document.createElement("summary");
-    summary.textContent="Ver detalle";details.append(summary);
-    if(row.movement==="REPOSO")details.open=true;
-    for(const msg of (savedId?savedRecord.notes:[...blocked,...pending])){const p=document.createElement("p");p.textContent=msg;details.append(p);}
+  if(row.reposo_batch_eligible&&!savedId)td.append(meta("Reposos aprobados · "+row.reposo_days+" días coinciden con REI."));
+  if(savedId){
+    td.append(" ",linkTo(savedId,"Ver borrador #"+savedId));
+    if(savedRecord.origin){
+      const history=node("details");history.append(node("summary","Cambios sobre #"+savedRecord.origin));
+      for(const d of savedRecord.changes)history.append(changeLine(d));
+      history.append(linkTo(savedRecord.origin,"Ver original"));td.append(history);
+    }
+  }
+  if(needsReview(row)){
+    const details=node("details");details.append(node("summary","Qué revisar"));
+    details.open=changed||row.movement==="REPOSO"||blocked.length===1;
+    for(const msg of (savedId?savedRecord.notes:[...blocked,...pending]))details.append(node("p",msg));
     td.append(details);
   }
   if(!savedId){
+    if(comparison){
+      const details=node("details");details.open=changed;
+      details.append(node("summary","Liquidación #"+comparison.record_id+" · "+comparison.status));
+      if(comparison.prior_plan)details.append(meta("Planilla guardada "+comparison.prior_plan));
+      for(const d of comparison.differences)details.append(changeLine(d));
+      if(row.previous_net!=null)details.append(changeLine({field:"Neto (Gs.)",before:row.previous_net,after:row.net}));
+      if(comparison.documents.length)details.append(node("p","Vinculado a "+comparison.documents.join(" · ")));
+      const links=node("div",null,"rei-row-actions");
+      if(comparison.can_open){
+        links.append(linkTo(comparison.record_id,"Ver original"));
+        if(changed&&!comparison.documents.length&&!eligible(row))links.append(linkTo(comparison.record_id,"Revisar individualmente","/rectificar"));
+      }
+      details.append(links);td.append(details);
+      if(eligible(row)){
+        const label=node("label",null,"rei-pick"),check=node("input");
+        check.type="checkbox";check.dataset.draft=row.replace_draft_id;
+        check.setAttribute("aria-label","Rectificar borrador de "+row.name);
+        check.checked=chosen.has(row.replace_draft_id);
+        check.addEventListener("change",()=>{
+          if(check.checked)chosen.add(row.replace_draft_id);else chosen.delete(row.replace_draft_id);
+          updateSelection();
+        });
+        label.append(check,"Rectificar #"+row.replace_draft_id);td.append(label);
+      }
+    }
     const actions=document.createElement("div");actions.className="rei-row-actions";
     if(row.regime)reviewSalary(row,td);
     reviewReposos(row,td);
@@ -243,13 +450,14 @@ function renderRows(){
     if(row.employee_id&&(blocked.length||pending.length||row.legajo_action)){
       const a=document.createElement("a");a.className="btn outline";a.href="/app/employees/"+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Legajo";actions.append(a);
     }
-    if(row.employee_id&&row.movement==="REPOSO"&&!row.reposo_batch_eligible){
+    if(!unchanged&&row.employee_id&&row.movement==="REPOSO"&&!row.reposo_batch_eligible){
       const a=document.createElement("a");a.className="btn outline";a.href="/app/calculation-operations?tipo=reposo&company_id="+companyId+"&employee_id="+row.employee_id;a.target="_blank";a.rel="noopener";a.textContent="Reposos";actions.append(a);
     }
     if(actions.childNodes.length)td.append(actions);
   }
   tr.append(td);body.append(tr);
  }
+ applyFilter();
 }
 async function responseData(res){
  const type=res.headers.get("content-type")||"";
@@ -265,43 +473,78 @@ async function responseData(res){
 }
 async function run(confirm,legajo=null,reposo=null){
  if(busy||!form.reportValidity()||(confirm&&!fingerprint))return;
- if(file.files[0].size>5000000){notify("El archivo supera el límite de 5 MB.","error");return;}
+ if(file.files[0].size>5000000||previous.files[0]?.size>5000000){notify("El archivo supera el límite de 5 MB.","error");return;}
  if(!confirm&&!legajo&&!reposo){fingerprint="";save.disabled=true;}
  const data=new FormData(form);
+ if(!previous.files.length)data.delete("previous_upload");
  data.set("salary_reviews",JSON.stringify(Object.fromEntries(salaryReviews)));
- if(confirm){data.set("confirm","yes");data.set("fingerprint",fingerprint);if(rows.some(r=>r.reposo_batch_eligible&&!savedByDocument.has(r.document)&&!r.issues.length))data.set("reposo_batch_confirm","yes");}
+ if(confirm){
+   data.set("confirm","yes");data.set("fingerprint",fingerprint);
+   data.set("rectify_ids",JSON.stringify([...chosen]));data.set("include_new",includeNew.checked?"yes":"no");
+   if(rows.some(r=>willSave(r)&&r.reposo_batch_eligible))data.set("reposo_batch_confirm","yes");
+ }
  if(legajo){data.set("fingerprint",fingerprint);data.set("legajo_document",legajo.document);data.set("legajo_data",JSON.stringify(legajo.fields));legajoSubmit.disabled=true;legajoError.hidden=true;}
  if(reposo){data.set("fingerprint",fingerprint);data.set("reposo_document",reposo.document);data.set("reposo_reference",reposo.reference);data.set("reposo_confirm","yes");}
  let refreshAfterSave=false;
- busy=true;panel.inert=true;save.disabled=true;analyze.disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
+ busy=true;panel.inert=true;save.disabled=true;analyze.disabled=true;previous.disabled=true;$("reiRemovePrevious").disabled=true;file.disabled=true;analyze.textContent=confirm?"Guardando…":"Analizando…";
  notify(confirm?"Guardando borradores compatibles…":"Leyendo la planilla y conciliando salarios…");
  try{
  const res=await fetch(form.action,{method:"POST",body:data,headers:{"Accept":"application/json","X-CSRF-Token":form.elements.csrf_token.value},credentials:"same-origin"});
  const result=await responseData(res);
  fingerprint=confirm?"":result.fingerprint;rows=result.rows;companyId=result.company_id;
- if(confirm){for(const [doc,id] of Object.entries(result.created_by_document||{})){const row=rows.find(r=>r.document===doc);savedByDocument.set(doc,{id,notes:row?.review_notes||[],net:row?.net});}}
- $("reiSavedCount").textContent=savedByDocument.size;
- $("reiCompany").textContent=result.company;
- $("reiPeriod").textContent="Período "+result.period+" · Planilla N.º "+result.plan_id;
- $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);$("reiReady").textContent=confirm?0:result.ready;$("reiReview").textContent=rows.filter(r=>savedByDocument.has(r.document)?savedByDocument.get(r.document).notes.length:(r.issues.length||(!r.reposo_batch_eligible&&r.review_notes?.length))).length;
- panel.hidden=false;renderRows();
  if(confirm){
-  notify(result.created.length+" borradores guardados correctamente.","success");
-  refreshAfterSave=true;
+   filter.value="all";search.value="";
+   for(const [doc,id] of Object.entries(result.created_by_document||{})){
+     const row=rows.find(r=>r.document===doc);
+     savedByDocument.set(doc,{id,notes:row?.review_notes||[],net:row?.net,origin:row?.replace_draft_id,changes:row?.existing_comparison?.differences});
+   }
  }else{
-  if(legajo){dialog.close();activeRow=null;}
-  notify((legajo?"Legajo guardado. ":reposo?"Tratamiento salarial conciliado. ":"")+(savedByDocument.size?savedByDocument.size+" borradores ya guardados. ":"")+result.ready+" borradores disponibles. Los pendientes requieren revisión antes de aprobar.",result.ready||savedByDocument.size?"success":"info");
-  save.disabled=!result.ready;
+   for(const row of rows){
+     const prior=savedByDocument.get(row.document);
+     if(prior&&(row.existing_comparison?.record_id!==prior.id||row.existing_comparison?.state!=="same"))savedByDocument.delete(row.document);
+   }
+ }
+ chosen.clear();includeNew.checked=!rows.some(eligible);
+ $("reiCompany").textContent=result.company;
+ $("reiPeriod").textContent=result.period+" · Patronal "+result.patronal+" · Planilla N.º "+result.plan_id;
+ $("reiCount").textContent=rows.length;$("reiTotal").textContent=gs(result.total);
+ renderComparison(result);panel.hidden=false;renderRows();
+ if(confirm){
+   notify(countLabel(result.created.length,"borrador guardado","borradores guardados")+".","success");
+   refreshAfterSave=true;
+ }else{
+   if(legajo){dialog.close();activeRow=null;}
+   const corrected=[...savedByDocument.values()].filter(r=>r.origin).length;
+   const message=[legajo?"Legajo guardado.":reposo?"Tratamiento conciliado.":"",
+      savedByDocument.size?"Guardados en esta sesión · "+savedByDocument.size+" · "+countLabel(corrected,"rectificación","rectificaciones")+".":"",
+      rows.some(eligible)?"Marcá los borradores que querés corregir. Los originales quedan en el historial.":
+      result.ready?"Revisá los salarios antes de guardar.":rows.every(r=>r.existing_comparison?.state==="same")?
+      "Los datos declarados coinciden con las liquidaciones guardadas.":"Revisá las filas pendientes."];
+   notify(message.filter(Boolean).join(" "),savedByDocument.size?"success":"info");
  }
  }catch(e){
  if(legajo){legajoError.textContent=e.message;legajoError.hidden=false;save.disabled=true;}else{fingerprint="";save.disabled=true;}
- notify((savedByDocument.size?savedByDocument.size+" borradores ya guardados. ":"")+(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message),"error");
- }finally{busy=false;panel.inert=false;file.disabled=false;analyze.disabled=false;legajoSubmit.disabled=false;analyze.textContent="Analizar nuevamente";}
+ notify((savedByDocument.size?countLabel(savedByDocument.size,"borrador ya guardado","borradores ya guardados")+". ":"")+(e instanceof TypeError?"No se pudo conectar con DIGIT LABORAL. Reintentá el análisis.":e.message),"error");
+ }finally{busy=false;panel.inert=false;previous.disabled=false;$("reiRemovePrevious").disabled=false;file.disabled=false;analyze.disabled=false;legajoSubmit.disabled=false;analyze.textContent="Analizar nuevamente";}
  if(refreshAfterSave)await run(false);
 }
-file.addEventListener("change",()=>{salaryReviews.clear();reset();if(file.files.length)run(false);});
+function filesChanged(){
+ salaryReviews.clear();reset();
+ $("reiRemovePrevious").hidden=!previous.files.length;
+ if(file.files.length)run(false);
+}
+file.addEventListener("change",filesChanged);
+previous.addEventListener("change",filesChanged);
+$("reiRemovePrevious").addEventListener("click",()=>{previous.value="";filesChanged();});
 form.addEventListener("submit",e=>{e.preventDefault();run(false);});
-save.addEventListener("click",()=>run(true));review.addEventListener("change",renderRows);
+save.addEventListener("click",()=>run(true));filter.addEventListener("change",applyFilter);search.addEventListener("input",applyFilter);
+includeNew.addEventListener("change",updateSelection);
+selectAll.addEventListener("change",()=>{
+ chosen.clear();
+ if(selectAll.checked)for(const r of rows.filter(eligible))chosen.add(r.replace_draft_id);
+ for(const box of body.querySelectorAll("[data-draft]"))box.checked=chosen.has(Number(box.dataset.draft));
+ updateSelection();
+});
 })();
 </script>
 {% endblock %}

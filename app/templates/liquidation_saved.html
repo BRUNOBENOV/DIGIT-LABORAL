@@ -72,7 +72,17 @@
 {% if rectification_origin %}
 <section class="dl-rectify-lineage">
   <strong>Rectificación del cálculo #{{ rectification_origin.id }}</strong>
-  <span>Importe anterior: <b>Gs. {{ rectification_origin.amount|gs }}</b> · Importe rectificado: <b>Gs. {{ item.amount|gs }}</b>. {% if rectification_origin.reference_period != item.reference_period %}Período anterior: <b>{{ rectification_origin.reference_period }}</b> · Período corregido: <b>{{ item.reference_period }}</b>. {% endif %}Esta versión requiere su propia aprobación.</span>
+  <span>Importe anterior: <b>Gs. {{ rectification_origin.amount|gs }}</b> · Importe rectificado: <b>Gs. {{ item.amount|gs }}</b>. {% if rectification_origin.reference_period != item.reference_period %}Período anterior: <b>{{ rectification_origin.reference_period }}</b> · Período corregido: <b>{{ item.reference_period }}</b>. {% endif %}{% if item.status in ['Borrador','Revisar'] %}Esta versión requiere su propia aprobación.{% endif %}</span>
+  {% if result.rei_draft_replacement and result.rei_pdf_evidence %}
+  <div>
+    <strong>Planilla REI {{ result.rei_draft_replacement.previous_plan }} → {{ result.rei_pdf_evidence.plan_id }}</strong>
+    <ul>
+    {% for change in result.rei_draft_replacement.differences %}
+      <li>{{ change.field }} · {{ change.before|gs if change.before is number else change.before }} → <b>{{ change.after|gs if change.after is number else change.after }}</b></li>
+    {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
   <a href="/app/liquidaciones/{{ rectification_origin.id }}">Ver cálculo original</a>
 </section>
 {% endif %}
@@ -85,7 +95,9 @@
 {% endif %}
 {% if item.calculation_type == 'suite_salary' %}
 <section class="dl-alert">
-  <p><strong>{{ 'Versión sustituida · estado original: ' if approved_rectifications else 'Estado: ' }}{{ item.status }}</strong>. {% if approved_rectifications %}Usá la rectificación aprobada para operaciones nuevas; este documento queda como antecedente.{% else %}Revisá la asistencia, los haberes y los descuentos antes de aprobar. Guardar un borrador conserva la aprobación anterior del período.{% endif %}</p>
+  <p><strong>{{ 'Versión sustituida · estado original: ' if approved_rectifications else 'Estado: ' }}{{ item.status }}</strong>. {% if approved_rectifications %}Usá la rectificación aprobada para operaciones nuevas; este documento queda como antecedente.{% elif item.status == 'Rectificado' %}Se conserva el original para consultar el historial.
+    {% if rei_successor %}<a href="/app/liquidaciones/{{ rei_successor.id }}">Ver rectificación REI #{{ rei_successor.id }} · {{ rei_successor.status }}</a>{% endif %}
+  {% else %}Revisá la asistencia, los haberes y los descuentos antes de aprobar. Guardar un borrador conserva la aprobación anterior del período.{% endif %}</p>
   {% if item.status in ['Aprobado','Validado'] and not approved_rectifications %}
   <a class="dl-button" href="/app/compliance/salary-import?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id }}&amp;period={{ item.reference_period }}&amp;source_type=approved">Exportar REOP / REI</a>
   {% endif %}
