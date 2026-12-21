@@ -81,6 +81,10 @@ def test_upload_matches_company_and_saves_ordinary_drafts_only_once(web_case,mon
     assert refreshed["ready"]==0
     assert refreshed["fingerprint"]!=preview["fingerprint"]
     assert refreshed["rows"][1]["legajo_action"]=="create"
+    comparison=refreshed["rows"][0]["existing_comparison"]
+    assert comparison["state"]=="same"
+    assert comparison["record_id"]==records[0].id
+    assert not comparison["differences"]
     assert refreshed["created_by_document"]=={}
     assert send(confirm="yes",fingerprint=preview["fingerprint"]).status_code==409
     assert len(list(db.scalars(select(CalculationRecord))))==1
@@ -396,3 +400,26 @@ def test_rei_complete_only_missing_profile_fields(web_case,monkeypatch):
     assert worker.payment_frequency=="Mensual" and worker.base_salary==3044000
     profile=db.scalar(select(EmployeeComplianceProfile).where(EmployeeComplianceProfile.employee_id==worker.id))
     assert profile.daily_hours==8 and profile.salary_type=="Mensual"
+
+
+def test_rei_comparison_distinguishes_changed_declarations_from_unverified_origin():
+    from types import SimpleNamespace
+    import json
+    from app.portal_reconciliation_routes import _rei_existing_comparison
+    plan={"period":"2026-11","patronal":"0101-01-00001"}
+    incoming={"document":"1000001","days_ips":4,"salary_real_ips":405866,
+              "salary_paid_ips":405866,"movement":"REPOSO"}
+    proof={"period":"2026-11","patronal":"0101-01-00001","plan_id":"123",
+           "sha256":"a"*64,"days_ips":30,"real":3044000,"imponible":3044000,
+           "movement":"NORMAL"}
+    record=SimpleNamespace(id=42,status="Aprobado",result_json=json.dumps({"rei_pdf_evidence":proof}))
+    result=_rei_existing_comparison(record,plan,incoming)
+    assert result["state"]=="changed"
+    assert len(result["differences"])==4
+    assert result["differences"][0]=={"field":"Días IPS","before":30,"after":4}
+    assert result["record_id"]==42
+    proof["patronal"]="0202-01-00001"
+    record.result_json=json.dumps({"rei_pdf_evidence":proof})
+    assert _rei_existing_comparison(record,plan,incoming)["state"]=="unverified"
+    record.result_json="{}"
+    assert _rei_existing_comparison(record,plan,incoming)["state"]=="unverified"
