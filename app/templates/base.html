@@ -71,6 +71,10 @@
     }
   </style>
 
+{% if request.url.path == '/app/compliance' %}
+<link rel="stylesheet" href="{{ url_for('static', path='compliance.css') }}?v={{ app_version }}">
+<script defer src="{{ url_for('static', path='compliance.js') }}?v={{ app_version }}"></script>
+{% endif %}
 </head>
 <body class="{% if user %}app-body{% else %}public-body{% endif %}">
 {% if user %}

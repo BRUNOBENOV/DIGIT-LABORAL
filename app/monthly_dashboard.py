@@ -5,7 +5,7 @@ from calendar import monthrange
 import re
 import json
 
-from sqlalchemy import select, or_, func, case
+from sqlalchemy import select, or_, func
 
 from .models import (Company, Employee, Payroll, PayrollLine, CalculationRecord,
                      ComplianceEvent, IntegrationBatch, FinalSettlement, EmployeeExit,
@@ -256,12 +256,9 @@ def build_monthly_dashboard(db, company_ids, period, today, pending_statuses):
         closed[cid].difference_update(eids)
         approved[cid].difference_update(eids)
 
-    due={r.company_id:(int(r.pending),int(r.overdue)) for r in db.execute(
-        select(ComplianceEvent.company_id,func.count().label("pending"),
-            func.count(case((ComplianceEvent.due_date<today,1))).label("overdue"))
-        .where(ComplianceEvent.company_id.in_(ids),ComplianceEvent.event_date<=cutoff,
-            ComplianceEvent.status.in_(pending_statuses))
-        .group_by(ComplianceEvent.company_id))}
+    from .compliance_deadlines import counts_by_company
+    due = counts_by_company(db, today, ComplianceEvent.company_id.in_(ids),
+                            ComplianceEvent.event_date <= cutoff, ComplianceEvent.status.in_(pending_statuses))
     settlements=dict(db.execute(select(FinalSettlement.company_id,func.count())
         .select_from(FinalSettlement).join(EmployeeExit,(EmployeeExit.id==FinalSettlement.employee_exit_id)&(EmployeeExit.company_id==FinalSettlement.company_id))
         .where(FinalSettlement.company_id.in_(ids),FinalSettlement.status!="Pagada",

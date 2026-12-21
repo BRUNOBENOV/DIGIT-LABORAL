@@ -192,6 +192,11 @@ from .migration_service import migration_engine, run_migrations
 from .observability import configure_logging, request_context_middleware
 from .storage_service import storage
 from .form_utils import OptionalQueryId, optional_int, optional_date, clean_text
+from .compliance_deadlines import SALARIES, counts_by_company, deadline, projected
+from .compliance_forms import (
+    ESTABLISHMENTS, HELP as COMMUNICATION_HELP, SCHEMAS, event_schema, field_values,
+    stored_fields, supplemental_form, validation_issue, worker_issue,
+)
 from .compliance_service import (
     COMPLIANCE_STATUS_TRANSITIONS,
     INTEGRATION_BATCH_STATUS_TRANSITIONS,
@@ -1886,12 +1891,12 @@ def dashboard(request: Request, user: User = Depends(require_user), db: Session 
             )
         ) or 0
     payroll_count = db.scalar(select(func.count(Payroll.id)).where(Payroll.company_id.in_(company_ids), Payroll.status == "Borrador")) if company_ids else 0
-    compliance_pending_count, compliance_overdue_count = db.execute(
-        select(func.count(ComplianceEvent.id),
-               func.count(case((ComplianceEvent.due_date < current_paraguay_date(), 1))))
-        .where(ComplianceEvent.company_id.in_(company_ids),
-               ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES))
-    ).one() if company_ids else (0, 0)
+    due_counts = counts_by_company(
+        db, current_paraguay_date(), ComplianceEvent.company_id.in_(company_ids),
+        ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES)
+    ) if company_ids else {}
+    compliance_pending_count = sum(item[0] for item in due_counts.values())
+    compliance_overdue_count = sum(item[1] for item in due_counts.values())
     companies = list(db.scalars(select(Company).where(Company.id.in_(company_ids)).order_by(Company.created_at.desc()).limit(5))) if company_ids else []
     if user.role == "abogado" and company_ids:
         recent_requests = list(
@@ -11782,14 +11787,28 @@ def compliance_page(
 
     company_profile = db.scalar(select(CompanyComplianceProfile).where(CompanyComplianceProfile.company_id == company.id))
     event_scope = ComplianceEvent.company_id == company.id
-    is_overdue = (
-        (ComplianceEvent.due_date < today)
-        & ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES)
-    )
+    # Calculate dates for legacy and new drafts without changing source documents.
+    schedule = {}
+    late, soon, undated = [], [], []
+    for row, estimate in projected(db, event_scope, ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES)):
+        schedule[row.id] = estimate
+        if authority and row.authority != authority:
+            continue
+        if estimate.due is None:
+            undated.append(row.id)
+        elif estimate.due < today:
+            late.append(row.id)
+        elif estimate.due <= today + timedelta(days=7):
+            soon.append(row.id)
+    is_overdue = ComplianceEvent.id.in_(late)
+    context.update(deadlines=schedule, soon_count=len(soon), undated_count=len(undated),
+                   default_company=not company_id and len(company_ids) > 1)
+    if not company_id and user.role in {"administrador", "contador", "auxiliar"}:
+        from .compliance_overview import studio_overview
+        context["studio_overview"] = studio_overview(db, company_ids, today)
     totals = db.execute(
         select(
             ComplianceEvent.authority, ComplianceEvent.status, func.count(),
-            func.count(case((is_overdue, 1))),
         ).where(event_scope).group_by(ComplianceEvent.authority, ComplianceEvent.status)
     ).all()
     scoped_totals = [row for row in totals if not authority or row.authority == authority]
@@ -11799,13 +11818,13 @@ def compliance_page(
         ready_counts={system: sum(row[2] for row in totals if row.authority == system and row.status == "Validado")
                       for system in OFFICIAL_PORTALS},
         pending=sum(row[2] for row in scoped_totals if row.status in PENDING_COMPLIANCE_STATUSES),
-        overdue=sum(row[3] for row in scoped_totals),
+        overdue=len(late),
         review_count=sum(row[2] for row in scoped_totals if row.status in {"Observado", "Rechazado"}),
     )
     pager_filters = {"company_id": company.id, "authority": authority, "tab": tab}
 
     if tab == "communications":
-        status_options = ("Pendientes", "Vencidas", "Por corregir", *COMPLIANCE_STATUS_TRANSITIONS)
+        status_options = ("Pendientes", "Vencidas", "Próximas", "Revisar fecha", "Alertas", "Por corregir", *COMPLIANCE_STATUS_TRANSITIONS)
         status = status if status in status_options else ""
         filters = [event_scope]
         if authority:
@@ -11814,6 +11833,12 @@ def compliance_page(
             filters.append(ComplianceEvent.id == event_id)
         if status == "Vencidas":
             filters.append(is_overdue)
+        elif status == "Próximas":
+            filters.append(ComplianceEvent.id.in_(soon))
+        elif status == "Revisar fecha":
+            filters.append(ComplianceEvent.id.in_(undated))
+        elif status == "Alertas":
+            filters.append(ComplianceEvent.id.in_(late + soon + undated))
         elif status == "Pendientes":
             filters.append(ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES))
         elif status == "Por corregir":
@@ -11826,7 +11851,9 @@ def compliance_page(
         events = list(db.scalars(
             select(ComplianceEvent).where(*filters)
             .options(selectinload(ComplianceEvent.employee), selectinload(ComplianceEvent.branch))
-            .order_by(case((is_overdue, 0), else_=1), ComplianceEvent.created_at.desc(), ComplianceEvent.id.desc())
+            .order_by(case((is_overdue, 0), (ComplianceEvent.id.in_(soon), 1),
+                           (ComplianceEvent.id.in_(undated), 2), else_=3),
+                      ComplianceEvent.created_at.desc(), ComplianceEvent.id.desc())
             .limit(pager.page_size).offset(pager.offset)
         ))
         event_ids = [event.id for event in events]
@@ -11842,9 +11869,19 @@ def compliance_page(
             .group_by(IntegrationBatchItem.compliance_event_id)
         ).all()) if event_ids else {}
         employee_options = seed_choices(db, select(Employee).where(
-            Employee.company_id == company.id, Employee.status == "Activo",
-        ).order_by(Employee.full_name, Employee.id), Employee)
+            Employee.company_id == company.id, Employee.status != "Archivado",
+        ).order_by(case((Employee.status == "Activo", 0), else_=1), Employee.full_name, Employee.id), Employee)
+        if (user.role in {"administrador", "contador"} and not event_id and authority != "REOP"
+                and status in {"", "Pendientes", "Revisar fecha", "Alertas", "Borrador"}):
+            from .compliance_overview import rei_groups
+            context["rei_groups"] = rei_groups(db, company.id)
         context.update(
+            communication_schemas=SCHEMAS, establishment_types=sorted(ESTABLISHMENTS),
+            communication_help=COMMUNICATION_HELP,
+            event_specs={e.id: event_schema(e, event_data[e.id]) for e in events},
+            structured={e.id: stored_fields(e, event_data[e.id]) for e in events},
+            required_issues={e.id: validation_issue(e, e.employee) for e in events
+                             if e.status in {"Borrador", "Validado"}},
             events=events, event_data=event_data, reop_permissions_portal=REOP_PERMISSIONS_PORTAL,
             permission_issues=permission_issues,
             pager=pager, status_filter=status, status_options=status_options, employee_options=employee_options,
@@ -11908,6 +11945,13 @@ def compliance_page(
         batch_receipts = {
             batch.id for batch, stored in rows
             if stored or batch.receipt_storage_key or batch.id in legacy_receipts
+        }
+        from .reop_month import import_observed
+        context["check_imports"] = {
+            b.id for b in batches if b.authority == "REOP" and b.status == "Generado"
+            and b.batch_type == "Importación de salarios"
+            and ((details := json_dict(b.payload_json)).get("assistant_import_observed")
+                 or import_observed(details.get("assistant_progress")))
         }
         salary_retry_urls = {}
         for batch in batches:
@@ -12067,8 +12111,63 @@ def update_employee_compliance_profile(
     return RedirectResponse(f"/app/compliance?company_id={company.id}&tab=profiles&saved=employee", status_code=303)
 
 
+@app.post("/app/compliance/rei-deadline")
+def set_rei_deadline(
+    company_id: Annotated[int, Form()], event_date: Annotated[date, Form()],
+    due_date: Annotated[date, Form()], expected_ids: Annotated[str, Form()],
+    branch_id: Annotated[str, Form()] = "", confirm: Annotated[str, Form()] = "",
+    user: User = Depends(require_roles("administrador", "contador")),
+    db: Session = Depends(get_db),
+):
+    from .compliance_overview import undated_rei
+    company = company_allowed(db, user, company_id)
+    if confirm != "yes" or due_date < event_date:
+        raise HTTPException(422, "Verificá y confirmá la fecha límite de declaración en REI.")
+    branch = optional_int(branch_id, field="sucursal")
+    if branch and not db.scalar(select(Branch.id).where(Branch.id == branch, Branch.company_id == company.id)):
+        raise HTTPException(404)
+    events = list(db.scalars(undated_rei(company.id).where(
+        ComplianceEvent.event_date == event_date, ComplianceEvent.branch_id == branch,
+    ).with_for_update()))
+    if len(events) < 2 or ",".join(str(e.id) for e in events) != expected_ids:
+        raise HTTPException(409, "Los borradores cambiaron. Actualizá la página y revisá el grupo.")
+    for event in events:
+        event.due_date = due_date
+        write_audit(db, user, "actualizar", "comunicacion_oficial", str(event.id),
+                    f"Fecha de declaración REI confirmada en grupo · {due_date.isoformat()}")
+    db.commit()
+    return RedirectResponse(f"/app/compliance?company_id={company.id}&authority=REI&saved=event", status_code=303)
+
+
+@app.get("/app/compliance/deadline")
+def communication_deadline(
+    company_id: int, authority: str, event_type: str, event_date: date,
+    employee_id: OptionalQueryId = None, zona: str = "", planilla: str = "",
+    user: User = Depends(require_roles("administrador", "contador", "auxiliar")),
+    db: Session = Depends(get_db),
+):
+    company = company_allowed(db, user, company_id)
+    if event_type not in SCHEMAS.get(authority, {}):
+        raise HTTPException(400, "Revisá el tipo de comunicación.")
+    number = company.mtess_employer_number
+    if event_type in SALARIES:
+        if not employee_id:
+            return JSONResponse({"date": "", "rule": "Elegí al funcionario para identificar la patronal."})
+        employee = db.get(Employee, employee_id)
+        if not employee or employee.company_id != company.id:
+            raise HTTPException(404)
+        if employee.branch_id:
+            profile = db.scalar(select(BranchComplianceProfile).join(Branch)
+                                .where(Branch.id == employee.branch_id, Branch.company_id == company.id))
+            if profile and profile.mtess_employer_number:
+                number = profile.mtess_employer_number
+    result = deadline(authority, event_type, event_date, patronal=number, fields={"zona": zona, "planilla": planilla})
+    return {"date": result.due.strftime("%d/%m/%Y") if result.due else "", "rule": result.rule}
+
+
 @app.post("/app/compliance/events")
 def add_compliance_event(
+    extra: Annotated[dict, Depends(supplemental_form)],
     company_id: Annotated[int, Form()],
     employee_id: Annotated[str, Form()] = "",
     authority: Annotated[str, Form()] = "REOP",
@@ -12102,6 +12201,11 @@ def add_compliance_event(
     parsed_due = _parse_optional_form_date(due_date, "fecha límite")
     if parsed_due and parsed_due < event_date:
         raise HTTPException(400, "La fecha límite no puede ser anterior a la fecha del evento.")
+    if issue := worker_issue(event_type_value, selected_employee, company.id):
+        raise HTTPException(422, issue)
+    fields = field_values(authority_value, event_type_value, event_date, extra)
+    if event_type_value == "Accidente laboral" and not detail.strip():
+        raise HTTPException(422, "Describí el accidente en Datos complementarios.")
     event = create_compliance_event(
         db,
         company_id=company.id,
@@ -12111,7 +12215,8 @@ def add_compliance_event(
         event_type=event_type_value,
         event_date=event_date,
         due_date=parsed_due,
-        payload={"detail": clean_text(detail, max_length=4000), "notes": clean_text(notes, max_length=2000)},
+        payload={"detail": clean_text(detail, max_length=4000), "notes": clean_text(notes, max_length=2000),
+                 "fields": fields},
         created_by=user.email,
     )
     db.flush()
@@ -12123,6 +12228,8 @@ def add_compliance_event(
 @app.post("/app/compliance/events/{event_id}/details")
 def edit_compliance_event(
     event_id: int,
+    extra: Annotated[dict, Depends(supplemental_form)],
+    employee_id: Annotated[str, Form()] = "",
     due_date: Annotated[str, Form()] = "",
     detail: Annotated[str, Form()] = "",
     notes: Annotated[str, Form()] = "",
@@ -12137,8 +12244,21 @@ def edit_compliance_event(
     parsed_due = _parse_optional_form_date(due_date, "fecha límite")
     if parsed_due and parsed_due < event.event_date:
         raise HTTPException(400, "La fecha límite no puede ser anterior a la fecha del evento.")
+    if employee_id:
+        # Repair unassigned manual drafts only. Linked payroll/operation identities are immutable.
+        if event.employee_id or event.source_key or event.event_type in ESTABLISHMENTS:
+            raise HTTPException(409, "Este borrador no permite cambiar el funcionario.")
+        worker = db.get(Employee, optional_int(employee_id, field="funcionario") or 0)
+        if issue := worker_issue(event.event_type, worker, event.company_id):
+            raise HTTPException(422, issue)
+        event.employee_id, event.branch_id = worker.id, worker.branch_id
     event.due_date = parsed_due
     payload = json_dict(event.payload_json)
+    if event.event_type not in SCHEMAS.get(event.authority, {}):
+        raise HTTPException(422, "Revisá el tipo de comunicación.")
+    if event_schema(event, payload):
+        payload["fields"] = field_values(event.authority, event.event_type, event.event_date,
+                                         extra, payload.get("fields"))
     payload["detail"] = clean_text(detail, max_length=4000)
     payload["notes"] = clean_text(notes, max_length=2000)
     event.payload_json = json.dumps(payload, ensure_ascii=False)
@@ -12175,8 +12295,8 @@ def update_compliance_event_status(
         from .approved_salary_import import salary_export_employee_eligible
         if event.employee is None or not salary_export_employee_eligible(event.employee, event.authority):
             raise HTTPException(409, "La comunicación salarial no corresponde a un funcionario elegible con IPS Sí.")
-    if status_value == "Validado":
-        issue = reop_permission_source_issue(db, event)
+    if status_value == "Validado" or (status_value == "Presentado" and event.status == "Validado"):
+        issue = reop_permission_source_issue(db, event) or validation_issue(event, event.employee)
         if issue:
             raise HTTPException(409, issue)
     reference_value = clean_text(external_reference, max_length=160) or event.external_reference
