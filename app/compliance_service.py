@@ -12,6 +12,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .compliance_deadlines import deadline
+from .compliance_forms import REOP_FIELDS, REI_FIELDS, stored_fields, validation_issue
 from .models import (
     Branch,
     BranchComplianceProfile,
@@ -38,11 +40,8 @@ OFFICIAL_PORTALS = {
 }
 REOP_PERMISSIONS_PORTAL = OFFICIAL_PORTALS["REOP"] + "permisos_obreros_list.php"
 
-REOP_EVENT_TYPES = {
-    "Entrada", "Salida", "Permiso", "Vacaciones", "Amonestación", "Ausencia",
-    "Suspensión", "Preaviso", "Accidente laboral", "Liquidación salarial", "Aguinaldo",
-}
-REI_EVENT_TYPES = {"Entrada", "Salida", "Declaración salarial", "Aportes", "Reposo"}
+REOP_EVENT_TYPES = set(REOP_FIELDS)
+REI_EVENT_TYPES = set(REI_FIELDS)
 PENDING_COMPLIANCE_STATUSES = ("Borrador", "Validado", "Exportado", "Observado", "Rechazado")
 
 COMPLIANCE_STATUS_TRANSITIONS: dict[str, set[str]] = {
@@ -279,7 +278,7 @@ def build_event_workbook(
     ws.title = f"{authority}_COMUNICACIONES"
     ws.append([
         "Nro Patronal", "Establecimiento", "RUC", "Sistema", "Tipo de comunicación", "Cédula", "Trabajador",
-        "Fecha del evento", "Vencimiento", "Estado", "Datos complementarios", "ID Digit Laboral",
+        "Fecha del evento", "Vencimiento", "Estado", "Datos complementarios", "ID Digit Laboral", "Criterio de fecha",
     ])
     employee_ids = {event.employee_id for event in events if event.employee_id is not None}
     employee_map = {
@@ -300,8 +299,24 @@ def build_event_workbook(
         patronal = _patronal_for_branch(company, authority, branch_id, branch_profiles)
         if not (patronal or "").strip():
             errors.append(f"Comunicación #{event.id}: falta el número patronal de {branch.name if branch else 'la matriz'}.")
-        if event.employee_id is not None and (not employee or not (employee.document_number or "").strip()):
-            errors.append(f"Comunicación #{event.id}: falta el documento del funcionario.")
+        if validate:
+            if event.company_id != company.id or event.authority != authority or (branch_id and not branch):
+                errors.append(f"Comunicación #{event.id}: empresa, sucursal o sistema incorrecto.")
+            if issue := validation_issue(event, employee):
+                errors.append(f"Comunicación #{event.id}: {issue}")
+        try:
+            data = json.loads(event.payload_json or "{}")
+        except (ValueError, TypeError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        fields = stored_fields(event, data)
+        estimate = deadline(authority, event.event_type, event.event_date, event.due_date, patronal, fields)
+        # Keep internal notes and medical free text out of shared workbooks.
+        data.pop("notes", None)
+        if event.event_type == "Enfermedad profesional":
+            data = {"fields": fields}
+        elif fields:
+            data["fields"] = fields
         ws.append([
             patronal,
             branch.name if branch else "Casa matriz",
@@ -311,10 +326,11 @@ def build_event_workbook(
             employee.document_number if employee else "",
             employee.full_name if employee else "",
             event.event_date.isoformat(),
-            event.due_date.isoformat() if event.due_date else "",
+            estimate.due.isoformat() if estimate.due else "",
             event.status,
-            event.payload_json,
+            json.dumps(data, ensure_ascii=False),
             event.id,
+            estimate.rule,
         ])
     if validate and errors:
         remaining = f" Hay {len(errors) - 6} observaciones más." if len(errors) > 6 else ""

@@ -87,6 +87,8 @@ def inbox_context(db, user, alerts, today, *, filter_value, topic, q, page, page
             label, action = LABELS[alert.kind]
             if alert.kind in MILESTONES.values():
                 label += " de antigüedad"
+            elif alert.kind == COMPLIANCE and not alert.due:
+                label = "REOP / REI · Revisar fecha"
             elif alert.kind == COMPLIANCE:
                 label = "REOP / REI · Fecha más próxima" if alert.due >= today else "REOP / REI · Primer vencimiento"
             when, tone = _timing(alert, today)

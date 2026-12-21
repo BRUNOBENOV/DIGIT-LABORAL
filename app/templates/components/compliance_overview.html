@@ -1,0 +1,23 @@
+{% if studio_overview and studio_overview.rows %}
+{% set stats = studio_overview.totals %}
+<details class="dl-overview panel" id="estudio">
+  <summary><b>Todo el estudio</b><span>{{ stats.pending }} pendientes</span><span>{{ stats.overdue }} vencidas</span><span>{{ stats.review }} sin fecha</span><span>{{ stats.batches }} lotes a cotejar</span></summary>
+  <p>Empresas activas con tareas. Revisá el listado del portal antes de repetir una importación.</p>
+  <div class="dl-portfolio">
+    {% for row in studio_overview.rows %}
+    {% set target = '/app/compliance?company_id=' ~ row.id %}
+    <article>
+      <a href="{{ target }}&status=Pendientes#comunicaciones">{{ row.code or 'Sin código' }} · {{ row.name }}</a>
+      <div>
+        {% if row.counts.pending %}<a href="{{ target }}&status=Pendientes#comunicaciones">Pendientes · {{ row.counts.pending }}</a>{% endif %}
+        {% if row.counts.overdue %}<a class="dl-warning" href="{{ target }}&status=Vencidas#comunicaciones">Vencidas · {{ row.counts.overdue }}</a>{% endif %}
+        {% if row.counts.review %}<a href="{{ target }}&status=Revisar%20fecha#comunicaciones">Revisar fecha · {{ row.counts.review }}</a>{% endif %}
+        {% for batch in row.batches %}<a href="{{ target }}&tab=batches&batch_id={{ batch }}#lote-{{ batch }}">Cotejar lote #{{ batch }}</a>{% endfor %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</details>
+{% elif not default_company and can_prepare %}
+<a class="dl-overview-link" href="/app/compliance#estudio">Ver pendientes del estudio</a>
+{% endif %}

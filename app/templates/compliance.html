@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/pagination.html" import render_pagination %}
+{% from 'components/compliance_fields.html' import fields, employee_list %}
 {% block title %}Cumplimiento REI y REOP | Digit Laboral{% endblock %}
 {% block content %}
 <div class="compliance-center">
@@ -26,11 +27,18 @@
     </form>
     {% endif %}
   </header>
-  {% if can_manage %}<p><a class="btn ghost" href="/app/compliance/reop-month">Ver empresas del mes en REOP</a></p>{% endif %}
+  {% if can_prepare %}{% include 'components/compliance_overview.html' %}{% endif %}
 
   {% if selected_company %}
   {% set center = '/app/compliance?company_id=' ~ selected_company.id %}
   {% set scoped_center = center ~ ('&authority=' ~ authority_filter if authority_filter else '') %}
+  <div class="dl-firm">
+    <div><small>{{ 'Primera empresa del listado · verificá la selección' if default_company else 'Empresa seleccionada' }}</small>
+      <strong>{{ selected_company.legacy_code or selected_company.company_code or 'Sin código' }} · {{ selected_company.legal_name }}</strong>
+      <span>MTESS {{ selected_company.mtess_employer_number or 'sin número' }} · IPS {{ selected_company.ips_employer_number or 'sin número' }}</span>
+    </div>
+    {% if can_manage %}<a class="btn ghost" href="/app/compliance/reop-month">Ver empresas del mes en REOP</a>{% endif %}
+  </div>
   {% if request.query_params.get('saved') %}
   <div class="alert success" role="status">{{ 'Se guardaron los cambios de la comunicación.' if request.query_params.get('saved') == 'event' else 'Se actualizaron los datos oficiales.' }}</div>
   {% endif %}
@@ -45,7 +53,7 @@
     <section class="compliance-metrics" aria-label="Estado de las comunicaciones">
       {% for label, value, filter, description in [
         ('Pendientes', pending, 'Pendientes', 'Requieren una acción'),
-        ('Vencidas', overdue, 'Vencidas', 'Según la fecha cargada'),
+        ('Vencidas', overdue, 'Vencidas', 'Según la fecha prevista'),
         ('Por corregir', review_count, 'Por corregir', 'Observadas o rechazadas')
       ] %}
       <a class="compliance-metric {{ 'compliance-metric-overdue' if filter == 'Vencidas' and value }}" href="{{ scoped_center }}&status={{ filter|urlencode }}#comunicaciones">
@@ -56,6 +64,11 @@
       {% endfor %}
     </section>
 
+    <div class="dl-timing">
+      <a href="{{ scoped_center }}&status=Pr%C3%B3ximas#comunicaciones">Hoy y próximos 7 días · <b>{{ soon_count }}</b></a>
+      <a href="{{ scoped_center }}&status=Revisar%20fecha#comunicaciones" class="{{ 'dl-warning' if undated_count }}">Revisar fecha · <b>{{ undated_count }}</b></a>
+      <a href="{{ center }}&tab=controls#criterios">Cómo se calculan los plazos</a>
+    </div>
     <div class="compliance-channel-grid">
       {% for system, agency, format, description in [
         ('REOP', 'Ministerio de Trabajo', 'Excel salarial', 'Comunicaciones, salarios y Libros de Información Laboral.'),
@@ -107,7 +120,7 @@
     <details class="panel compliance-disclosure">
       <summary><span>Nueva comunicación</span><small>Se guarda como borrador</small></summary>
       {% set default_system = authority_filter or 'REOP' %}
-      <form method="post" action="/app/compliance/events" class="form-grid compliance-form-grid">
+      <form method="post" action="/app/compliance/events" class="form-grid compliance-form-grid" data-communication data-establishments='{{ establishment_types|tojson }}'>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="company_id" value="{{ selected_company.id }}">
         <label>Sistema
@@ -118,18 +131,43 @@
             {% for item in (rei_event_types if default_system == 'REI' else reop_event_types) %}<option {{ 'selected' if item == 'Entrada' }}>{{ item }}</option>{% endfor %}
           </select>
         </label>
-        <label>Funcionario
-          <select name="employee_id" data-searchable-entity="employee" data-entity-scope="active">
-            <option value="">No aplica / empresa</option>
-            {% for employee in employee_options %}<option value="{{ employee.id }}" data-company="{{ employee.company_id }}">{{ employee.employee_code if employee.employee_code is not none else 'Sin legajo' }} - {{ employee.full_name }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Fecha del evento<input type="date" name="event_date" value="{{ today.isoformat() }}" required></label>
-        <label>Fecha límite prevista<input type="date" name="due_date"><small>Usá el plazo aplicable al trámite.</small></label>
-        <label class="span-2">Datos complementarios<textarea name="detail" rows="3" maxlength="4000" placeholder="Motivo, período u otros datos del trámite"></textarea></label>
+        <label data-employee>Funcionario{{ employee_list(employee_options) }}</label>
+        <label><span data-event-label>Fecha del evento</span><input type="date" name="event_date" value="{{ today.isoformat() }}" required></label>
+        <label>Fecha límite manual (opcional)<input type="date" name="due_date"><small>Completá solo para fijar otra fecha.</small></label>
+        <p class="dl-estimate" data-estimate role="status">Se calculará el plazo según el trámite.</p>
+        <div class="span-2 dl-specific" data-specific></div>
+        {% for portal, types in communication_schemas.items() %}
+        {% for kind, spec in types.items() %}
+        <template data-system="{{ portal }}" data-kind="{{ kind }}">
+          {% if communication_help.get(kind) %}<p class="span-2 dl-instruction">{{ communication_help[kind] }}</p>{% endif %}
+          {{ fields(spec, {}) }}
+        </template>
+        {% endfor %}
+        {% endfor %}
+        <label class="span-2"><span data-description>Datos complementarios</span><textarea name="detail" rows="2" maxlength="4000" placeholder="Observaciones para el trámite"></textarea></label>
         <label class="span-2">Notas internas<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
-        <div class="form-actions span-2"><button class="btn primary" type="submit">Guardar borrador</button></div>
+        <div class="form-actions span-2"><button class="btn primary" type="submit">Guardar borrador</button><small>El sistema revisa los campos del trámite antes de validar. Guardar no envía datos al portal.</small></div>
       </form>
+    </details>
+    {% endif %}
+
+    {% if rei_groups %}
+    <details class="dl-overview panel dl-rei-bulk">
+      <summary><b>Confirmar fechas de declaración REI</b><span>Solo borradores sin fecha</span></summary>
+      <p>Verificá la fecha de declaración en el portal. Cada grupo incluye una sola empresa, establecimiento y fecha de período. Las fechas cargadas se conservan.</p>
+      {% for group in rei_groups %}
+      <form action="/app/compliance/rei-deadline" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="company_id" value="{{ selected_company.id }}">
+        <input type="hidden" name="event_date" value="{{ group.day.isoformat() }}">
+        <input type="hidden" name="branch_id" value="{{ group.branch }}">
+        <input type="hidden" name="expected_ids" value="{{ group.ids }}">
+        <strong>{{ group.label }} · {{ group.day|fecha }} · {{ group.count }} borradores</strong>
+        <label>Fecha límite<input name="due_date" type="date" min="{{ group.day.isoformat() }}" required></label>
+        <label><input type="checkbox" name="confirm" value="yes" required>Verifiqué la fecha para todo el grupo</label>
+        <button class="btn ghost" type="submit">Aplicar a {{ group.count }} borradores</button>
+      </form>
+      {% endfor %}
     </details>
     {% endif %}
 
@@ -176,14 +214,20 @@
             <thead><tr><th scope="col">Comunicación</th><th scope="col">Funcionario</th><th scope="col">Vencimiento</th><th scope="col">Estado</th><th scope="col">Gestión</th></tr></thead>
             <tbody>
             {% for item in events %}
-            {% set overdue_row = item.due_date and item.due_date < today and item.status in pending_statuses %}
+            {% set estimate = deadlines.get(item.id) %}
+            {% set due = estimate.due if estimate else item.due_date %}
+            {% set overdue_row = due and due < today and item.status in pending_statuses %}
             {% set data = event_data[item.id] %}
             {% set permission = data.get('reop_permission') if can_prepare else none %}
             {% set previous_batch = last_batch_ids.get(item.id) %}
             <tr id="comunicacion-{{ item.id }}" class="{{ 'overdue-row' if overdue_row }}">
               <td><span class="authority-badge {{ item.authority|lower }}">{{ item.authority }}</span> <strong>{{ item.event_type }}</strong><small class="table-sub">#{{ item.id }} · Evento {{ item.event_date|fecha }}</small></td>
               <td data-label="Funcionario">{{ item.employee.full_name if item.employee else 'Empresa' }}<small class="table-sub">{{ item.branch.name if item.branch else 'Casa matriz' }}</small></td>
-              <td data-label="Vencimiento">{{ item.due_date|fecha if item.due_date else 'Sin asignar' }}{% if overdue_row %}<small class="table-sub compliance-late">Vencida</small>{% endif %}</td>
+              <td data-label="Vencimiento">
+                {{ due|fecha if due else ('Revisar fecha' if estimate else '—') }}
+                {% if overdue_row %}<small class="table-sub compliance-late">Vencida</small>{% endif %}
+                {% if estimate %}<small class="table-sub dl-reason">{{ 'Estimada · ' if due and not item.due_date }}{{ estimate.rule }}</small>{% endif %}
+              </td>
               <td data-label="Estado">
                 <span class="status-pill {{ item.status|lower }}">{{ item.status }}</span>
                 {% if item.external_reference %}<small class="table-sub">Ref. {{ item.external_reference }}</small>{% endif %}
@@ -200,7 +244,7 @@
                 {% endif %}
                 {% else %}
                 {% if previous_batch %}<a class="table-save" href="{{ center }}&tab=batches&batch_id={{ previous_batch }}#lote-{{ previous_batch }}">Lote anterior #{{ previous_batch }}</a>{% endif %}
-                {% if permission or (can_prepare and item.status == 'Borrador') or (can_manage and item.status not in ['Aceptado', 'Anulado']) or data.get('detail') or data.get('notes') %}
+                {% if permission or (can_prepare and item.status == 'Borrador') or (can_manage and item.status not in ['Aceptado', 'Anulado']) or data.get('detail') or data.get('notes') or (can_prepare and structured[item.id]) %}
                 <details class="compliance-row-actions" {{ 'open' if selected_event_id == item.id }}>
                   <summary>Ver y gestionar <span class="sr-only">{{ item.event_type }} #{{ item.id }}</span></summary>
                   {% if permission %}
@@ -214,17 +258,28 @@
                     <a class="btn ghost" href="{{ reop_permissions_portal }}" target="_blank" rel="noopener noreferrer">Abrir Permisos en REOP ↗</a>
                   </div>
                   {% endif %}
+                  {% if can_prepare and required_issues.get(item.id) %}<p class="dl-missing">{{ required_issues[item.id] }}</p>{% endif %}
                   {% if can_prepare and item.status == 'Borrador' %}
                   <form method="post" action="/app/compliance/events/{{ item.id }}/details" class="compliance-fields">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <label>Fecha límite prevista<input type="date" name="due_date" value="{{ item.due_date.isoformat() if item.due_date else '' }}" min="{{ item.event_date.isoformat() }}"></label>
+                    {% if not item.employee_id and not item.source_key and item.event_type not in establishment_types %}
+                    <label>Funcionario{{ employee_list(employee_options) }}</label>
+                    {% endif %}
+                    {% if communication_help.get(item.event_type) %}<small>{{ communication_help[item.event_type] }}</small>{% endif %}
+                    {{ fields(event_specs[item.id], structured[item.id]) }}
+                    <label>Fecha límite manual<input type="date" name="due_date" value="{{ item.due_date.isoformat() if item.due_date else '' }}" min="{{ item.event_date.isoformat() }}"><small>Dejá vacío para usar el cálculo cuando corresponda.</small></label>
                     <label>{{ 'Motivo u observación para REOP' if permission else 'Datos complementarios' }}<textarea name="detail" rows="2" maxlength="4000">{{ data.get('detail') or '' }}</textarea></label>
                     <label>Notas internas<textarea name="notes" rows="2" maxlength="2000">{{ data.get('notes') or item.notes or '' }}</textarea></label>
                     <button class="btn ghost" type="submit">Guardar datos</button>
                   </form>
                   {% else %}
-                  {% if data.get('detail') %}<p>{{ data.get('detail') }}</p>{% endif %}
+                  {% if can_prepare %}
+                  {% for key, name, kind in event_specs[item.id] if structured[item.id].get(key) %}
+                  <p><b>{{ name }}</b> · {{ structured[item.id][key] }}</p>
+                  {% endfor %}
                   {% if data.get('notes') %}<p>{{ data.get('notes') }}</p>{% endif %}
+                  {% endif %}
+                  {% if data.get('detail') and (can_prepare or item.event_type != 'Enfermedad profesional') %}<p>{{ data.get('detail') }}</p>{% endif %}
                   {% endif %}
                   {% if can_manage and item.status not in ['Aceptado', 'Anulado'] %}
                   <form method="post" action="/app/compliance/events/{{ item.id }}/status" class="compliance-fields compliance-state-form">
@@ -233,7 +288,7 @@
                       <select name="status" required>
                         <option value="">Elegí una acción</option>
                         {% for option in ['Validado', 'Presentado', 'Aceptado', 'Observado', 'Rechazado', 'Borrador', 'Anulado'] if option != item.status and option in compliance_status_transitions.get(item.status, []) %}
-                        <option>{{ option }}</option>
+                        <option {{ 'disabled' if option in ['Validado','Presentado'] and (required_issues.get(item.id) or permission_issues.get(item.id)) }}>{{ option }}</option>
                         {% endfor %}
                       </select>
                     </label>
@@ -361,6 +416,7 @@
             </div>
             <span class="status-pill {{ batch.status|lower }}">{{ 'Archivo interno' if internal_report else batch.status }}</span>
           </div>
+          {% if batch.id in check_imports %}<p class="dl-missing">El asistente detectó actividad de importación. Cotejá el listado en REOP antes de repetir la carga y guardá el resultado.</p>{% endif %}
           {% if batch.external_reference or batch.submitted_at %}
           <p class="compliance-batch-evidence">
             {% if batch.external_reference %}Ref. {{ batch.external_reference }}{% endif %}
@@ -411,6 +467,12 @@
     </section>
 
   {% else %}
+    <section class="panel dl-criteria" id="criterios">
+      <h2>Fechas de control</h2>
+      <p>La fecha manual tiene prioridad. Para las estimadas, Digit cuenta los días hábiles de lunes a viernes desde el día siguiente, descontando feriados nacionales del calendario disponible desde 2026. Verificá asuetos, cambios y casos especiales con el organismo.</p>
+      <p>La campana reúne los plazos de los próximos siete días, las fechas superadas y los casos sin fecha. Una fecha estimada no confirma mora ni presentación.</p>
+      <p><a href="{{ official_sources.REOP }}" target="_blank" rel="noopener">Calendario del MTESS</a> · <a href="https://www.mtess.gov.py/?p=37843" target="_blank" rel="noopener">Suspensión del 12 al 22/12/2026</a> · <a href="https://portal.ips.gov.py/sistemas/ipsportal/archivos/archivos/1701698759.pdf" target="_blank" rel="noopener">Movimientos IPS</a> · <a href="https://portal.ips.gov.py/sistemas/ipsportal/contenido.php?c=295" target="_blank" rel="noopener">Aportes IPS</a></p>
+    </section>
     <section class="control-check-grid">
       <article class="panel">
         <span class="eyebrow">MTESS · REOP</span><h2>Salarios y libros laborales</h2>

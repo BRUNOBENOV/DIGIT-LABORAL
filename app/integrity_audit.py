@@ -193,9 +193,13 @@ def scan_company(db, company_id, period, today):
             flag("compliance","review","BATCH_REJECTED",f"{b.authority} · lote #{b.id}","Lote rechazado; revisar motivo y rectificación.",url)
         if b.authority=="REOP" and b.status=="Generado" and (payload.get("assistant_import_observed") or import_observed(payload.get("assistant_progress"))):
             flag("compliance","review","BATCH_OBSERVED",f"REOP · lote #{b.id}","Importación observada: comprobar listado oficial y conservar comprobante antes de reenviar.",url)
-    for e in db.scalars(select(ComplianceEvent).where(ComplianceEvent.company_id==company_id,
-            ComplianceEvent.event_date>=first,ComplianceEvent.event_date<=last,
-            ComplianceEvent.due_date<today, ComplianceEvent.status.in_(("Borrador","Pendiente","Validado","Rechazado")))):
+    from .compliance_deadlines import projected
+    from .compliance_service import PENDING_COMPLIANCE_STATUSES
+    for e, estimate in projected(db, ComplianceEvent.company_id == company_id,
+            ComplianceEvent.event_date >= first, ComplianceEvent.event_date <= last,
+            ComplianceEvent.status.in_((*PENDING_COMPLIANCE_STATUSES, "Pendiente"))):
+        if not estimate.due or estimate.due >= today:
+            continue
         coverage["compliance"] += 1
         flag("compliance","review","EVENT_DUE",f"{e.authority} · {e.event_type}","Fecha prevista superada en comunicación no cerrada.",f"/app/compliance?company_id={company_id}")
 

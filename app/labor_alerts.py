@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from .compliance_deadlines import projected
 from .compliance_service import OFFICIAL_PORTALS, PENDING_COMPLIANCE_STATUSES
 from .labor_calculator import anniversary
 from .models import (
@@ -191,25 +192,35 @@ def labor_alerts(db: Session, studio_id: int, today: date):
                     f"{row.legal_name} · Vacaciones aprobadas hasta el {row.end_date:%d/%m/%Y}",
                     f"/app/vacations?company_id={row.company_id}&employee_id={row.employee_id}")
 
-    # Batch pending communications per company and portal, including overdue records.
-    event = ComplianceEvent
-    for row in db.execute(
-        select(Company.id, Company.legal_name, event.authority, func.count().label("total"),
-               func.min(event.due_date).label("first_due"),
-               func.count().filter(event.due_date < today).label("overdue"))
-        .join(Company, Company.id == event.company_id)
-        .where(*scope, event.authority.in_(tuple(OFFICIAL_PORTALS)),
-               event.status.in_(PENDING_COMPLIANCE_STATUSES), event.due_date <= horizon)
-        .group_by(Company.id, Company.legal_name, event.authority)
+    # One alert per company and portal. Unknown deadlines get their own count
+    # without treating a missing date as a legal delinquency.
+    groups = {}
+    for event, estimated in projected(
+        db, *scope, ComplianceEvent.authority.in_(tuple(OFFICIAL_PORTALS)),
+        ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES),
     ):
-        noun = "comunicación pendiente" if row.total == 1 else "comunicaciones pendientes"
-        summary = f"{row.authority} · {row.total} {noun}"
-        if row.overdue:
-            summary += f" · {row.overdue} fuera de plazo"
-        if row.total > row.overdue:
-            summary += f" · {row.total - row.overdue} en los próximos 7 días"
-        yield Alert(COMPLIANCE, f"{row.id}:{row.authority}", row.first_due, row.legal_name, summary,
-                    f"/app/compliance?company_id={row.id}&authority={row.authority}&status=Pendientes")
+        due = estimated.due
+        if due and due > horizon:
+            continue
+        key = (event.company_id, event.authority)
+        group = groups.setdefault(key, dict(name=event.legal_name, first=None, late=0, soon=0, review=0))
+        if due is None:
+            group["review"] += 1
+        else:
+            group["first"] = min(group["first"] or due, due)
+            group["late" if due < today else "soon"] += 1
+    for (company_id, portal), group in groups.items():
+        total = group["late"] + group["soon"] + group["review"]
+        noun = "comunicación pendiente" if total == 1 else "comunicaciones pendientes"
+        parts = [f"{portal} · {total} {noun}"]
+        if group["late"]:
+            parts.append(f"{group['late']} con fecha prevista superada")
+        if group["soon"]:
+            parts.append(f"{group['soon']} entre hoy y los próximos 7 días")
+        if group["review"]:
+            parts.append(f"{group['review']} con fecha por confirmar")
+        yield Alert(COMPLIANCE, f"{company_id}:{portal}", group["first"], group["name"], " · ".join(parts),
+                    f"/app/compliance?company_id={company_id}&authority={portal}&status=Alertas")
 
 
 def notification_scope(user):
