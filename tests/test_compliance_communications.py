@@ -189,3 +189,88 @@ def test_group_date_preserves_manual_dates_and_rejects_changes(web_case):
     assert client.post(route,data=fields).status_code == 409
     db.expire_all()
     assert [e.due_date for e in rows]==[date(2026,12,10),date(2026,12,10),due,None]
+
+
+def test_portal_shortcuts_cover_existing_forms_and_only_open_drafts(web_case):
+    client, db, box, company, employee, other = web_case
+    params = {"company_id": company.id, "authority": "REI"}
+    page = BeautifulSoup(client.get(CENTER, params=params).text, "html.parser")
+    reop = page.select_one(".compliance-channel-reop")
+    assert [item["data-category"] for item in reop.select("[data-category]:not(.dl-movement)")] == [
+        "sanciones", "accidentes", "abandono", "ausencias", "permisos", "preavisos", "vacaciones",
+        "enfermedades", "aguinaldo", "guarderias", "lactancia", "salario", "liquidacion-final",
+    ]
+    assert [a["data-prepare"] for a in reop.select(".dl-choices a")] == [
+        "Amonestación", "Apercibimiento", "Suspensión"
+    ]
+    assert len(page.select(".dl-portals .dl-prepare-files a")) == 4
+    for system, schema in SCHEMAS.items():
+        links = page.select(f'[data-portal="{system}"]')
+        assert sorted(a["data-prepare"] for a in links) == sorted(schema)
+        for link in links:
+            kind = link["data-prepare"]
+            target = BeautifulSoup(client.get(link["href"]).text, "html.parser")
+            form = target.select_one("#nueva-comunicacion[open] form[data-communication]")
+            assert form.select_one('[name="company_id"]')["value"] == str(company.id)
+            assert form.select_one("[data-authority-select] [selected]").text == system
+            assert form.select_one("[data-event-type-select] [selected]").text == kind
+            assert form.select_one('[name="employee_id"]').has_attr("disabled") == (kind in ESTABLISHMENTS)
+            assert [node["name"] for node in form.select("[data-specific] [name]")] == [
+                "cf_" + field[0] for field in schema[kind]
+            ]
+    assert db.scalar(select(ComplianceEvent)) is None
+    invalid = client.get(CENTER, params={**params, "prepare": "Guardería"})
+    assert not BeautifulSoup(invalid.text, "html.parser").select("#nueva-comunicacion[open]")
+    assert client.get(CENTER, params={**params, "prepare": "Entrada", "company_id": other.company_id}).status_code == 404
+
+
+def test_category_pending_counts_and_paging_are_scoped_to_company_portal_and_status(web_case):
+    client, db, _, company, employee, other = web_case
+
+    def event(kind, status="Borrador", portal="REOP", worker=employee):
+        return ComplianceEvent(company_id=worker.company_id, employee_id=worker.id, authority=portal,
+                               event_type=kind, status=status, event_date=date(2026, 12, 21))
+
+    sanctions = [event("Amonestación") for _ in range(27)]
+    sanctions.extend([event("Apercibimiento", "Validado"), event("Suspensión", "Observado")])
+    db.add_all(sanctions + [
+        event("Suspensión", "Aceptado"), event("Amonestación", "Presentado"), event("Apercibimiento", "Anulado"),
+        event("Vacaciones", "Exportado"), event("Entrada", "Rechazado"), event("Entrada", portal="REI"),
+        event("Entrada", portal="REI"), event("Suspensión", worker=other),
+    ])
+    db.commit()
+    params = dict(company_id=company.id, authority="REI", status="Aceptado")
+    page = BeautifulSoup(client.get(CENTER, params=params).text, "html.parser")
+    get_count = '.compliance-channel-{} [data-category="{}"] .dl-count'
+    assert page.select_one(get_count.format("reop", "entrada")).text == "1"
+    assert page.select_one(get_count.format("rei", "entrada")).text == "2"
+    assert page.select_one(get_count.format("reop", "vacaciones")).text == "1"
+    link = page.select_one(get_count.format("reop", "sanciones"))
+    assert link.text == "29"
+    first = BeautifulSoup(client.get(link["href"]).text, "html.parser")
+    assert first.select_one('[name=category] option[selected]')["value"] == "sanciones"
+    assert first.select_one('[name=status] option[selected]').text == "Pendientes"
+    assert first.select_one('.app-pagination')["data-total"] == "29"
+    assert not first.select('form[action$="events.xlsx"]')
+    second = BeautifulSoup(client.get(first.select_one("a[rel=next]")["href"]).text, "html.parser")
+    assert {tr["id"] for doc in [first, second] for tr in doc.select(".compliance-event-table tbody tr")} == {
+        f"comunicacion-{item.id}" for item in sanctions
+    }
+    assert second.select_one('[data-page-size-form] [name=category]')["value"] == "sanciones"
+    observed = client.get(CENTER, params=dict(company_id=company.id, authority="REOP",
+                                               category="sanciones", status="Por corregir"))
+    rows = BeautifulSoup(observed.text, "html.parser").select(".compliance-event-table tbody tr")
+    assert len(rows) == 1 and "Suspensión" in rows[0].text
+
+
+@pytest.mark.parametrize("role", ["auxiliar", "empresa"])
+def test_shortcut_permissions_match_existing_form_permissions(web_case, role):
+    client, db, box, company, employee, other = web_case
+    box["user"].role = role
+    box["user"].company_id = company.id
+    params = dict(company_id=company.id, authority="REOP", prepare="Permiso")
+    html = BeautifulSoup(client.get(CENTER, params=params).text, "html.parser")
+    assert bool(html.select("[data-prepare]")) == (role == "auxiliar")
+    assert bool(html.select("form[data-communication]")) == (role == "auxiliar")
+    assert len(html.select(".dl-count")) == 20
+    assert not html.select(".dl-prepare-files")
