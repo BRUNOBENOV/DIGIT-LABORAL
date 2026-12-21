@@ -69,6 +69,13 @@
   </div>
 </details>
 {% endif %}
+{% if result.salary_automation and user.role in ['administrador','contador','auxiliar'] %}
+<section class="dl-rectify-lineage">
+  <strong>Preparación mensual · {{ item.reference_period }}</strong>
+  <span>Asistencia basada en {{ result.salary_automation.attendance|lower }}. Verificá los días y las horas antes de aprobar.</span>
+  <a href="/app/salarios/automatizar?company_id={{ item.company_id }}&amp;period={{ item.reference_period }}">Volver a los salarios del mes</a>
+</section>
+{% endif %}
 {% if rectification_origin %}
 <section class="dl-rectify-lineage">
   <strong>Rectificación del cálculo #{{ rectification_origin.id }}</strong>

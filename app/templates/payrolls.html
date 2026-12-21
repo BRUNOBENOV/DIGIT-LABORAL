@@ -53,6 +53,7 @@
 <header class="payroll-hero visual-payroll-hero">
   <h1>Nóminas mensuales</h1>
   <div class="payroll-actions">
+    {% if user.role in ['administrador','contador','auxiliar'] %}<a class="btn ghost" href="/app/salarios/automatizar?{% if selected_company_id %}company_id={{ selected_company_id }}&amp;{% endif %}period={{ selected_period|default('',true)|urlencode }}">Preparar salarios del mes</a>{% endif %}
     <a class="btn ghost" href="/app/liquidaciones?tipo=settlement">Liquidación final</a>
     {% if payroll_summary.count or has_filters %}
     <a class="btn ghost" href="/app/reports/liquidaciones-salarios">Historial salarial</a>
