@@ -650,3 +650,63 @@ def test_rei_legacy_identity_requires_verifiable_document(correction_case):
     c.origin.result_json=json.dumps(saved)
     c.db.commit()
     assert c.send(c.corrected).json()["rows"][0]["existing_comparison"]["state"]=="unverified"
+
+
+def test_rei_corrected_salary_flows_to_payroll_only_after_approval(correction_case):
+    import json
+    from app.models import CalculationRecord, PayrollLine, Payroll, IntegrationBatch, PayrollComplianceDetail
+    from app.official_salary_import import prepare_import
+    from app.salary_report_service import build_salary_report_model
+    c=correction_case
+    c.company.mtess_employer_number="123456"
+    c.db.commit()
+    pre=c.send(c.corrected).json()
+    saved=c.send(c.corrected,confirm="yes",fingerprint=pre["fingerprint"],rectify_ids=json.dumps([c.origin.id]))
+    assert saved.status_code==200,saved.text
+    c.db.expire_all()
+    row=c.db.get(CalculationRecord,saved.json()["created"][0])
+    def post(path,**fields):
+        return c.client.post(path,data=dict(csrf_token=c.csrf,**fields),headers={"X-CSRF-Token":c.csrf},follow_redirects=False)
+    def payroll():
+        return post("/app/payrolls",company_id=c.company.id,period="2026-11")
+    assert payroll().status_code==409
+    assert not list(c.db.scalars(select(Payroll)))
+    # The original is evidence even after the operator has prepared a new draft.
+    original_amount=c.origin.amount
+    c.origin.amount+=1
+    c.db.commit()
+    approval=f"/app/calculations/{row.id}/status"
+    assert post(approval,status="Aprobado").status_code==409
+    c.origin.amount=original_amount
+    c.db.commit()
+    approved=post(approval,status="Aprobado")
+    assert approved.status_code==303,approved.text
+    c.db.expire_all()
+    assert build_salary_report_model(c.db,row,c.company,c.worker)["net"]==369338
+    def check_export(source,authority):
+        return prepare_import(c.db,c.company,"2026-11",authority,source_type=source,payment_code="1",
+                              rei_category="1",name_order="nombre_primero")
+    assert payroll().status_code==303
+    line=c.db.query(PayrollLine).one()
+    assert (line.gross,line.ips_employee,line.net)==(405866,36528,369338)
+    assert f"recibo #{row.id}" in line.ips_basis_note
+    path=f"/app/payrolls/{line.payroll_id}"
+    # Calendar estimates in the receipt are not proof of attendance.
+    assert not c.db.scalar(select(PayrollComplianceDetail))
+    assert post(path+"/status",status="Cerrada").status_code==409
+    edited=post(path+f"/lines/{line.id}",base_salary=line.base_salary,days_paid=4,days_worked=3,
+                hours_worked=24,period_start="2026-11-01",period_end="2026-11-30",payment_method="Efectivo")
+    assert edited.status_code==303,edited.text
+    closed=post(path+"/status",status="Cerrada")
+    assert closed.status_code==303,closed.text
+    c.db.expire_all()
+    for authority,days,gross in (("REI",6,7),("REOP",5,9)):
+        for source in ("approved","payroll"):
+            rows,errors=check_export(source,authority)
+            assert not errors,errors
+            assert len(rows)==1 and rows[0][days]==4 and rows[0][gross]==405866
+    assert not list(c.db.scalars(select(IntegrationBatch)))
+    c.worker.base_salary+=1
+    c.db.commit()
+    for source in ("approved","payroll"):
+        assert check_export(source,"REI")[1]

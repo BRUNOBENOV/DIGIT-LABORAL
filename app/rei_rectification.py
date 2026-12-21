@@ -196,6 +196,33 @@ def prepare_replacement(db, origin, item, data, result, plan):
     result["notes"].append(f"Rectificación REI del borrador #{origin.id}. Se conserva el original.")
 
 
+def verify_replacement_origin(db, worker, inputs, saved):
+    """A corrected receipt must still match its original at approval and export."""
+    change = saved["rei_draft_replacement"]
+    proof = saved.get("rei_pdf_evidence") or {}
+    if (not isinstance(change, dict) or type(change.get("record_id")) is not int
+            or inputs.get("rectifies_record_id") != str(change["record_id"])
+            or not proof.get("reconciliation") or proof.get("inputs_sha256") != input_signature(inputs)):
+        raise ValueError("Los datos de la rectificación REI cambiaron. Revisá el borrador.")
+    origin = db.get(CalculationRecord, change["record_id"])
+    if (not origin or origin.status != "Rectificado" or origin.company_id != worker.company_id
+            or origin.employee_id != worker.id or origin.reference_period != inputs.get("month")
+            or origin.calculation_type != "suite_salary" or origin.amount != change.get("previous_net")
+            or calculation_fingerprint(origin) != change.get("fingerprint")):
+        raise ValueError("El comprobante original de la rectificación REI cambió. Revisá el historial.")
+
+
+def check_pending_replacement(db, original):
+    from .salary_data import PENDING, salary_query
+    query = salary_query(original.company_id, original.reference_period, original.employee_id).where(
+        CalculationRecord.status.in_(PENDING), CalculationRecord.id > original.id,
+        CalculationRecord.result_json.contains('"rei_draft_replacement"'))
+    for row in db.scalars(query):
+        revision = object_json(row.result_json).get("rei_draft_replacement")
+        if isinstance(revision, dict) and revision.get("record_id") == original.id:
+            raise ValueError(f"Revisá y aprobá la rectificación REI #{row.id} antes de crear la nómina.")
+
+
 def selected_records(raw, ready):
     """Opt in to each substitution. A normal save can only create new drafts."""
     try:

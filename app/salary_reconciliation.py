@@ -39,6 +39,9 @@ def validate_exception(db, worker, inputs, saved, nov):
     """Called again at approval and when a payroll uses an approved salary."""
     proof = saved.get("rei_pdf_evidence") or {}
     exceptional = proof.get("reconciliation")
+    if "rei_draft_replacement" in saved:
+        from .rei_rectification import verify_replacement_origin
+        verify_replacement_origin(db, worker, inputs, saved)
     daily = inputs.get("pay_basis") == "daily"
     if not exceptional and not (daily and nov.get("reposo_requires_review")):
         if nov.get("reposo_requires_review"):
@@ -87,10 +90,14 @@ def validate_exception(db, worker, inputs, saved, nov):
                    and proof.get("confirmed_period") == nov["period"]
                    and bool(proof.get("confirmed_by"))
                    and proof["real"] == int(Decimal(str(defaults["salary"])) * days / 30))
-    elif exceptional == "regime":
+    elif exceptional in {"regime", "monthly_rectification"}:
         expected_days = nov["suggested_paid_days"] if nov["can_apply_paid_days"] else 30
-        matches = (not nov["requires_review"] and proof["days_ips"] == expected_days
-                   and inputs.get("ips_regime") not in (None, "general"))
+        if exceptional == "monthly_rectification":
+            mode_matches = (inputs.get("ips_regime") == "general" and inputs.get("pay_basis") == "monthly"
+                            and proof["real"] == int(Decimal(defaults["salary"]) * expected_days / 30))
+        else:
+            mode_matches = inputs.get("ips_regime") not in (None, "general")
+        matches = not nov["requires_review"] and proof["days_ips"] == expected_days and mode_matches
     if (daily or not matches or not monthly_profile_candidate(worker, profile)
             or not (monthly_salary_type(worker.payment_frequency) or monthly_salary_type(getattr(profile, "salary_type", None)))
             or changed or defaults["partial"] or defaults["salary"] != str(inputs.get("salary"))):
@@ -127,6 +134,11 @@ def approved_rei_line(db, worker, item):
     from .salary_ips import REGIMES, verify_regime
     from .labor_calculator import amount
 
+    if item and item.status == "Rectificado":
+        # The monthly selector keeps superseded records ahead of drafts to avoid
+        # reusing an earlier approval. Do not fall back to a full salary here.
+        from .rei_rectification import check_pending_replacement
+        check_pending_replacement(db, item)
     if not item or item.status not in APPROVED or item.source != "Centro laboral":
         return None
     saved = object_json(item.result_json)

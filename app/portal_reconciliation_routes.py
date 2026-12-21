@@ -450,8 +450,9 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None, previous=Non
                 "real":row["salary_real_ips"],"imponible":row["salary_paid_ips"],"movement":row["movement"]}
             if code != "general" and not (daily or monthly_verified):
                 raise ValueError("Confirmá la modalidad salarial del régimen especial en el legajo.")
-            if daily or reconciled31 or (code != "general" and not pending_reposo):
-                kind = "daily" if daily else "month31" if reconciled31 else "regime"
+            if daily or reconciled31 or ((code != "general" or replace_origin is not None) and not pending_reposo):
+                kind = ("daily" if daily else "month31" if reconciled31 else
+                        "regime" if code != "general" else "monthly_rectification")
                 result["rei_pdf_evidence"].update(reconciliation=kind, novelties=nov["fingerprint"],
                                                   document=row["document"])
                 validate_exception(db, worker, data, result, nov)
@@ -460,6 +461,7 @@ def _rei_pdf_proposals(db, user, plan, lock=False, *, reviews=None, previous=Non
                     "daily": "Jornal pactado y asistencia aprobada confirmados.",
                     "month31": "Reposo de mes de 31 días conciliado con los días y el salario real de la planilla REI.",
                     "regime": "Régimen especial conciliado con los datos del legajo y la planilla REI.",
+                    "monthly_rectification": "La nómina usará el recibo corregido después de su aprobación. Verificá la asistencia al cerrar.",
                 }[kind])
             if pending_reposo and monthly_verified and code == "general" and not missing and all(
                     op["status"] == "Aprobado" for op in item["reposo_candidates"]):
