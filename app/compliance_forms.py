@@ -54,6 +54,36 @@ REI_FIELDS = {
     "Aportes": [("planilla", "Tipo o zona de planilla", list(IPS_DAYS))],
 }
 SCHEMAS = {"REOP": REOP_FIELDS, "REI": REI_FIELDS}
+
+# The order and collective labels follow the REOP menu. Keep movements
+# separate from its 13 communications and retain the existing stored types.
+COMMUNICATION_GROUPS = {
+    "REOP": {
+        "sanciones": ("Sanciones disciplinarias", ("Amonestación", "Apercibimiento", "Suspensión")),
+        "accidentes": ("Accidentes laborales", ("Accidente laboral",)),
+        "abandono": ("Abandono", ("Abandono",)),
+        "ausencias": ("Ausencias", ("Ausencia",)),
+        "permisos": ("Permisos", ("Permiso",)),
+        "preavisos": ("Preavisos", ("Preaviso",)),
+        "vacaciones": ("Vacaciones", ("Vacaciones",)),
+        "enfermedades": ("Enfermedades profesionales", ("Enfermedad profesional",)),
+        "aguinaldo": ("Aguinaldo", ("Aguinaldo",)),
+        "guarderias": ("Guarderías", ("Guardería",)),
+        "lactancia": ("Sala de lactancia", ("Sala de lactancia",)),
+        "salario": ("Liquidación de salario", ("Liquidación salarial",)),
+        "liquidacion-final": (SETTLEMENT, (SETTLEMENT,)),
+        "entrada": ("Entrada", ("Entrada",)),
+        "salida": ("Salida", ("Salida",)),
+    },
+    "REI": {
+        "entrada": ("Entrada", ("Entrada",)),
+        "salida": ("Salida", ("Salida",)),
+        "reposo": ("Reposo", ("Reposo",)),
+        "declaracion": ("Declaración salarial", ("Declaración salarial",)),
+        "aportes": ("Aportes", ("Aportes",)),
+    },
+}
+
 HELP = {
     "Accidente laboral": "Describí el hecho en Datos complementarios. Prepará el formulario firmado del MTESS.",
     "Abandono": "Usá la fecha de salida. Registrar esta comunicación no cambia el estado del legajo.",

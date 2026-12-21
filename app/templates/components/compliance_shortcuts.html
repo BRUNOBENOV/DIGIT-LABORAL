@@ -1,0 +1,87 @@
+{% set paths = {
+  'sanciones': 'M12 3v18m-5 0h10M4 7l16-2M5 7l-3 8h6L5 7m14-2-3 8h6l-3-8M2 15q3 5 6 0m8-2q3 5 6 0',
+  'accidentes': 'M4 15v-2a8 8 0 0 1 5-7m6 0a8 8 0 0 1 5 7v2M9 11V4h6v7M2 15h20v4H2z',
+  'abandono': 'M10 20H3V4h7m5 4 5 4-5 4M7 12h13',
+  'ausencias': 'M3 5h18v16H3zM3 9h18M8 3v4m8-4v4m-6 6 4 4m0-4-4 4',
+  'permisos': 'M5 3h10l4 4v14H5zM14 3v5h5m-11 6 3 3 5-6',
+  'preavisos': 'M2 5h20v14H2zM2 6l10 7L22 6',
+  'vacaciones': 'M12 2v2m8 1-2 2M4 5l2 2M2 13h2m16 0h2M7 14a5 5 0 0 1 10 0M2 16h20M5 20h14',
+  'enfermedades': 'M3 7h18v14H3zM9 7V3h6v4m-3 4v6m-3-3h6',
+  'aguinaldo': 'M4 11v10h16V11M2 7h20v4H2zM12 7v14M12 7C1 8 6-3 12 7c6-10 11 1 0 0',
+  'guarderias': 'M3 11l9-8 9 8m-16-1v11h14V10M9 21v-7h6v7',
+  'lactancia': 'M12 21C9 18 2 13 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 5-7 10-10 13z',
+  'salario': 'M3 5h18v14H3zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M6 12h.1m11.8 0h.1',
+  'liquidacion-final': 'M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3',
+  'entrada': 'M12 19a5 5 0 0 0-10 0M7 5a3.5 3.5 0 1 0 .01 0M14 12h8m-4-4v8',
+  'salida': 'M12 19a5 5 0 0 0-10 0M7 5a3.5 3.5 0 1 0 .01 0M14 12h8',
+  'reposo': 'M3 5v15m18-6v6M3 16h18v-4a3 3 0 0 0-3-3h-6v7m-4-6a2 2 0 1 0 .01 0',
+  'declaracion': 'M5 3h14v18H5zM9 8h6M9 12h6m-6 4h3',
+  'aportes': 'M12 2l8 3v6q0 6-8 11-8-5-8-11V5zM8 11l3 3 5-6'
+} %}
+{% macro icon(key) -%}
+<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="{{ paths[key] }}"/></svg>
+{%- endmacro %}
+
+{% macro create_link(system, kind, label, key='') -%}
+<a class="dl-create" href="{{ center }}&authority={{ system }}&prepare={{ kind|urlencode }}#nueva-comunicacion"
+   data-prepare="{{ kind }}" data-portal="{{ system }}" aria-controls="nueva-comunicacion"
+   aria-label="Preparar {{ label }} en {{ system }}">
+  {% if key %}{{ icon(key) }}{% endif %}<span>{{ label }}</span>
+</a>
+{%- endmacro %}
+
+<div class="dl-shortcut-guide" id="tramites">
+  <b>{{ 'Elegí un trámite para crear un borrador' if can_prepare else 'Comunicaciones por trámite' }}</b>
+  <span>Tocá el número para ver los pendientes de esta empresa.</span>
+  <a href="#comunicaciones">Ir a la bandeja ↓</a>
+</div>
+<div class="compliance-channel-grid dl-portals">
+  {% for system, agency in [('REOP', 'Ministerio de Trabajo'), ('REI', 'Instituto de Previsión Social')] %}
+  {% set issues = profile_issues[system] %}
+  <section class="compliance-channel compliance-channel-{{ system|lower }}" aria-label="{{ system }} · {{ agency }}">
+    <div class="compliance-channel-head">
+      <span class="system-logo {{ system|lower }}">{{ system }}</span>
+      <h2>{{ agency }}</h2>
+      <a href="{{ official_portals[system] }}" target="_blank" rel="noopener noreferrer" aria-label="Abrir {{ system }} oficial en otra pestaña">Portal oficial ↗</a>
+    </div>
+    <div class="dl-shortcuts">
+      {% for key, (label, kinds) in communication_groups[system].items() %}
+      {% set count = category_counts[system][key] %}
+      {% set inbox = center ~ '&authority=' ~ system ~ '&category=' ~ key %}
+      <div class="dl-shortcut {{ 'dl-movement' if system == 'REOP' and key in ['entrada', 'salida'] }}" data-category="{{ key }}">
+        {% if not can_prepare %}
+        <a class="dl-create" href="{{ inbox }}#comunicaciones">{{ icon(key) }}<span>{{ label }}</span></a>
+        {% elif kinds|length == 1 %}
+        {{ create_link(system, kinds[0], label, key) }}
+        {% else %}
+        <details class="dl-choices">
+          <summary class="dl-create">{{ icon(key) }}<span>{{ label }}</span></summary>
+          <div>{% for kind in kinds %}{{ create_link(system, kind, kind) }}{% endfor %}</div>
+        </details>
+        {% endif %}
+        {% set pending_label = label ~ ' · ' ~ count ~ (' pendiente' if count == 1 else ' pendientes') ~ ' en ' ~ system %}
+        <a href="{{ inbox }}&status=Pendientes#comunicaciones" class="dl-count {{ 'has-pending' if count }}"
+           aria-label="{{ pending_label }}" title="{{ pending_label }}"
+           {% if authority_filter == system and category_filter == key and status_filter == 'Pendientes' %}aria-current="true"{% endif %}>{{ count }}</a>
+      </div>
+      {% endfor %}
+    </div>
+    {% if can_manage %}
+    <div class="dl-prepare-files">
+      <a href="/app/compliance/salary-import?company_id={{ selected_company.id }}&authority={{ system }}">Preparar salarios {{ system }} <span>· {{ 'Excel' if system == 'REOP' else 'TXT de referencia' }}</span></a>
+      {% if system == 'REOP' %}
+      <a href="/app/compliance/aguinaldo-import?company_id={{ selected_company.id }}&year={{ today.year }}">Preparar aguinaldos REOP</a>
+      {% else %}
+      <a href="/app/compliance/rei-movements?company_id={{ selected_company.id }}">Preparar movimientos CSV</a>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div class="dl-profile-note">
+      <a class="compliance-profile-link {{ 'needs-data' if issues }}" href="{{ center }}&tab=profiles#perfil-oficial">
+        {% if issues %}{{ issues|length }} {{ 'dato por completar' if issues|length == 1 else 'datos por completar' }}{% else %}Datos de matriz completos{% endif %}
+      </a>
+      {% if issues %} · {{ issues|join(' · ') }}{% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>

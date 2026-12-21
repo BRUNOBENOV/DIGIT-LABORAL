@@ -12,8 +12,8 @@
 {% endfor %}
 {% endmacro %}
 
-{% macro employee_list(options) %}
-<select name="employee_id" data-searchable-entity="employee" data-entity-scope="current" data-include-inactive="true" required>
+{% macro employee_list(options, disabled=false) %}
+<select name="employee_id" data-searchable-entity="employee" data-entity-scope="current" data-include-inactive="true" {{ 'disabled' if disabled else 'required' }}>
   <option value="">Seleccioná un funcionario</option>
   {% for worker in options %}<option value="{{ worker.id }}" data-company="{{ worker.company_id }}">{{ worker.employee_code if worker.employee_code is not none else 'Sin legajo' }} - {{ worker.full_name }}{{ ' · ' ~ worker.status if worker.status != 'Activo' }}</option>{% endfor %}
 </select>

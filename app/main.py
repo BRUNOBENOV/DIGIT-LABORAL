@@ -15,7 +15,7 @@ import re
 import secrets
 import uuid
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from decimal import Decimal
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -194,7 +194,7 @@ from .storage_service import storage
 from .form_utils import OptionalQueryId, optional_int, optional_date, clean_text
 from .compliance_deadlines import SALARIES, counts_by_company, deadline, projected
 from .compliance_forms import (
-    ESTABLISHMENTS, HELP as COMMUNICATION_HELP, SCHEMAS, event_schema, field_values,
+    COMMUNICATION_GROUPS, ESTABLISHMENTS, HELP as COMMUNICATION_HELP, SCHEMAS, event_schema, field_values,
     stored_fields, supplemental_form, validation_issue, worker_issue,
 )
 from .compliance_service import (
@@ -11750,6 +11750,8 @@ def compliance_page(
     authority: str = "",
     tab: str = "communications",
     status: str = "",
+    category: str = "",
+    prepare: str = "",
     event_id: OptionalQueryId = None,
     batch_id: OptionalQueryId = None,
     employee_id: OptionalQueryId = None,
@@ -11789,9 +11791,11 @@ def compliance_page(
     event_scope = ComplianceEvent.company_id == company.id
     # Calculate dates for legacy and new drafts without changing source documents.
     schedule = {}
+    pending_types = Counter()
     late, soon, undated = [], [], []
     for row, estimate in projected(db, event_scope, ComplianceEvent.status.in_(PENDING_COMPLIANCE_STATUSES)):
         schedule[row.id] = estimate
+        pending_types[row.authority, row.event_type] += 1
         if authority and row.authority != authority:
             continue
         if estimate.due is None:
@@ -11829,6 +11833,12 @@ def compliance_page(
         filters = [event_scope]
         if authority:
             filters.append(ComplianceEvent.authority == authority)
+        groups = COMMUNICATION_GROUPS.get(authority, {})
+        category = category if category in groups else ""
+        if category:
+            filters.append(ComplianceEvent.event_type.in_(groups[category][1]))
+        if prepare not in SCHEMAS.get(authority, {}) or user.role not in {"administrador", "contador", "auxiliar"}:
+            prepare = ""
         if event_id:
             filters.append(ComplianceEvent.id == event_id)
         if status == "Vencidas":
@@ -11846,7 +11856,7 @@ def compliance_page(
         elif status:
             filters.append(ComplianceEvent.status == status)
         pager = Pagination("/app/compliance", db.scalar(select(func.count()).where(*filters)), page, page_size, {
-            **pager_filters, "status": status, "event_id": event_id,
+            **pager_filters, "status": status, "event_id": event_id, "category": category,
         })
         events = list(db.scalars(
             select(ComplianceEvent).where(*filters)
@@ -11872,10 +11882,17 @@ def compliance_page(
             Employee.company_id == company.id, Employee.status != "Archivado",
         ).order_by(case((Employee.status == "Activo", 0), else_=1), Employee.full_name, Employee.id), Employee)
         if (user.role in {"administrador", "contador"} and not event_id and authority != "REOP"
+                and category in {"", "declaracion"}
                 and status in {"", "Pendientes", "Revisar fecha", "Alertas", "Borrador"}):
             from .compliance_overview import rei_groups
             context["rei_groups"] = rei_groups(db, company.id)
         context.update(
+            communication_groups=COMMUNICATION_GROUPS, category_filter=category, prepare_type=prepare,
+            category_counts={
+                system: {key: sum(pending_types[system, kind] for kind in kinds)
+                         for key, (_, kinds) in options.items()}
+                for system, options in COMMUNICATION_GROUPS.items()
+            },
             communication_schemas=SCHEMAS, establishment_types=sorted(ESTABLISHMENTS),
             communication_help=COMMUNICATION_HELP,
             event_specs={e.id: event_schema(e, event_data[e.id]) for e in events},

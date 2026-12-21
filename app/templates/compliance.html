@@ -7,12 +7,9 @@
   {% set can_manage = user.role in ['administrador', 'contador'] %}
   {% set can_prepare = can_manage or user.role == 'auxiliar' %}
   <header class="compliance-hero">
-    <div>
-
-      <h1>Centro REI y REOP</h1>
-
-    </div>
+    <h1>Centro REI y REOP</h1>
     {% if selected_company %}
+    {% if active_tab == 'communications' %}<a class="dl-jump" href="#tramites">Trámites ↓</a>{% endif %}
     <form method="get" action="/app/compliance" class="compliance-company-switcher">
       <label>Empresa
         <select name="company_id" onchange="if (this.value) this.form.requestSubmit()" data-searchable-entity="company" data-entity-scope="all">
@@ -33,7 +30,7 @@
   {% set center = '/app/compliance?company_id=' ~ selected_company.id %}
   {% set scoped_center = center ~ ('&authority=' ~ authority_filter if authority_filter else '') %}
   <div class="dl-firm">
-    <div><small>{{ 'Primera empresa del listado · verificá la selección' if default_company else 'Empresa seleccionada' }}</small>
+    <div>{% if default_company %}<small>Primera empresa del listado · verificá la selección</small>{% endif %}
       <strong>{{ selected_company.legacy_code or selected_company.company_code or 'Sin código' }} · {{ selected_company.legal_name }}</strong>
       <span>MTESS {{ selected_company.mtess_employer_number or 'sin número' }} · IPS {{ selected_company.ips_employer_number or 'sin número' }}</span>
     </div>
@@ -59,7 +56,7 @@
       <a class="compliance-metric {{ 'compliance-metric-overdue' if filter == 'Vencidas' and value }}" href="{{ scoped_center }}&status={{ filter|urlencode }}#comunicaciones">
         <span>{{ label }}{% if authority_filter %} · {{ authority_filter }}{% endif %}</span>
         <strong>{{ value }}</strong>
-        <small>{{ description }}</small>
+        <small class="ui-sr">{{ description }}</small>
       </a>
       {% endfor %}
     </section>
@@ -68,42 +65,6 @@
       <a href="{{ scoped_center }}&status=Pr%C3%B3ximas#comunicaciones">Hoy y próximos 7 días · <b>{{ soon_count }}</b></a>
       <a href="{{ scoped_center }}&status=Revisar%20fecha#comunicaciones" class="{{ 'dl-warning' if undated_count }}">Revisar fecha · <b>{{ undated_count }}</b></a>
       <a href="{{ center }}&tab=controls#criterios">Cómo se calculan los plazos</a>
-    </div>
-    <div class="compliance-channel-grid">
-      {% for system, agency, format, description in [
-        ('REOP', 'Ministerio de Trabajo', 'Excel salarial', 'Comunicaciones, salarios y Libros de Información Laboral.'),
-        ('REI', 'Instituto de Previsión Social', 'TXT salarial de referencia', 'Movimientos del personal, salarios y aportes al IPS.')
-      ] %}
-      {% set issues = profile_issues[system] %}
-      <section class="compliance-channel compliance-channel-{{ system|lower }}">
-        <div class="compliance-channel-head">
-          <span class="system-logo {{ system|lower }}">{{ system }}</span>
-          <div>
-            <h2>{{ agency }}</h2>
-            <p>{{ description }}</p>
-          </div>
-        </div>
-        <div class="compliance-channel-meta">
-          <span class="compliance-format">{{ format }}</span>
-          <a class="compliance-profile-link {{ 'needs-data' if issues }}" href="{{ center }}&tab=profiles#perfil-oficial">
-            {{ (issues|length ~ (' dato por completar' if issues|length == 1 else ' datos por completar')) if issues else 'Datos de matriz completos' }}
-          </a>
-        </div>
-        {% if issues %}
-        <p class="compliance-missing">{{ issues|join(' · ') }}</p>
-        {% endif %}
-        <div class="integration-actions">
-          {% if can_manage %}
-          <a class="btn primary" href="/app/compliance/salary-import?company_id={{ selected_company.id }}&authority={{ system }}">Preparar salarios {{ system }}</a>
-          {% if system == 'REOP' %}<a class="btn primary" href="/app/compliance/aguinaldo-import?company_id={{ selected_company.id }}&year={{ today.year }}">Preparar aguinaldos REOP</a>{% endif %}
-          {% endif %}
-          <a class="btn ghost" href="{{ official_portals[system] }}" target="_blank" rel="noopener noreferrer">Abrir {{ system }} oficial ↗</a>
-          {% if can_manage and system == 'REI' %}
-          <a class="btn ghost" href="/app/compliance/rei-movements?company_id={{ selected_company.id }}">Preparar movimientos CSV</a>
-          {% endif %}
-        </div>
-      </section>
-      {% endfor %}
     </div>
   </div>
 
@@ -116,9 +77,15 @@
 
   <div id="seccion-cumplimiento" class="compliance-tab-content">
   {% if active_tab == 'communications' %}
+    {% include 'components/compliance_shortcuts.html' %}
     {% if can_prepare %}
-    <details class="panel compliance-disclosure">
+    <details class="panel compliance-disclosure" id="nueva-comunicacion" {{ 'open' if prepare_type }}>
       <summary><span>Nueva comunicación</span><small>Se guarda como borrador</small></summary>
+      <div class="dl-draft-head">
+        <strong data-draft-title>{{ prepare_type or 'Entrada' }}</strong>
+        <span>{{ selected_company.legacy_code or selected_company.company_code or 'Sin código' }} · {{ selected_company.legal_name }}</span>
+        <a href="#tramites">Cambiar trámite ↑</a>
+      </div>
       {% set default_system = authority_filter or 'REOP' %}
       <form method="post" action="/app/compliance/events" class="form-grid compliance-form-grid" data-communication data-establishments='{{ establishment_types|tojson }}'>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -128,14 +95,19 @@
         </label>
         <label>Tipo de comunicación
           <select name="event_type" data-event-type-select data-rei-types='{{ rei_event_types|tojson }}' data-reop-types='{{ reop_event_types|tojson }}'>
-            {% for item in (rei_event_types if default_system == 'REI' else reop_event_types) %}<option {{ 'selected' if item == 'Entrada' }}>{{ item }}</option>{% endfor %}
+            {% for item in (rei_event_types if default_system == 'REI' else reop_event_types) %}<option {{ 'selected' if item == (prepare_type or 'Entrada') }}>{{ item }}</option>{% endfor %}
           </select>
         </label>
-        <label data-employee>Funcionario{{ employee_list(employee_options) }}</label>
+        <label data-employee {{ 'hidden' if prepare_type in establishment_types }}>Funcionario{{ employee_list(employee_options, prepare_type in establishment_types) }}</label>
         <label><span data-event-label>Fecha del evento</span><input type="date" name="event_date" value="{{ today.isoformat() }}" required></label>
         <label>Fecha límite manual (opcional)<input type="date" name="due_date"><small>Completá solo para fijar otra fecha.</small></label>
         <p class="dl-estimate" data-estimate role="status">Se calculará el plazo según el trámite.</p>
-        <div class="span-2 dl-specific" data-specific></div>
+        <div class="span-2 dl-specific" data-specific>
+          {% if prepare_type %}
+          {% if communication_help.get(prepare_type) %}<p class="span-2 dl-instruction">{{ communication_help[prepare_type] }}</p>{% endif %}
+          {{ fields(communication_schemas[default_system][prepare_type], {}) }}
+          {% endif %}
+        </div>
         {% for portal, types in communication_schemas.items() %}
         {% for kind, spec in types.items() %}
         <template data-system="{{ portal }}" data-kind="{{ kind }}">
@@ -173,26 +145,43 @@
 
     <section id="comunicaciones" class="panel table-panel" data-server-search>
       <div class="panel-head">
-        <div><span>BANDEJA DE TRABAJO</span><h2>Comunicaciones</h2></div>
-        {% if selected_event_id %}<a href="{{ scoped_center }}#comunicaciones" class="btn ghost">Ver todas</a>{% endif %}
+        <div><span>BANDEJA DE TRABAJO</span><h2>{{ communication_groups[authority_filter][category_filter][0] if category_filter else 'Comunicaciones' }}{% if authority_filter %} · {{ authority_filter }}{% endif %}</h2></div>
+        <div class="integration-actions">
+          <a href="#tramites" class="btn ghost">Ver trámites ↑</a>
+          {% if selected_event_id or status_filter or authority_filter %}<a href="{{ center }}#comunicaciones" class="btn ghost">Ver todas</a>{% endif %}
+        </div>
       </div>
-      <form id="compliance-event-filters" class="compliance-filters" method="get" action="/app/compliance">
+      <form id="compliance-event-filters" class="compliance-filters" method="get" action="/app/compliance#comunicaciones">
         <input type="hidden" name="company_id" value="{{ selected_company.id }}">
         <input type="hidden" name="tab" value="communications">
         <label>Sistema
           <select name="authority"><option value="">Todos</option>{% for system in ['REOP', 'REI'] %}<option {{ 'selected' if authority_filter == system }}>{{ system }}</option>{% endfor %}</select>
         </label>
+        {% if authority_filter %}
+        <label>Trámite
+          <select name="category" data-category-system="{{ authority_filter }}">
+            <option value="">Todos</option>
+            {% for key, (label, kinds) in communication_groups[authority_filter].items() %}
+            <option value="{{ key }}" {{ 'selected' if key == category_filter }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endif %}
         <label>Estado
           <select name="status"><option value="">Todos</option>{% for option in status_options %}<option {{ 'selected' if status_filter == option }}>{{ option }}</option>{% endfor %}</select>
         </label>
         <button class="btn ghost" type="submit">Filtrar</button>
       </form>
 
-      {% if can_manage and (ready_counts[authority_filter] if authority_filter else ready_counts.REOP or ready_counts.REI) %}
+      {% if can_manage and category_filter and ready_counts[authority_filter] %}
+      <div class="compliance-export-bar">
+          <a class="dl-review-export" href="{{ scoped_center }}&status=Validado#comunicaciones">Ver todos los trámites validados de {{ authority_filter }} para exportar ({{ ready_counts[authority_filter] }}) →</a>
+      </div>
+      {% elif can_manage and (ready_counts[authority_filter] if authority_filter else ready_counts.REOP or ready_counts.REI) %}
       <div class="compliance-export-bar" id="exportar-comunicaciones">
         <div>
           <strong>Excel de apoyo para comunicaciones</strong>
-          <small>Usalo para revisar y registrar los movimientos en el portal. El Excel salarial se prepara desde las tarjetas de arriba.</small>
+          <small>Usalo para revisar y registrar los movimientos en el portal. Para el archivo salarial, elegí «Preparar salarios» en el sistema correspondiente.</small>
         </div>
         <div class="integration-actions">
           {% for system in ['REOP', 'REI'] if ready_counts[system] and (not authority_filter or authority_filter == system) %}
@@ -309,7 +298,7 @@
         </div>
         {{ render_pagination(pager, 'compliance-event-filters', 'compliance-event-list', 'comunicaciones') }}
         {% else %}
-        <div class="empty-state"><b>{{ 'No hay comunicaciones que coincidan con la búsqueda.' if status_filter or authority_filter or selected_event_id else 'Todavía no hay comunicaciones para esta empresa.' }}</b></div>
+        <div class="empty-state"><b>{{ 'No hay pendientes en este trámite.' if category_filter and status_filter == 'Pendientes' else 'No hay comunicaciones que coincidan con la búsqueda.' if status_filter or authority_filter or selected_event_id else 'Todavía no hay comunicaciones para esta empresa.' }}</b></div>
         {% endif %}
       </div>
     </section>
