@@ -1,0 +1,46 @@
+{% macro owl(uid) -%}
+<svg class="vic-owl" viewBox="0 0 128 124" fill="none" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="{{uid}}-blue" x1="24" y1="9" x2="92" y2="107" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#397DF6"/><stop offset=".48" stop-color="#194FBE"/><stop offset="1" stop-color="#102C76"/>
+    </linearGradient>
+    <linearGradient id="{{uid}}-snow" x1="64" y1="40" x2="64" y2="87" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF"/><stop offset="1" stop-color="#DAF0FF"/>
+    </linearGradient>
+    <path id="{{uid}}-shine" d="M0-11Q2-2 10 0Q2 2 0 11Q-2 2-10 0Q-2-2 0-11Z"/>
+  </defs>
+  <ellipse cx="64" cy="117" rx="38" ry="4" fill="#082158" opacity=".16"/>
+  <g stroke="#0C2867" stroke-width="2.4" stroke-linejoin="round">
+    <path fill="url(#{{uid}}-blue)" d="M34 60Q17 92 33 106C46 121 82 121 95 106Q111 92 94 60Z"/>
+    <path fill="#70D1F7" stroke="none" d="M36 81Q60 66 92 81Q93 113 64 114Q35 111 36 81Z"/>
+    <path d="M47 91L64 103L81 91" stroke="#F5FDFF" stroke-width="6.5" stroke-linecap="round"/>
+    <path fill="#2159CB" d="M31 72C13 72 9 98 17 105Q32 105 41 82Z"/>
+    <path d="M19 95Q21 89 25 86" stroke="#6BACFF" stroke-width="3" stroke-linecap="round"/>
+    <g class="vic-wing">
+      <path fill="#2159CB" d="M94 74Q105 77 117 64C125 67 121 94 104 99Q91 99 86 84Z"/>
+      <path d="M105 89Q112 86 114 78" stroke="#6BACFF" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <path fill="#FFAE36" d="M39 116C39 107 57 107 57 116C57 121 39 121 39 116ZM71 116C71 107 89 107 89 116C89 121 71 121 71 116Z"/>
+  </g>
+  <g class="vic-head">
+    <path fill="url(#{{uid}}-blue)" stroke="#0C2867" stroke-width="2.8" stroke-linejoin="round" d="M15 39Q8 19 14 8Q28 10 42 20Q64 12 86 20Q100 10 114 8Q120 19 113 39C134 73 107 91 75 91L64 96L53 91C21 91-6 73 15 39Z"/>
+    <path fill="#26D5CD" d="M20 17Q27 19 36 26L22 30ZM108 17Q101 19 92 26L106 30Z"/>
+    <path d="M45 24L64 37L83 24L64 30Z" fill="#8EF7EE"/>
+    <path d="M64 44C47 19 13 34 15 59C16 80 37 88 56 85L64 90L72 85C91 88 112 80 113 59C115 34 81 19 64 44Z" fill="url(#{{uid}}-snow)"/>
+    <g class="vic-eyes">
+      {% for x in [42,86] %}
+      <g transform="translate({{x}} 57)">
+        <circle r="18" fill="#AADEFF"/><circle r="16" fill="white"/>
+        <g class="vic-pupil">
+          <circle r="13.5" fill="#0A2354"/><path d="M-10 6Q0 13 10 6A11.6 11.6 0 0 1-10 6Z" fill="#14BADE"/>
+          <circle cx="-4" cy="-5" r="4.6" fill="white"/><circle cx="5" cy="1" r="2.15" fill="#ECFDFF"/>
+        </g>
+      </g>
+      {% endfor %}
+    </g>
+    <path d="M57 69Q64 62 71 69L66 77Q64 80 62 77Z" fill="#FFB129" stroke="#B96415" stroke-width="1.6"/>
+    <path d="M27 74L34 75M101 74L94 75" stroke="#FFA88F" stroke-linecap="round" stroke-width="4.5"/>
+    <g class="vic-spark" fill="#FFC846"><use href="#{{uid}}-shine" x="102" y="22"/><circle cx="113" cy="27" r="2.6"/></g>
+  </g>
+</svg>
+{%- endmacro %}

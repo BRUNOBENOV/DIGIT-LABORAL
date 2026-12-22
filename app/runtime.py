@@ -9,6 +9,7 @@ from . import ux_v24 as _ux_v24  # noqa: F401
 from . import calculator_routes as _calculator_routes  # noqa: F401
 from . import salary_automation_routes as _salary_automation_routes  # noqa: F401
 from . import workflow_routes as _workflow_routes  # noqa: F401
+from . import victoria as _victoria  # noqa: F401
 
 _original_lifespan = app.router.lifespan_context
 
