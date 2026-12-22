@@ -1,0 +1,42 @@
+<dialog id="vic-dialog" class="vic-dialog" aria-labelledby="vic-name" data-owner="{{ user.studio_id }}:{{ user.id }}:{{ user.role }}:{{ user.company_id or 0 }}" data-role="{{ user.role }}">
+  <div class="vic-shell">
+    <div class="vic-headbar">
+      <div class="vic-avatar">{{ owl('vic-panel') }}</div>
+      <div class="vic-heading"><h2 id="vic-name">VICTORIA</h2><small id="vic-status" role="status">Asistente de Digit Laboral</small></div>
+      <button type="button" id="vic-mute" class="vic-icon" aria-label="Silenciar avisos" title="Silenciar avisos" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 11a7 7 0 0 1 14 0v4l2 2H3l2-2Zm5 9q2 3 4 0M12 2v2"/><path class="vic-off" d="M3 3l18 18"/></svg>
+      </button>
+      <button type="button" id="vic-close" class="vic-icon" autofocus aria-label="Cerrar VICTORIA"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="vic-controls">
+      <div id="vic-scope">
+        {% if user.role != "empresa" %}
+        <select id="vic-company" aria-label="Empresa para revisar"><option value="">Todas las empresas</option></select>
+        {% else %}<b id="vic-client"></b>{% endif %}
+        {% if user.role in ['administrador','contador','auxiliar'] %}<input type="month" aria-label="Mes de salarios y movimientos" id="vic-period" min="2000-01" title="Mes de salarios y movimientos">{% endif %}
+        <button class="vic-icon" type="button" id="vic-refresh" aria-label="Actualizar revisión" title="Actualizar revisión"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10A8 8 0 1 0 19 16M20 4v6h-6"/></svg></button>
+      </div>
+      <div class="vic-tabs" role="group" aria-label="Qué revisar">
+        <button type="button" data-vic="all" aria-pressed="true">Prioridades</button>
+        <button type="button" data-vic="today">Hoy</button>
+        <button type="button" data-vic="news">Novedades</button>
+        <button type="button" data-vic="guide">Guía</button>
+      </div>
+    </div>
+    <div id="vic-thread" class="vic-thread" tabindex="0" role="region" aria-label="Respuesta de VICTORIA">
+      <div id="vic-question" hidden></div>
+      <div id="vic-answer" aria-live="polite" aria-atomic="true"></div>
+      <div id="vic-suggestions"></div>
+      <div id="vic-results"></div>
+    </div>
+    <div class="vic-bottom">
+      <div class="vic-input" role="search">
+        <input id="vic-ask" type="text" autocomplete="off" maxlength="180" aria-label="Preguntale a VICTORIA" placeholder="¿Qué tengo que revisar hoy?">
+        <button type="button" id="vic-send" aria-label="Consultar"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+      </div>
+      <div class="vic-fine"><span>Solo lectura · Consultas locales</span>{% if user.role in ['administrador','contador','auxiliar'] %}<a id="vic-advanced" href="/app/ai">Analizar expediente ↗</a>{% endif %}</div>
+    </div>
+  </div>
+</dialog>
+<div id="vic-nudge" hidden role="status"><button type="button" data-vic-open id="vic-update">VICTORIA · Hay novedades</button><button type="button" id="vic-dismiss" aria-label="Descartar aviso">×</button></div>
+<script src="{{ url_for('static', path='victoria.js') }}?v={{ app_version }}" defer></script>

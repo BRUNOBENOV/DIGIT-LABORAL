@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Asistente IA | Digit Laboral{% endblock %}
+{% block title %}VICTORIA · Asistente IA | Digit Laboral{% endblock %}
 {% block content %}
-<div class="page-header"><div><span class="eyebrow">ASISTENCIA CONTROLADA</span><h1>Asistente IA</h1><p>Revisa datos, detecta faltantes y propone próximos pasos. Nunca modifica registros ni aprueba documentos por sí solo.</p></div><span class="ai-provider-badge">{{ 'IA externa disponible · ' + ai_model if ai_external_available else 'Motor interno disponible' }}</span></div>
+<div class="page-header"><div><span class="eyebrow">VICTORIA · ASISTENTE IA</span><h1>Revisión de expedientes</h1><p>Revisa datos, detecta faltantes y propone próximos pasos. Nunca modifica registros ni aprueba documentos por sí solo.</p></div><span class="ai-provider-badge">{{ 'IA externa disponible · ' + ai_model if ai_external_available else 'Motor interno disponible' }}</span></div>
 <div class="legal-warning"><b>Privacidad y revisión:</b> la IA externa solo se utiliza cuando marcás el consentimiento. Se envían únicamente los datos estructurados seleccionados, no archivos adjuntos. Toda respuesta es orientativa y requiere revisión humana.</div>
 <section class="ai-layout">
   <form method="post" action="/app/ai" class="panel ai-form-panel"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
