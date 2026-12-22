@@ -55,7 +55,7 @@
     <td>{{ item.exercise or 'No registrado' }}</td>
     <td>{{ history_state(item.status) }}</td>
     <td class="agu-r-money">Gs. {{ item.amount|gs }}</td>
-    <td><div class="agu-r-links"><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}">Ver recibo</a><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}/pdf">PDF</a></div></td>
+    <td><div class="agu-r-links"><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}">Ver recibo</a><a href="/app/reports/liquidaciones-aguinaldo/{{ item.source_kind }}/{{ item.id }}/pdf?a4=1">PDF</a></div></td>
   </tr>
   {% else %}<tr><td colspan="7" class="agu-r-empty">No hay aguinaldos guardados con estos filtros. Podés registrarlos desde Cálculo → Aguinaldo.</td></tr>{% endfor %}
   </tbody></table></section>

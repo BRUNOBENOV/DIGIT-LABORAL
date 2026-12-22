@@ -125,6 +125,11 @@
         <h2 id="vac-records-title">Movimientos de vacaciones</h2>
         {% if history_page.total %}<p>{{ history_page.first }}–{{ history_page.last }} de {{ history_page.total }}</p>{% endif %}
       </div>
+      {% if printable_ids %}
+      <a class="btn ghost" target="_blank" rel="noopener"
+         title="Notificaciones y recibos de las vacaciones aprobadas o completadas de esta página"
+         href="/app/vacations/documentos.pdf?company_id={{ selected_company_id }}&amp;ids={{ printable_ids|join(',') }}">Imprimir esta página · {{ printable_ids|length }} {{ 'registro' if printable_ids|length == 1 else 'registros' }}</a>
+      {% endif %}
       <a class="vac-export" href="/app/vacations/history.csv{% if history_export_query %}?{{ history_export_query }}{% endif %}"
          title="El CSV contiene el historial de DIGIT-LABORAL; no incluye movimientos operativos recientes.">
          Exportar historial · CSV
@@ -175,6 +180,7 @@
             <td data-label="Acciones">
               {% if row.url %}
                 <a class="vac-detail-link" href="{{ row.url }}">Ver detalle <span aria-hidden="true">↗</span></a>
+                {% if row.origin == 'current' %}<a class="vac-origin-hint" href="{{ row.url }}/documentos.pdf">Notificación y recibo PDF</a>{% endif %}
                 {% if row.can_cancel and user.role in ["administrador","contador"] %}<a class="vac-origin-hint" href="{{ row.url }}#vacation-remove">Eliminar / anular</a>{% endif %}
                 {% if row.support_url %}<a class="vac-origin-hint" href="{{ row.support_url }}">Ver respaldo</a>{% endif %}
               {% else %}
@@ -280,6 +286,12 @@
       <label>Forma de pago<select name="payment_method"><option>Efectivo</option><option>Transferencia</option><option>Cheque</option><option>Giro</option></select></label>
       <label>Fecha de solicitud (si corresponde)<input type="date" name="request_date"></label>
       <label>Fecha de comunicación<input type="date" name="notice_date"></label>
+      <label>Reintegro previsto<input type="date" name="return_date">
+        <small>Se propone el siguiente día hábil. Ajustá según el horario del funcionario.</small>
+      </label>
+      <label>Pago previsto<input type="date" name="planned_payment_date">
+        <small>Solo para la notificación. Revisá la fecha sugerida antes de firmar.</small>
+      </label>
       <label class="span-2">Remuneración vacacional calculada · Gs.
         <input type="number" data-vac-calculated-amount readonly placeholder="Se calcula con las fechas de goce">
         <small data-vac-calculated-note>Importe de la liquidación, aunque todavía no se haya pagado.</small>

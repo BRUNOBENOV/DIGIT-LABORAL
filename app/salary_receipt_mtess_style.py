@@ -12,6 +12,8 @@ from typing import Any
 
 import fitz
 
+from .receipt_brand import receipt_logo
+
 BASE = Path(__file__).resolve().parent / "assets" / "mtess_salary_receipt_blank.b64"
 NAVY = (40 / 255, 74 / 255, 107 / 255)
 RED = (151 / 255, 30 / 255, 27 / 255)
@@ -26,12 +28,16 @@ def _gs(n: Any) -> str:
 def _put(page, text, rect, *, size=9.5, color=BLACK, center=False, bold=False):
     if text is None or not str(text).strip():
         return
-    value = str(text)
+    value = " ".join(str(text).split())
     bounds = fitz.Rect(rect)
     font = "hebo" if bold else "helv"
     current = size
     while current > 6.0 and fitz.get_text_length(value, fontname=font, fontsize=current) > bounds.width - 4:
         current -= 0.3
+    if fitz.get_text_length(value, fontname=font, fontsize=current) > bounds.width - 4:
+        while value and fitz.get_text_length(value+"...", fontname=font, fontsize=current) > bounds.width - 4:
+            value = value[:-1]
+        value += "..."
     width = fitz.get_text_length(value, fontname=font, fontsize=current)
     left = bounds.x0 + (max(0, bounds.width - width) / 2 if center else 2)
     page.insert_text((left, bounds.y0 + (bounds.height + current) / 2 - 1),
@@ -172,6 +178,24 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
     result = fitz.open()
     try:
         pages = _receipt_pages(model)
+        # Remove the source identity once, before duplicating or adding a verified QR.
+        header = source[0]
+        header.add_redact_annot(fitz.Rect(19, 29, 389, 91), fill=WHITE)
+        header.apply_redactions(images=1, graphics=0, text=0)
+        try:
+            logo = base64.b64decode(model.get("company_logo") or "", validate=True)
+            if logo:
+                fitz.Pixmap(logo)  # decode once to catch unreadable legacy images
+        except (ValueError, TypeError, RuntimeError):
+            logo = None
+        if not logo:
+            logo = receipt_logo(model.get("employer_name"))
+        if logo:
+            header.insert_image(fitz.Rect(30, 34, 159, 85), stream=logo, keep_proportion=True)
+        _put(header, model.get("employer_name"), (168, 32, 384, 51), size=11, color=NAVY, bold=True)
+        _put(header, "RUC " + str(model.get("employer_ruc") or "—"), (168, 51, 384, 66), size=9)
+        if model.get("mtess_employer_number"):
+            _put(header, "Patronal MTESS: " + str(model["mtess_employer_number"]), (168, 67, 384, 82), size=8)
         for label in ("ORIGINAL", "DUPLICADO"):
             for page_number, rows in enumerate(pages, start=1):
                 result.insert_pdf(source, from_page=0, to_page=0)
@@ -184,11 +208,6 @@ def build_mtess_style_salary_pdf(model: dict[str, Any]) -> bytes:
                 # The source already excludes the QR. Remove any residual third-box border.
                 page.add_redact_annot(fitz.Rect(447, 456, 579, 572), fill=WHITE)
                 page.apply_redactions(images=0, graphics=0, text=0)
-                if model.get("company_logo"):
-                    page.insert_image(fitz.Rect(20,8,138,49),stream=base64.b64decode(model["company_logo"]),keep_proportion=True)
-                patronal = model.get("mtess_employer_number")
-                if patronal:
-                    _put(page,"Patronal MTESS: "+str(patronal),(155,12,574,27),size=8)
                 _put(page, "DIGIT-LABORAL", (430, 54.5, 570, 64.5), size=7, color=WHITE)
                 _put(page, str(model.get("code") or ""), (430, 64.5, 570, 75), size=9, color=WHITE)
                 _put(page, model.get("employer_name"), (20, 122.5, 438, 143), size=10)

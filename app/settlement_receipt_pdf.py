@@ -12,7 +12,8 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
-from .aguinaldo_receipt_pdf import NAVY, RED, PALE, _digit_logo_bytes, _issue_datetime, _money
+from .aguinaldo_receipt_pdf import NAVY, RED, PALE, _issue_datetime, _money
+from .receipt_brand import receipt_logo
 
 PAGE = (595, 1000)
 INK = HexColor("#101B29")
@@ -94,7 +95,7 @@ def _rows(model):
             yield LABELS.get(label, label.upper()), _money(row["amount"]), is_income
 
 
-def _sheet(pdf, model, copy, rows, index, pages, created_at, qr_url):
+def _sheet(pdf, model, copy, rows, index, pages, created_at, qr_url, logo):
     identity = model["identity"]
     details = model.get("document_state") or {}
     state = details.get("state") or "Borrador"
@@ -105,9 +106,10 @@ def _sheet(pdf, model, copy, rows, index, pages, created_at, qr_url):
     facts = {r["label"]: r["value"] for r in model.get("facts", [])}
     # The source uses a 595 x 1000 pt page with a 550 pt grid and a red tab.
     _rect(pdf, 28, 50, 550, 60, PALE, False)
-    pdf.drawImage(ImageReader(BytesIO(_digit_logo_bytes())), 32, PAGE[1] - 105, width=122, height=48, mask="auto")
-    _text(pdf, 156, 56, 219, 17, "DIGIT-LABORAL", bold=True, size=11, color=NAVY)
-    _text(pdf, 156, 73, 219, 14, "Emisión del empleador", size=9)
+    if logo:
+        pdf.drawImage(ImageReader(BytesIO(logo)), 32, PAGE[1] - 105, width=122, height=48, preserveAspectRatio=True)
+    _text(pdf, 156, 56, 219, 17, identity.get("employer") or "Empleador", bold=True, size=11, color=NAVY)
+    _text(pdf, 156, 73, 219, 14, "Emisión del empleador · DIGIT-LABORAL", size=9)
     _text(pdf, 156, 89, 219, 14, _issue_datetime(created_at) if created_at else model.get("issued_date", ""), size=9)
     _rect(pdf, 388, 40, 190, 80, RED, False)
     _rect(pdf, 378, 52, 200, 50, NAVY, False)
@@ -204,7 +206,7 @@ def _sheet(pdf, model, copy, rows, index, pages, created_at, qr_url):
         _text(pdf, 380, y + 20, 198, 16, f"Página {index} de {pages}", size=9, align="right")
 
 
-def build_settlement_receipt_pdf(model, *, created_at=None, qr_url=None):
+def build_settlement_receipt_pdf(model, *, created_at=None, qr_url=None, logo=None):
     """Both copies use the same integer amounts. No calculation or DB access."""
     if model.get("kind") != "settlement":
         raise ValueError("Se requiere una liquidación final.")
@@ -212,11 +214,12 @@ def build_settlement_receipt_pdf(model, *, created_at=None, qr_url=None):
     pdf = Canvas(stream, pagesize=PAGE, pageCompression=1, invariant=1)
     pdf.setTitle("Liquidación final de haberes | Digit Laboral")
     pdf.setAuthor("DIGIT-LABORAL")
+    logo = logo or receipt_logo(model["identity"].get("employer"))
     rows = list(_rows(model))
     batches = [rows[i : i + 18] for i in range(0, len(rows), 18)] or [[]]
     for name in ("ORIGINAL", "COPIA"):
         for i, batch in enumerate(batches, 1):
-            _sheet(pdf, model, name, batch, i, len(batches), created_at, qr_url)
+            _sheet(pdf, model, name, batch, i, len(batches), created_at, qr_url, logo)
             pdf.showPage()
     pdf.save()
     return stream.getvalue()

@@ -25,6 +25,7 @@ from .calculator_fields import GROUPS
 from .calculator_presentation import calculation_summary, quick_steps
 from .form_utils import OptionalQueryId
 from .labor_calculator import CalculationError, SOURCE, TITLES, VERSION, amount as round_gs, calculate, clean, settlement_projection
+from .receipt_brand import company_logo
 from .liquidation_export import build_liquidation_pdf, build_liquidation_csv
 from .labor_examples import example_values
 from .models import CalculationRecord, Company, Employee, EmployeeExit, FinalSettlement, Payroll, PayrollLine, PayrollComplianceDetail, User
@@ -860,11 +861,12 @@ async def professional_calculate(request: Request, user: User = Depends(core.req
     return page(request, data["kind"], data, result=result, db=db, user=user)
 
 
-async def download(result, fmt):
+async def download(result, fmt, company=None):
     if fmt not in {"pdf", "csv"}:
         raise HTTPException(404)
     builder = build_liquidation_pdf if fmt == "pdf" else build_liquidation_csv
-    content = await run_in_threadpool(builder, result)
+    kwargs = {"logo": company_logo(company)} if fmt == "pdf" and company else {}
+    content = await run_in_threadpool(builder, result, **kwargs)
     # A distinct, ASCII-safe name makes monthly downloads easy to identify.
     parts = [result["kind"], result.get("period", ""), result.get("identity", {}).get("employee", "")]
     def slug(part):
@@ -884,7 +886,7 @@ async def public_export(request: Request, fmt: str):
         return page(request, data["kind"], data, error=exc)
 
 
-def _receipt_response(result, *, vista=False, item=None, found=None, status="missing", digit=False):
+def _receipt_response(result, *, vista=False, item=None, found=None, status="missing", digit=False, company=None):
     from urllib.parse import parse_qs, urlsplit
     from .settlement_receipt_pdf import build_settlement_receipt_pdf
 
@@ -903,7 +905,7 @@ def _receipt_response(result, *, vista=False, item=None, found=None, status="mis
         result = dict(result, identity=dict(result["identity"], reference=parse_qs(urlsplit(qr).query)["q"][0]))
     try:
         payload = found[2] if original else build_settlement_receipt_pdf(
-            result, created_at=item.created_at if item else None, qr_url=qr)
+            result, created_at=item.created_at if item else None, qr_url=qr, logo=company_logo(company))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     filename = _payroll_download_name(result["identity"].get("employee"), "Liquidacion final")
@@ -916,18 +918,18 @@ def _receipt_response(result, *, vista=False, item=None, found=None, status="mis
     })
 
 
-def _draft_receipt(db, employee, data, result):
+def _draft_receipt(db, employee, data, result, company=None):
     from .settlement_receipt import automatic_document, bind_receipt
     from .settlement_portal import check_portal
     from .official_salary_import import _patronal
     if not employee or result.get("kind") != "settlement":
-        return _receipt_response(result)
+        return _receipt_response(result, company=company)
     key = data.get("settlement_receipt_id") or automatic_document(db, employee, result)
     if not key:
-        return _receipt_response(result)
+        return _receipt_response(result, company=company)
     found = bind_receipt(db, employee, result, key)
     number = _patronal(db, employee.company, employee, "REOP").replace(".", "").strip()
-    return _receipt_response(result, found=found, status=check_portal(found[1], number, result["period"]))
+    return _receipt_response(result, company=company, found=found, status=check_portal(found[1], number, result["period"]))
 
 
 @router.post("/app/liquidaciones/exportar/{fmt}")
@@ -938,8 +940,8 @@ async def professional_export(request: Request, fmt: str, user: User = Depends(c
     try:
         result = calculate_scoped(data, db, scoped)
         if fmt == "recibo":
-            return await run_in_threadpool(_draft_receipt, db, scoped.get("employee"), data, result)
-        return await download(result, fmt)
+            return await run_in_threadpool(_draft_receipt, db, scoped.get("employee"), data, result, scoped.get("company"))
+        return await download(result, fmt, scoped.get("company"))
     except CalculationError as exc:
         return page(request, data["kind"], data, error=exc, db=db, user=user)
 
@@ -1271,7 +1273,7 @@ def saved_settlement_receipt(record_id: int, vista: bool = False,
         raise HTTPException(404)
     found = matched_receipt(db, item, result)
     response = _receipt_response(result, vista=vista, item=item, found=found,
-                                 status=status_for(db, item, result, found), digit=digit)
+                                 status=status_for(db, item, result, found), digit=digit, company=db.get(Company, item.company_id))
     if not vista:
         core.write_audit(db, user, "descarga_pdf_liquidacion_final", "liquidacion", str(item.id),
                          f"{response.headers['X-Receipt-Source']} · {response.headers['X-REOP-Status']} · "
@@ -1282,8 +1284,8 @@ def saved_settlement_receipt(record_id: int, vista: bool = False,
 
 @router.get("/app/liquidaciones/{record_id}/exportar/{fmt}")
 async def saved_export(record_id: int, fmt: str, user: User = Depends(core.require_user), db: Session = Depends(core.get_db)):
-    _, result = saved_result(db, user, record_id)
-    return await download(result, fmt)
+    item, result = saved_result(db, user, record_id)
+    return await download(result, fmt, db.get(Company, item.company_id))
 
 
 

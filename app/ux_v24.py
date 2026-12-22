@@ -306,6 +306,13 @@ async def create_vacation_v24(
     request_raw = _clean(form.get("request_date"), 20)
     notice_raw = _clean(form.get("notice_date"), 20)
     request_date, notice_date = _date(request_raw), _date(notice_raw)
+    return_raw = _clean(form.get("return_date"), 20)
+    planned_raw = _clean(form.get("planned_payment_date"), 20)
+    return_date, planned_payment_date = _date(return_raw), _date(planned_raw)
+    if return_raw and (not return_date or not end_date or return_date <= end_date):
+        return _error("/app/vacations", "Revisá el reintegro posterior al descanso.", "vacationModal")
+    if planned_raw and (not planned_payment_date or not start_date or planned_payment_date >= start_date):
+        return _error("/app/vacations", "Revisá el pago previsto antes del descanso.", "vacationModal")
     if applicant not in {"", "Empleador", "Trabajador"} or payment_method not in {"Efectivo", "Transferencia", "Cheque", "Giro"}:
         return _error("/app/vacations", "Revisá solicitante y forma de pago.", "vacationModal")
     if (request_raw and request_date is None) or (notice_raw and notice_date is None):
@@ -336,6 +343,8 @@ async def create_vacation_v24(
         applicant=applicant,
         request_date=request_date,
         notice_date=notice_date,
+        return_date=return_date,
+        planned_payment_date=planned_payment_date,
         payment_method=payment_method,
         wage_category=wage_category,
         minimum_manual=minimum_manual,

@@ -10,7 +10,7 @@
   {% set receipt_url = '/app/liquidaciones/' ~ item.id ~ '/recibo.pdf' %}
   <a class="dl-button" href="{{ receipt_url }}">Descargar recibo PDF · Original y copia</a>
   <a class="dl-button dl-outline" href="{{ receipt_url }}?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
-  {% if reop_document %}<a class="dl-button dl-outline" href="{{ receipt_url }}?digit=1">Recibo de Digit</a>{% endif %}
+  {% if reop_document %}<a class="dl-button dl-outline" href="{{ receipt_url }}?digit=1">Recibo de Digit con logo de empresa</a>{% endif %}
   <a class="dl-button dl-outline" href="/app/liquidaciones/{{ item.id }}/exportar/pdf">PDF con cálculos</a>
   <a class="dl-button dl-outline" href="/app/reports/liquidacion-haberes?company_id={{ item.company_id }}&amp;employee_id={{ item.employee_id or '' }}">Liquidación de Haberes</a>
   {% if result.document_state.workflow_id %}<a class="dl-button dl-outline" href="/app/final-settlements/{{ result.document_state.workflow_id }}">Procedimiento y pago</a>{% endif %}

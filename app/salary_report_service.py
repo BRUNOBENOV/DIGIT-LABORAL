@@ -23,7 +23,7 @@ from .models import AuditLog, CalculationRecord, Company, CompanyBranding, Emplo
 
 def _receipt_logo(company):
     import base64
-    from .vacation_receipt import company_logo
+    from .receipt_brand import company_logo
     logo=company_logo(company)
     return base64.b64encode(logo).decode("ascii") if logo else ""
 

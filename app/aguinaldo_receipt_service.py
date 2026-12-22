@@ -106,6 +106,8 @@ def receipt_model(item, employee, company, source_kind, detail=None):
         "employer_name": company.legal_name,
         "employer_ruc": company.ruc or "",
         "employee_name": employee.full_name,
+        "position": employee.position,
+        "company_city": company.city,
         "employee_ci": employee.document_number,
         "company_id": company.id,
         "employee_id": employee.id,

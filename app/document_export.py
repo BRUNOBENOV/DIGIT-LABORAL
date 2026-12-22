@@ -850,6 +850,8 @@ def export_data_from_certificate(certificate: Any) -> ExportData:
     branding = getattr(company, "branding", None)
     metadata = decode_metadata(certificate.observations)
     issuer = certificate_issuer_data(certificate)
+    from .receipt_brand import EMPLOYER_DOCUMENTS, receipt_logo
+    employer_copy = certificate.document_type in EMPLOYER_DOCUMENTS
     return ExportData(
         document_type=certificate.document_type,
         title=certificate.title,
@@ -862,7 +864,8 @@ def export_data_from_certificate(certificate: Any) -> ExportData:
         company_email=issuer["company_email"],
         legal_representative=issuer["legal_representative"],
         signature_title=issuer["signature_title"],
-        logo_bytes=prepare_company_logo(
+        logo_bytes=receipt_logo(certificate.company_name_snapshot, getattr(branding, "logo_bytes", None))
+        if employer_copy else prepare_company_logo(
             getattr(branding, "logo_bytes", None) if branding else None,
             fit=getattr(branding, "logo_fit", "contain") if branding else "contain",
             scale=getattr(branding, "logo_scale", 100) if branding else 100,
@@ -870,7 +873,7 @@ def export_data_from_certificate(certificate: Any) -> ExportData:
             background=getattr(branding, "logo_background", "white") if branding else "white",
             purpose="letterhead",
         ),
-        logo_content_type=getattr(branding, "logo_content_type", "") if branding else "",
+        logo_content_type="image/png" if employer_copy else getattr(branding, "logo_content_type", "") if branding else "",
         primary_color=getattr(branding, "primary_color", "#173B86") if branding else "#173B86",
         secondary_color=getattr(branding, "secondary_color", "#0B1F48") if branding else "#0B1F48",
         document_footer=getattr(branding, "document_footer", "Generado por Digit Laboral") if branding else "Generado por Digit Laboral",

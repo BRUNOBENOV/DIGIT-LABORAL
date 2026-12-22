@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import main as core
-from .aguinaldo_receipt_pdf import build_aguinaldo_receipt_pdf
+from .aguinaldo_receipt_pdf import build_aguinaldo_receipt_pdf, build_aguinaldo_receipts
+from .receipt_brand import company_logo
 from .aguinaldo_receipt_service import (
     PAYMENT_METHODS, read_payment_detail, read_record, receipt_model, report_rows,
 )
@@ -230,8 +231,9 @@ async def approve_imported_aguinaldos(
 
 
 @router.get(BASE + "/recibos.zip")
+@router.get(BASE + "/recibos.pdf")
 def aguinaldo_receipt_zip(
-    company_id: int, year: int,
+    request: Request, company_id: int, year: int,
     user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
 ):
     """Download approved, documented receipts without changing their state."""
@@ -253,6 +255,17 @@ def aguinaldo_receipt_zip(
     def safe_name(value):
         value = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii")
         return re.sub(r"[^a-zA-Z0-9_-]+", "-", value).strip("-_")[:90] or "Aguinaldo"
+    logo = company_logo(company)
+    if request.url.path.endswith("/recibos.pdf"):
+        pdf = build_aguinaldo_receipts(rows, logo=logo)
+        core.write_audit(db, user, "imprimir_lote_aguinaldo", "aguinaldo", str(company.id),
+                         json.dumps({"year": year, "records": [row["code"] for row in rows]}))
+        db.commit()
+        name = f"{safe_name(company.legal_name)}-Aguinaldos-{year}.pdf"
+        return Response(pdf, media_type="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="{name}"',
+            "Cache-Control": "private, no-store",
+        })
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
         used = set()
@@ -264,7 +277,7 @@ def aguinaldo_receipt_zip(
             while name.casefold() in used:
                 name = "_" + name
             used.add(name.casefold())
-            pdf = build_aguinaldo_receipt_pdf(row)
+            pdf = build_aguinaldo_receipt_pdf(row, logo=logo, a4=True)
             if not pdf.startswith(b"%PDF"):
                 raise HTTPException(500, "No se pudo generar un recibo válido.")
             archive.writestr(name, pdf)
@@ -345,11 +358,11 @@ def aguinaldo_report_payment(
 
 @router.get(BASE + "/{source_kind}/{record_id}/pdf")
 def aguinaldo_report_pdf(
-    source_kind: str, record_id: int, vista: bool = False,
+    source_kind: str, record_id: int, vista: bool = False, a4: bool = False,
     user: User = Depends(core.require_user), db: Session = Depends(core.get_db),
 ):
     model, _item, _detail = _model(db, user, source_kind, record_id)
-    payload = build_aguinaldo_receipt_pdf(model)
+    payload = build_aguinaldo_receipt_pdf(model, logo=company_logo(db.get(Company, model["company_id"])), a4=a4)
     if not payload.startswith(b"%PDF"):
         raise HTTPException(500, "No se pudo generar un archivo PDF válido.")
     if not vista:

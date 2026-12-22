@@ -148,7 +148,7 @@ def _record_period_context(record, periods, link):
     context=dict(period_from=None,period_to=None,period_id=None,state="Pendiente",issue="")
     if not periods and not link:
         start,end=vacation_period_dates(employee,record.period_year)
-        return dict(context,period_from=start,period_to=end,state="Ficha histórica",
+        return dict(context,period_from=start,period_to=end,admission=employee.admission_date,state="Ficha histórica",
                     issue="Referencia de la fecha de ingreso del legajo; no equivale a saldo verificado.")
     candidates=vacation_candidates(periods,record)
     if link is None:
@@ -162,7 +162,7 @@ def _record_period_context(record, periods, link):
     start,end=vacation_period_dates(period,record.period_year)
     if start is None or end is None:
         return dict(context,period_id=period.id,state="Revisión necesaria",issue="Año vacacional fuera del vínculo.")
-    return dict(context,period_from=start,period_to=end,period_id=period.id,state="Vínculo confirmado",
+    return dict(context,period_from=start,period_to=end,period_id=period.id,admission=period.admission_date,state="Vínculo confirmado",
                 issue="" if period.seniority_from is not None else "Fechas del vínculo verificadas; antigüedad jurídica aún por determinar.")
 
 

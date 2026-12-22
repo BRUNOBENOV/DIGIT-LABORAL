@@ -44,7 +44,7 @@ def test_template_is_identical_to_validated_sanitized_source():
     assert raw.startswith(b"%PDF")
 
 
-def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
+def test_receipt_a4_two_copies_with_employer_letterhead_and_no_qr():
     data = build_mtess_style_salary_pdf(_model())
     assert data.startswith(b"%PDF")
     reader = PdfReader(io.BytesIO(data))
@@ -54,7 +54,7 @@ def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
         assert round(float(page.mediabox.width)) == 595
         assert round(float(page.mediabox.height)) == 842
         for fragment in [
-            "DL-LS-000021", "MINISTERIO DE TRABAJO",
+            "DL-LS-000021",
             "LIQUIDACIÓN DE SALARIO", "FIRMA DEL EMPLEADOR",
             "FIRMA DEL EMPLEADO", "3.144.000", "273.960",
             "2.870.040", "DIGIT-LABORAL",
@@ -66,7 +66,10 @@ def test_receipt_a4_two_copies_with_ministry_logo_but_no_qr():
         assert "No es comprobante emitido por el MTESS" not in text
         assert "pago efectivo" not in text
         assert "ORIGINAL" in text if idx == 0 else "DUPLICADO" in text
-        # The only embedded image is the letterhead's MTESS logo, not a QR.
+        assert "MINISTERIO DE TRABAJO" not in text
+        assert "Luis A. de Herrera" not in text
+        assert "729 – 0100" not in text
+        # The only image is the employer's monogram.
         assert len(page.images) == 1
 
     with fitz.open(stream=data, filetype="pdf") as document:

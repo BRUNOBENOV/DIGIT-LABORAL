@@ -12,7 +12,9 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, PageBreak, KeepTogether
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, PageBreak, KeepTogether, Image
+
+from .receipt_brand import receipt_logo
 
 from .labor_calculator import gs
 
@@ -22,7 +24,7 @@ pdfmetrics.registerFont(TTFont("DigitSans", str(FONT_DIR / "DejaVuSans.ttf")))
 pdfmetrics.registerFont(TTFont("DigitSans-Bold", str(FONT_DIR / "DejaVuSans-Bold.ttf")))
 
 
-def build_liquidation_pdf(result):
+def build_liquidation_pdf(result, *, logo=None):
     stream = io.BytesIO()
     doc = SimpleDocTemplate(stream, pagesize=A4, leftMargin=17*mm, rightMargin=17*mm,
                             topMargin=16*mm, bottomMargin=18*mm,
@@ -34,12 +36,20 @@ def build_liquidation_pdf(result):
     def p(value, style=body):
         text = str(value or "").replace("−", "-").replace("—", "-").replace("–", "-")
         return Paragraph(escape(text), style)
+    logo = logo or receipt_logo(result["identity"].get("employer"))
     flow = []
     for copy in range(result.get("copies", 1)):
         if copy:
             flow.append(PageBreak())
-        flow += [p("DIGIT LABORAL · ORIGINAL / EMPLEADOR" if copy == 0 else "DIGIT LABORAL · DUPLICADO / TRABAJADOR", small),
-                 p(result["title"], heading), p(result["status"], small), Spacer(1, 3*mm)]
+        title = [p("DIGIT LABORAL · ORIGINAL / EMPLEADOR" if copy == 0 else "DIGIT LABORAL · DUPLICADO / TRABAJADOR", small),
+                 p(result["title"], heading), p(result["status"], small)]
+        if logo:
+            mark = Image(io.BytesIO(logo), width=40*mm, height=16*mm, kind="proportional")
+            flow.append(Table([[mark, title]], colWidths=[45*mm, 131*mm],
+                              style=TableStyle([("VALIGN", (0,0), (-1,-1), "MIDDLE")])))
+        else:
+            flow.extend(title)
+        flow.append(Spacer(1, 3*mm))
         identity = result["identity"]
         data = [[p("Empleador: " + (identity.get("employer") or "________________")),
                  p("RUC: " + (identity.get("ruc") or "________________"))],

@@ -30,10 +30,10 @@
 <span class="agu-stat">{{ model.status }}</span></header>
 <div class="agu-detail-actions">
   <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo">← Historial de aguinaldos</a>
-  <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
+  <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1&amp;a4=1" target="_blank" rel="noopener noreferrer">Abrir PDF para imprimir</a>
   <button class="btn primary" type="button" id="aguPrintPdf">Imprimir</button>
   {% if model.exercise and not model.annulled %}<a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ model.company_id }}&year={{ model.exercise }}&employee_id={{ model.employee_id }}">Preparar para REOP</a>{% endif %}
-  <a class="btn primary" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf">Descargar PDF · Original y Copia</a>
+  <a class="btn primary" href="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?a4=1">Descargar PDF A4 · Original y Copia</a>
 </div>
 {% if request.query_params.get('datos_guardados') %}<p class="agu-note" role="status">Datos de pago guardados en el recibo sin modificar el cálculo de aguinaldo.</p>{% endif %}
 {% if model.annulled %}<p class="agu-note"><strong>ANULADO:</strong> el PDF se conserva solamente como antecedente histórico, identificado como anulado.</p>{% endif %}
@@ -59,8 +59,8 @@
 {% endif %}
 <section class="panel">
 <h2>Vista previa del documento listo para imprimir</h2>
-<p class="agu-muted">Es el mismo PDF que se descarga, con las dimensiones originales del modelo y los ejemplares <strong>Original para empleador</strong> y <strong>Copia para trabajador</strong>. Mantiene sus cuadros, colores y distribución, sin QR y con el número interno de DIGIT-LABORAL.</p>
-<iframe class="agu-preview-frame" id="aguinaldoReceiptPdf" title="Liquidación de Aguinaldo {{ model.code }} · Original y Copia" src="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1#toolbar=0&navpanes=0" loading="eager"></iframe>
+<p class="agu-muted">Una hoja A4 por funcionario con el logo de la empresa o sus iniciales. Cortá por la línea central para separar el original del duplicado.</p>
+<iframe class="agu-preview-frame" id="aguinaldoReceiptPdf" title="Liquidación de Aguinaldo {{ model.code }} · Original y Copia" src="/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1&amp;a4=1#toolbar=0&navpanes=0" loading="eager"></iframe>
 <p class="agu-muted">Si el navegador no admite impresión del visor incorporado, utilizá «Abrir PDF para imprimir» y elegí Imprimir desde el visor.</p>
 </section>
 </div>
@@ -75,7 +75,7 @@
       frame.contentWindow.focus();
       frame.contentWindow.print();
     } catch (_) {
-      window.open('/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1', '_blank', 'noopener');
+      window.open('/app/reports/liquidaciones-aguinaldo/{{ model.source_kind }}/{{ model.id }}/pdf?vista=1&a4=1', '_blank', 'noopener');
     }
   });
 })();
