@@ -171,7 +171,7 @@
       <div class="agu-metric"><small>Registros no anulados</small><strong>{{ company_saved_count }}</strong></div>
       <div class="agu-metric accent"><small>Total de aguinaldos registrados (incluye borradores)</small><strong>Gs. {{ company_total|gs }}</strong></div>
     </div>
-    <div class="agu-company-tools"><a href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ selected_company_id }}&amp;year={{ suggested_year }}">Preparar aguinaldos para REOP</a></div>
+    <div class="agu-company-tools"><a href="/app/reports/liquidaciones-aguinaldo/reop?company_id={{ selected_company_id }}&amp;year={{ suggested_year }}">Imprimir recibos por empresa y preparar REOP</a></div>
     <p class="agu-caption">Revisá la base anual de cada funcionario y seleccioná los que quieras guardar. Los importes sugeridos son preliminares, no prueban pago. No se excluye a trabajadores por no aportar al IPS.</p>
     <form method="post" action="/app/aguinaldo/empresa" class="agu-batch-form" id="aguCompanyForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -241,7 +241,7 @@
             <td data-label="Aguinaldo" class="num"><strong>Gs. {{ item.calculated_amount|gs }}</strong></td>
             <td data-label="Estado">{{ history_state(item.status) }}</td>
             <td data-label="Observaciones">{{ operational_notes.get(item.id) or '—' }}</td>
-            <td data-label="Recibo"><div class="agu-record-actions"><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Recibo</a><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}/pdf">PDF</a></div></td>
+            <td data-label="Recibo"><div class="agu-record-actions"><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}">Recibo</a><a class="agu-help-link" href="/app/reports/liquidaciones-aguinaldo/registro/{{ item.id }}/pdf?a4=1">PDF A4</a></div></td>
           </tr>
           {% else %}<tr><td colspan="8">Aún no hay cálculos registrados para estos filtros.</td></tr>{% endfor %}
         </tbody>

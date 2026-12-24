@@ -95,22 +95,21 @@ def _create_salary_record(*, company_id: int | None = None, employee_id: int | N
 
 def _assert_receipt_branding_without_qr(pdf_bytes, record_id):
     import fitz
-    from app.vacation_receipt import company_logo
+    from app.receipt_brand import company_logo
     with SessionLocal() as db:
         record = db.get(CalculationRecord, record_id)
         logo = company_logo(db.get(Company, record.company_id))
     reader = PdfReader(io.BytesIO(pdf_bytes))
-    expected = 2 if logo else 1
-    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+    from PIL import Image
+    assert logo
+    with Image.open(io.BytesIO(logo)) as mark, fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
         for pdf_page, page in zip(reader.pages, doc):
-            assert len(pdf_page.images) == expected
-            if logo:
-                # A separate corporate image must appear inside the header,
-                # rather than being mistaken for a QR in the signature area.
-                images = page.get_image_info()
-                assert any(8 <= im["bbox"][1] < 49 and im["bbox"][3] <= 50
-                           and im["bbox"][0] >= 19 and im["bbox"][2] <= 139
-                           for im in images)
+            # Only the employer mark remains, and it matches the scoped company.
+            assert len(pdf_page.images) == 1
+            assert pdf_page.images[0].image.convert("RGB").tobytes() == mark.convert("RGB").tobytes()
+            images = page.get_image_info()
+            assert len(images) == 1 and images[0]["bbox"][3] < 100
+            assert "MINISTERIO DE TRABAJO" not in page.get_text()
             assert not page.get_links()
 
 
@@ -326,7 +325,7 @@ def test_salary_liquidation_detail_pdf_history_and_reprint_audit():
             assert "Fecha efectiva de pago:" not in text  # No inventar fecha real de pago.
         assert "ORIGINAL" in first
         assert "DUPLICADO" in duplicate
-        assert "MINISTERIO DE TRABAJO" in first
+        assert "MINISTERIO DE TRABAJO" not in first + duplicate
         assert "Horas extraordinarias" in first and "Horas extraordinarias" in duplicate
         _assert_receipt_branding_without_qr(pdf.content, record_id)
 

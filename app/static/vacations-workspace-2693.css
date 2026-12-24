@@ -91,7 +91,7 @@
 .vac-modal-balance small{font-size:11px;color:#657b98;flex-basis:100%}.vac-modal-balance.is-negative{border-color:#e9bbb9;background:#fff3f0}.vac-modal-balance.is-negative strong{color:#9c3240}
 .vac-modal-actions{display:flex;justify-content:flex-end;gap:9px;padding-top:9px}
 .vac-detail-page{max-width:1080px;margin:0 auto}.vac-detail-header{padding:26px;border-radius:16px;background:linear-gradient(115deg,#092453,#15498b);color:#fff;margin-bottom:15px}
-.vac-detail-header .vac-kicker{color:#b6d0ff}.vac-detail-header h1{color:#fff}.vac-detail-header p{margin:0;color:#d9e8ff;font-size:12px}
+.vac-detail-header .vac-kicker{color:#b6d0ff}.vac-detail-page .vac-detail-header #vac-detail-title{color:#fff!important}.vac-detail-header p{margin:0;color:#d9e8ff;font-size:12px}
 .vac-detail-links{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 15px}.vac-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .vac-detail-grid dl{margin:0;padding:14px;border:1px solid #dfe7f1;background:#f8faff;border-radius:10px;min-width:0}.vac-detail-grid dt{font-size:11px;color:#6b7d96;margin-bottom:4px}.vac-detail-grid dd{margin:0;color:#1f395d;font-weight:790;font-size:13px;overflow-wrap:anywhere}
 .vac-detail-panel{margin:12px 0;padding:20px}.vac-detail-panel h2{font-size:17px;margin:0 0 13px}

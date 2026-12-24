@@ -61,7 +61,8 @@ def test_vacation_receipt_and_confirmed_payment_allocation(web_case,monkeypatch)
     pdf=client.get(f"/app/vacations/{item.id}/recibo.pdf")
     assert pdf.status_code==200
     with fitz.open(stream=pdf.content,filetype="pdf") as doc:
-        assert len(doc)>=2
+        assert len(doc) == 1
+        assert "ORIGINAL" in doc[0].get_text() and "DUPLICADO" in doc[0].get_text()
         assert any(page.get_images() for page in doc)
         assert "No acredita pago" in "".join(page.get_text() for page in doc) or "No acredita pago" in "".join(page.get_text() for page in doc).capitalize()
     paid=client.post(f"/app/vacations/{item.id}/payment",data={"csrf_token":token(client),"paid_amount":"1217600","payment_date":"2026-12-10","payment_allocation":"included"},follow_redirects=False)

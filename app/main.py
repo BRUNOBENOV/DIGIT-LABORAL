@@ -7539,8 +7539,12 @@ def print_certificate(certificate_id: int, request: Request, user: User = Depend
     item = get_allowed_certificate(certificate_id, user, db)
     metadata = decode_metadata(item.observations)
     detail_table = document_detail_table_data(item.document_type, metadata, item.salary_snapshot)
+    from base64 import b64encode
+    from .receipt_brand import EMPLOYER_DOCUMENTS
+    mark = export_data_from_certificate(item).logo_bytes if item.document_type in EMPLOYER_DOCUMENTS else None
     return render(
         request, "certificate_print.html", db, user,
+        receipt_mark=b64encode(mark).decode("ascii") if mark else "",
         certificate=item, metadata=metadata, detail_table=detail_table,
         issuer=certificate_issuer_data(item),
         display_body=contract_body_for_display(item.document_type, item.body),
@@ -8121,8 +8125,10 @@ def payroll_company_documents(
                 raise HTTPException(409, "El informe no coincide con el conjunto de la nómina.")
             archive.writestr(key + ".xlsx", make_xlsx(spec, rows, metadata=metadata))
             archive.writestr(key + ".pdf", make_pdf(spec, rows, payroll.company.legal_name, metadata=metadata))
+        from .receipt_brand import company_logo
+        logo = company_logo(payroll.company)
         for line_id, result in receipts:
-            archive.writestr(f"recibos/recibo-{line_id}.pdf", build_liquidation_pdf(result))
+            archive.writestr(f"recibos/recibo-{line_id}.pdf", build_liquidation_pdf(result, logo=logo))
         archive.writestr("LEEME.txt", "Documentación interna de nómina cerrada. Incluye todos los funcionarios. No acredita pago, firma ni presentación oficial. Los aportes faltantes se dejan sin dato. REOP y REI se preparan por separado con sus propios filtros.")
     write_audit(db, user, "descargar", "documentacion_nomina", str(payroll.id), f"funcionarios={len(lines)}")
     db.commit()
@@ -10214,7 +10220,11 @@ def vacations_page(
     from .vacation_cancellation import cancellation_reason
     for row in history["rows"]:
         row["can_cancel"] = row["origin"] == "current" and not cancellation_reason(row["record"], current_paraguay_date())
+    printable_ids = [str(row["record"].id) for row in history["rows"]
+                     if selected_company_id and row["origin"] == "current"
+                     and row["record"].status in {"Aprobada", "Completada"}]
     return render(request, "vacations.html", db, user, employees=employees, filter_employees=filter_employees,
+                  printable_ids=printable_ids,
                   annual_control=annual_control,
                   companies=companies, selected_company_id=selected_company_id,
                   selected_employee_id=selected_employee_id,
@@ -10324,18 +10334,60 @@ def cancel_vacation_from_page(record_id: int,
     return RedirectResponse(f"/app/vacations?company_id={item.employee.company_id}&employee_id={item.employee_id}&vacation_cancelled=1#vacations-records",status_code=303)
 
 
+@app.get("/app/vacations/documentos.pdf")
+def vacation_print_batch(company_id: int, ids: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Print exactly the selected page. Refuse stale or mixed-company selections."""
+    if company_id not in company_ids_for_user(db, user):
+        raise HTTPException(404)
+    if len(ids) > 2100 or not re.fullmatch(r"[0-9]{1,18}(,[0-9]{1,18}){0,99}", ids):
+        raise HTTPException(422, "Seleccioná de 1 a 100 movimientos.")
+    keys = [int(value) for value in ids.split(",")]
+    items = {row.id: row for row in db.scalars(
+        select(Vacation).join(Employee, Vacation.employee_id == Employee.id)
+        .where(Employee.company_id == company_id, Vacation.id.in_(keys),
+               Vacation.status.in_(("Aprobada", "Completada")))
+        .options(selectinload(Vacation.employee))
+    )}
+    if len(items) != len(keys):
+        raise HTTPException(404, "Actualizá los movimientos antes de imprimir.")
+    sources = [f"vacation:{key}:reop" for key in keys]
+    events = {(row.source_key, row.employee_id): json_dict(row.payload_json) for row in db.scalars(
+        select(ComplianceEvent).where(ComplianceEvent.company_id == company_id,
+            ComplianceEvent.authority == "REOP", ComplianceEvent.source_key.in_(sources))
+    )}
+    from .vacation_control import record_period_contexts
+    from .vacation_receipt import vacation_documents
+    contexts = record_period_contexts(db, list(items.values()))
+    records = [(items[key], contexts[key], events.get((source, items[key].employee_id), {}))
+               for key, source in zip(keys, sources)]
+    data = vacation_documents(records, kind="documentos", today=current_paraguay_date())
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="Vacaciones-{company_id}.pdf"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @app.get("/app/vacations/{record_id:int}/recibo.pdf")
-def vacation_receipt_pdf(record_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+@app.get("/app/vacations/{record_id:int}/notificacion.pdf")
+@app.get("/app/vacations/{record_id:int}/documentos.pdf")
+def vacation_receipt_pdf(request: Request, record_id: int, vista: bool = False,
+                         user: User = Depends(require_user), db: Session = Depends(get_db)):
     item = db.get(Vacation, record_id)
-    if not item or item.employee.company_id not in company_ids_for_user(db,user):
+    if not item or item.employee.company_id not in company_ids_for_user(db, user):
         raise HTTPException(404)
     from .vacation_control import record_period_context
     from .vacation_planning import event_for_vacation
     from .vacation_receipt import vacation_pdf
-    event=event_for_vacation(db,item)
-    payload=json_dict(event.payload_json) if event else {}
-    return Response(vacation_pdf(item,record_period_context(db,item),payload),media_type="application/pdf",
-        headers={"Content-Disposition":f'attachment; filename="DL-VAC-{item.id}.pdf"',"Cache-Control":"no-store"})
+    event = event_for_vacation(db, item)
+    payload = json_dict(event.payload_json) if event else {}
+    kind = request.url.path.rsplit("/", 1)[-1].split(".")[0]
+    data = vacation_pdf(item, record_period_context(db, item), payload,
+                        kind=kind, today=current_paraguay_date())
+    disposition = "inline" if vista else "attachment"
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'{disposition}; filename="DL-VAC-{item.id}-{kind}.pdf"',
+        "Cache-Control": "private, no-store",
+    })
 
 
 @app.post("/app/vacations/{record_id:int}/payment")
@@ -10475,6 +10527,8 @@ def create_vacation(
     applicant: Annotated[str, Form()] = "",
     request_date: Annotated[date | None, Form()] = None,
     notice_date: Annotated[date | None, Form()] = None,
+    return_date: Annotated[date | None, Form()] = None,
+    planned_payment_date: Annotated[date | None, Form()] = None,
     payment_method: Annotated[str, Form()] = "Efectivo",
     wage_category: Annotated[str, Form()] = "general_day",
     minimum_manual: Annotated[int, Form()] = 0,
@@ -10509,6 +10563,10 @@ def create_vacation(
         raise HTTPException(422,"Revisá solicitante y forma de pago.")
     if bool(start_date) != bool(end_date):
         raise HTTPException(422,"Completá ambas fechas.")
+    if return_date and (not end_date or return_date <= end_date):
+        raise HTTPException(422, "El reintegro debe ser posterior al último día de descanso.")
+    if planned_payment_date and (not start_date or planned_payment_date >= start_date):
+        raise HTTPException(422, "La fecha prevista de pago debe ser anterior al inicio del descanso.")
     from .vacation_control import duplicate_go
     if duplicate_go(db, employee_id, start_date, end_date, status_value):
         raise HTTPException(409, "Ya existe un goce aprobado o completado con las mismas fechas. Revisá el movimiento existente.")
@@ -10527,12 +10585,10 @@ def create_vacation(
             reason="Movimiento nuevo registrado en el vínculo vigente con fechas verificadas",
             created_by=user.email))
     if item.start_date:
-        from .vacation_planning import proposal
-        try:
-            planning = proposal(db,employee,period_year,current_paraguay_date(),
-                start=start_date,end=end_date,category=wage_category,minimum_manual=minimum_manual,daily_rate=daily_rate)
-        except (ValueError,TypeError):
-            planning = {}
+        from .vacation_planning import document_snapshot
+        paper = document_snapshot(db, employee, item, current_paraguay_date(),
+            category=wage_category, minimum_manual=minimum_manual, daily_rate=daily_rate,
+            return_date=return_date, planned_payment_date=planned_payment_date)
         event=ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id, authority="REOP", event_type="Vacaciones",
             event_date=item.start_date, due_date=None,
@@ -10541,8 +10597,7 @@ def create_vacation(
                      "applicant": applicant, "request_date": request_date.isoformat() if request_date else "",
                      "notice_date": notice_date.isoformat() if notice_date else "", "payment_method": payment_method,
                      "start_date": item.start_date.isoformat(), "observations": item.notes,
-                     "planned_days": planning.get("days"), "proposed_amount": planning.get("amount"),
-                     "proposed_factor": planning.get("factor"), "proposed_daily_base": planning.get("daily_base"),
+                     **paper,
                      "wage_category": wage_category, "minimum_manual": minimum_manual,"daily_rate": daily_rate,
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
@@ -14112,10 +14167,18 @@ async def api_create_vacation(
         db.add(EmploymentVacationLink(employment_period_id=vacation_link_id,vacation_id=item.id,
             reason="Movimiento nuevo registrado en el vínculo vigente por API",created_by=user.email))
     if start:
+        from .vacation_planning import document_snapshot
+        return_date = _api_date(payload.get("return_date"), "return_date")
+        planned = _api_date(payload.get("planned_payment_date"), "planned_payment_date")
+        notice = _api_date(payload.get("notice_date"), "notice_date")
+        if (return_date and return_date <= end) or (planned and planned >= start):
+            raise HTTPException(422, "Revisá el reintegro posterior al descanso y el pago previsto antes del inicio.")
+        paper = document_snapshot(db, employee, item, today, return_date=return_date, planned_payment_date=planned)
         ensure_compliance_event(
             db, company_id=employee.company_id, employee_id=employee.id, branch_id=employee.branch_id,
             authority="REOP", event_type="Vacaciones", event_date=start, due_date=None,
             payload={"vacation_id": item.id, "period_year": year, "end_date": end.isoformat() if end else "",
+                     "start_date": start.isoformat(), "notice_date": notice.isoformat() if notice else "", **paper,
                      "paid_amount": item.paid_amount, "payment_date": item.payment_date.isoformat() if item.payment_date else "",
                      **({"employment_period_id": vacation_link_id} if vacation_link_id is not None else {})},
             created_by=user.email, source_key=f"vacation:{item.id}:reop",
@@ -14177,10 +14240,21 @@ async def api_update_vacation(
         raise HTTPException(409,str(exc)) from None
     if duplicate_go(db, item.employee_id, start, end, status_value, exclude_id=item.id):
         raise HTTPException(409, "Ya existe otro goce aprobado o completado con las mismas fechas.")
+    rescheduled = (item.period_year, item.start_date, item.end_date) != (year, start, end)
     item.paid_amount,item.payment_date=paid_amount,payment_date
     item.period_year, item.entitled_days, item.used_days = year, entitled, used
     item.start_date, item.end_date, item.status, item.notes = start, end, status_value, notes
     from .vacation_salary_link import synchronize_vacation_draft
+    if rescheduled:
+        from .vacation_planning import document_snapshot, event_for_vacation
+        draft = event_for_vacation(db, item)
+        if draft and draft.status == "Borrador":
+            details = json_dict(draft.payload_json)
+            details.update(document_snapshot(db, item.employee, item, current_paraguay_date(),
+                category=details.get("wage_category", "general_day"),
+                minimum_manual=details.get("minimum_manual", 0), daily_rate=details.get("daily_rate", 0)))
+            details["notice_date"] = ""
+            draft.payload_json = json.dumps(details, ensure_ascii=False)
     synchronize_vacation_draft(db, item, item.employee.company_id)
     write_audit(db, user, "actualizar_api", "vacaciones", str(item.id), f"{item.employee.full_name} · {status_value}")
     db.commit()

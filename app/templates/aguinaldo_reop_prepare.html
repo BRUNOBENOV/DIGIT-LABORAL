@@ -6,7 +6,8 @@
 <div class="panel">
   <a class="btn ghost" href="/app/compliance?company_id={{ company.id }}">← Cumplimiento REI/REOP</a>
   <a class="btn ghost" href="/app/reports/liquidaciones-aguinaldo?company_id={{ company.id }}&year={{ year }}">Recibos de aguinaldo</a>
-  {% if ready_count and not employee_id %}<a class="btn ghost" data-download-action href="/app/reports/liquidaciones-aguinaldo/recibos.zip?company_id={{ company.id }}&year={{ year }}">Descargar recibos ZIP ({{ ready_count }})</a>{% endif %}
+  {% if ready_count and not employee_id %}<a class="btn primary" target="_blank" rel="noopener" href="/app/reports/liquidaciones-aguinaldo/recibos.pdf?company_id={{ company.id }}&amp;year={{ year }}">Imprimir en A4 ({{ ready_count }} recibos)</a>
+  <a class="btn ghost" data-download-action href="/app/reports/liquidaciones-aguinaldo/recibos.zip?company_id={{ company.id }}&year={{ year }}">Descargar recibos ZIP ({{ ready_count }})</a>{% endif %}
   <form method="get" action="/app/compliance/aguinaldo-import"><input type="hidden" name="company_id" value="{{ company.id }}"><label>Ejercicio <input type="number" name="year" min="1900" max="2100" value="{{ year }}" required></label><button class="btn ghost">Consultar</button></form>
   <h1>Preparar aguinaldos para REOP</h1>
   <p>{{ company.legal_name }} · Ejercicio {{ year }}</p>

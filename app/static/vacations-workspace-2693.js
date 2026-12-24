@@ -136,6 +136,7 @@
           reference.classList.toggle("warning", result.entitlement_pending || !result.legal_days || !!result.historical_count);
         }
         if (start.value && result.end && (!end.value || mode === "auto-end" || mode === "employee")) end.value=result.end;
+        updateDocumentDates(result, false);
         if (mode === "manual-end" && result.days !== null && result.days > 0) entitled.value=String(result.days);
         usageLoading = false;
         used.readOnly = status.value !== "Completada";
@@ -163,7 +164,18 @@
         if (version===sequence) { calculated=null; showCalculation(null); entitlementLoading=false; usageLoading=false; planning.textContent=error.message; if (usageNote && !manualUsage && status.value === "Completada") usageNote.textContent="No se pudo calcular; revisá las fechas o ajustá la cantidad."; }
       }
     }
+    function updateDocumentDates(result, reset) {
+      ["return_date", "planned_payment_date"].forEach(name => {
+        const input = field(name);
+        if (!input) return;
+        if (reset || !input.value || input.value === input.dataset.suggestion) {
+          input.value = result?.[name] || "";
+          input.dataset.suggestion = input.value;
+        }
+      });
+    }
     function schedule(mode) {
+      updateDocumentDates(null, mode === "employee");
       sequence++; clearTimeout(timer);
       calculated = null;
       showCalculation(null);

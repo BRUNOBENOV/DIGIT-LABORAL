@@ -129,10 +129,10 @@ def test_source_model_layout_preserves_qr_area_blank(web_case):
     assert len(pdf) == 1
     page = pdf[0]
     assert page.rect == fitz.Rect(0, 0, 595, 678)
-    # Real installed Digit Laboral logo, displayed in both header slots.
+    # Employer letterhead appears in both copies.
     brand_images = page.get_image_info()
     assert len(brand_images) >= 2
-    # Digit Laboral artwork occupies the original header slot.
+    # The compact format preserves the original image coordinates.
     for top in (37, 356):
         assert any(abs(info["bbox"][0] - 40) < 1 and
                    abs(info["bbox"][1] - top) < 1 and

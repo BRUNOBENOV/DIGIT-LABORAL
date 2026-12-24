@@ -10,10 +10,26 @@
   </header>
   <nav class="vac-detail-links" aria-label="Regresar a otras secciones">
     <a class="btn ghost" href="/app/vacations?company_id={{ company.id }}&amp;employee_id={{ employee.id }}#vacations-records">← Volver a trazabilidad</a>
-    <a class="btn primary" href="/app/vacations/{{ item.id }}/recibo.pdf">Descargar liquidación de vacaciones PDF</a>
+    <a class="btn primary" href="/app/vacations/{{ item.id }}/documentos.pdf">Descargar notificación y recibo</a>
+    <a class="btn ghost" href="/app/vacations/{{ item.id }}/documentos.pdf?vista=1" target="_blank" rel="noopener">Ver e imprimir en A4</a>
     <a class="btn ghost" href="/app/employees/{{ employee.id }}">Expediente del funcionario</a>
     <a class="btn ghost" href="/app/calculations?tipo=vacation&amp;company_id={{ company.id }}&amp;employee_id={{ employee.id }}">Abrir calculadora</a>
   </nav>
+  <section class="panel" aria-label="Documentos de vacaciones">
+    <h2>Documentos para firma</h2>
+    <p>El recibo incluye original y duplicado en una hoja A4.</p>
+    {% set paper = reop_payload.get("vacation_document") if reop_payload.get("vacation_document") is mapping else {} %}
+    {% if paper.get("return_date") or paper.get("planned_payment_date") %}
+    <p>Reintegro previsto {{ paper.get("return_date").split("-")|reverse|join("/") if paper.get("return_date") else 'por definir' }} · Pago previsto {{ paper.get("planned_payment_date").split("-")|reverse|join("/") if paper.get("planned_payment_date") else 'por definir' }}</p>
+    {% endif %}
+    {% if not item.payment_date or not item.paid_amount or item.status not in ['Aprobada','Completada'] %}
+      <p>El recibo es una propuesta hasta que se registre el pago de un movimiento aprobado.</p>
+    {% endif %}
+    <nav class="vac-detail-links" aria-label="Descargar documentos por separado">
+      <a class="btn ghost" href="/app/vacations/{{ item.id }}/notificacion.pdf">Solo notificación</a>
+      <a class="btn ghost" href="/app/vacations/{{ item.id }}/recibo.pdf">Solo recibo</a>
+    </nav>
+  </section>
   {% if can_cancel and user.role in ["administrador","contador"] %}
   <details class="panel" id="vacation-remove"><summary>Eliminar / anular movimiento</summary>
     <p>Retira este registro del control vigente y anula su borrador REOP si existe. Conserva el movimiento cancelado en el historial.</p>
